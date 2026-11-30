@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'30/11/2026',
+      titulo:'💵 v2.491.0 — Mercado Pago ya no aparece como caja de Efectivo',
+      desc:'Cuando elegís el método <b>💵 Efectivo</b> (en Movimientos diarios, cobros/pagos, facturas, viajes, etc.), el listado de <b>cajas</b> ya <b>no muestra</b> los <b>medios externos</b> (ej. <b>Mercado Pago</b>) ni las tarjetas de crédito. Esos tienen su propio método — <b>💸 Billetera / medio externo</b> — así que elegirlos por ahí es lo correcto. Antes, al seleccionar Efectivo + Mercado Pago, el movimiento solo impactaba en Control de Efectivo y no en la cuenta de Mercado Pago, lo que generaba confusión.' },
     { tag:'Novedad', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'27/11/2026',
       titulo:'🐑 v2.490.0 — Hacienda: ovinos en las fichas + foto de la cría en la ficha de la madre',
       desc:'Dos mejoras para el manejo de animales. <b>(1)</b> Las <b>Fichas de animales</b> ahora incluyen la especie <b>🐑 Ovino</b> (ovejas/corderos), además de bovino, equino y porcino. <b>(2)</b> En la ficha de la madre, la sección <b>Descendencia/crías</b> ahora muestra la <b>foto de cada cría</b> (si cargaste al ternero/cordero con su foto y elegiste la madre en Genealogía). Y sumamos un <b>instructivo nuevo "Manejo de animales"</b> (en Ayuda) que explica el <b>conteo por campo y categoría</b> y la <b>ficha de cada animal</b> paso a paso.' },
@@ -16794,13 +16797,25 @@ function ventChequeNuevoBody(prefix) {
 }
 // Reutilizable: cambia el detalle del método según la opción elegida
 // para los modales de factura de Venta (factForm y factFormExterna).
+// Cajas de EFECTIVO "puras": excluye medios externos (ej. Mercado Pago) y tarjetas de
+// crédito, que tienen su propio método de pago y no son una caja de efectivo. Pueden
+// haber quedado en el histórico de Control de Efectivo, pero no deben ofrecerse al
+// elegir método "Efectivo".
+function efectivoCajasReales() {
+  const medExt = new Set(catByTipo('Medio externo').map(m => (m.nombre || '').trim()).filter(Boolean));
+  const tarj = tarjetasCredSet();
+  return (state.cache.efectivoCajas || []).filter(c => {
+    const n = (c || '').trim();
+    return n && !medExt.has(n) && !tarj.has(n);
+  });
+}
 function ventMetodoCambio(prefix) {
   const met = document.getElementById(prefix + '-met')?.value;
   const det = document.getElementById(prefix + '-met-det');
   if (!det) return;
   if (!met || met === 'pendiente') { det.innerHTML = ''; return; }
   if (met === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     det.innerHTML = cajas.length
       ? `<label class="label">Caja donde ingresa</label><select id="${prefix}-caja" class="input"><option value="">— Elegir —</option>${cajas.map(c => `<option>${esc(c)}</option>`).join('')}</select>`
       : `<label class="label">Caja</label><input id="${prefix}-caja" class="input" placeholder="Nombre de caja"/>`;
@@ -19029,7 +19044,7 @@ function compMetodoCambio() {
   if (!det) return;
   if (!met) { det.innerHTML = ''; return; }
   if (met === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     det.innerHTML = cajas.length
       ? `<label class="label">Caja</label><select id="comp-caja" class="input"><option value="">— Elegir —</option>${cajas.map(c => `<option>${esc(c)}</option>`).join('')}</select>`
       : `<label class="label">Caja</label><input id="comp-caja" class="input" placeholder="Nombre de caja"/>`;
@@ -23827,7 +23842,7 @@ function pagoCobroMetodoCambio(modo) {
   const metodo = document.getElementById('pc-metodo').value;
   const cont = document.getElementById('pc-metodo-detalle');
   if (metodo === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     if (cajas.length) {
       cont.innerHTML = `<label class="label">${state.cajaPorTenedor ? 'Tenedor (quién tiene la plata)' : (esPago ? 'Caja de la que sale el efectivo' : 'Caja donde ingresa el efectivo')} *</label>
         <select id="pc-caja" class="input">
@@ -25115,7 +25130,7 @@ function ccMetodoCambio() {
   const dir = $('#f-dir')?.value || (Number($('#f-deb')?.value||0) > 0 ? 'cobrar' : 'pagar');
   const esPago = dir === 'pagar';
   if (met === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     det.innerHTML = cajas.length
       ? `<label class="label">${state.cajaPorTenedor ? 'Tenedor' : (esPago ? 'Caja de la que sale' : 'Caja donde ingresa')}</label>
          <select id="f-met-caja" class="input"><option value="">— Elegir —</option>${cajas.map(c => `<option>${esc(c)}</option>`).join('')}</select>`
@@ -26445,7 +26460,7 @@ function viajeMarcarPagadoMetodo() {
   const c = document.getElementById('vmp-det');
   if (!c) return;
   if (m === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     c.innerHTML = `<label class="label">${state.cajaPorTenedor?'Tenedor (quién tiene la plata) *':'Caja de la que sale el efectivo *'}</label>` + (cajas.length
       ? `<select id="vmp-caja" class="input"><option value="">— Elegir caja —</option>${cajas.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>`
       : `<input id="vmp-caja" class="input" placeholder="Ej: Oficina..."/><div class="text-[11px] text-amber-700 mt-1">⚠️ No hay cajas cargadas. Cargalas en Configuración → Catálogos → Cajas.</div>`);
@@ -26988,7 +27003,7 @@ function viajeFacPagarMetodoCambio() {
   const cont = document.getElementById('vfp-metodo-det');
   if (!cont) return;
   if (metodo === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     if (cajas.length) {
       cont.innerHTML = `<label class="label">${state.cajaPorTenedor?'Tenedor (quién tiene la plata) *':'Caja de la que sale el efectivo *'}</label>
         <select id="vfp-caja" class="input">
@@ -36588,7 +36603,7 @@ function movDiariosMetodoCambio() {
   const det = document.getElementById('md-met-det');
   if (!det) return;
   if (met === 'efectivo') {
-    const cajas = state.cache.efectivoCajas || [];
+    const cajas = efectivoCajasReales();
     det.innerHTML = cajas.length
       ? `<label class="label">${state.cajaPorTenedor?'Tenedor *':'Caja *'}</label>
          <select id="md-caja" class="input">
