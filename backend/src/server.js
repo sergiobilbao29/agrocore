@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.2';
+const AGROCORE_VERSION = '2.494.3';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25256,6 +25256,20 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     if (!rsE) {
       const mRsE = texto.match(/Raz[oó]n\s+Social\s*:[ \t]*([^\n]+)/i);
       if (mRsE && !_esEtiqueta(mRsE[1])) rsE = mRsE[1].trim();
+    }
+    if (!rsE) {
+      // Nombre del emisor por SUFIJO SOCIETARIO (S.A., S.R.L., S.A.S., Ltda, Coop, S.H.)
+      // en el encabezado. Muchos comprobantes (FIX IT S.A.S., TODOCAMPO S R L, etc.) no
+      // traen el rótulo "Razón Social" ni "ORIGINAL": el nombre va suelto arriba. Tomamos
+      // la primera línea del encabezado que termine en un sufijo societario.
+      const reCo = /^([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9 .,&'\/-]{2,70}?(?:S\.?\s*A\.?\s*S\.?|S\.?\s*R\.?\s*L\.?|S\.?\s*A\.?\s*C\.?\s*I\.?|S\.?\s*C\.?\s*A\.?|S\.?\s*A\.?|Ltda\.?|Coop(?:erativa)?\w*|S\.?\s*H\.?))(?=\s|$)/i;
+      const _lnsTop = String(texto).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 18);
+      for (const l of _lnsTop) {
+        // Saltear líneas del RECEPTOR (cliente) para no tomar su nombre como el del emisor.
+        if (/^(Nombre|Cliente|Se[ñn]or|Sr\.?|Titular|DATOS\s+DEL|RAZ[OÓ]N\s+SOCIAL)/i.test(l)) continue;
+        const mc = l.match(reCo);
+        if (mc && !_esEtiqueta(mc[1])) { rsE = mc[1].trim(); break; }
+      }
     }
     if (rsE) resultado.razonSocialEmisor = rsE.replace(/\s{2,}/g, ' ').slice(0, 120);
     // Razón social receptor (solo en la misma línea; si no, queda null).

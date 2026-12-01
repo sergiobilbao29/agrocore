@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
+      titulo:'🧑‍🌾 v2.494.3 — Importar factura: mejor lectura del proveedor (y crear aunque falte el nombre)',
+      desc:'Al importar una factura por PDF, el sistema ahora <b>reconoce mejor la razón social del proveedor</b> aunque el comprobante no la rotule (la deduce por el <b>nombre societario</b>: S.A., S.R.L., S.A.S., Ltda., Coop., etc.). Y si aun así no la puede leer pero sí tiene el <b>CUIT</b>, igual te ofrece el botón <b>“+ Crear proveedor”</b>: al tocarlo te <b>pide el nombre</b> y lo crea con ese CUIT. Antes, si no se leía la razón social, no aparecía la sugerencia de alta.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
       titulo:'📑 v2.494.2 — Importar factura por PDF: ahora trae TODOS los renglones (varios formatos)',
       desc:'Al <b>importar una factura por PDF</b> (compras y ventas), el sistema ahora detecta la <b>grilla de artículos</b> y carga <b>un renglón por cada ítem</b> —con su <b>descripción, cantidad, precio unitario y % de IVA</b>— en vez de un solo ítem genérico. Se adapta a <b>distintos formatos de proveedor</b>: grillas con la <b>cantidad al inicio</b> o <b>en el medio</b>, con el <b>% de IVA</b> inline o en columna aparte, y con montos con <b>"$"</b>. Cada renglón queda con el <b>buscador de producto</b> para <b>vincularlo al artículo del catálogo</b> (o <b>crearlo</b>) si la compra mueve stock. El sistema <b>valida</b> que la suma de los renglones coincida con el neto de la factura; si el formato no se puede leer en detalle (por ej. una factura de <b>servicios</b> tipo luz/gas), sigue cargando el ítem único como antes. Además, al subir una <b>foto</b> de la factura, la <b>IA</b> también extrae los renglones de cualquier formato.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
@@ -19224,10 +19227,12 @@ async function compCargarDesdePDF(input) {
         : '';
       const fuente = d.fuente === 'QR_ARCA' ? 'QR de ARCA' : 'texto del PDF';
       let html = `<span class="text-emerald-700">✅ ${tipoStr} ${String(d.puntoVenta).padStart(4,'0')}-${String(d.numero).padStart(8,'0')} cargada desde el ${fuente}${d.cuitEmisor?` · CUIT emisor ${d.cuitEmisor}`:''}${d.razonSocialEmisor?` · ${esc(d.razonSocialEmisor)}`:''} · CAE ${d.cae||'?'}</span>` + avisoNC;
-      if (!provMatch && d.cuitEmisor && d.razonSocialEmisor) {
+      if (!provMatch && d.cuitEmisor) {
+        const _nom = d.razonSocialEmisor ? `<b>${esc(d.razonSocialEmisor)}</b> (CUIT ${esc(d.cuitEmisor)})` : `con CUIT <b>${esc(d.cuitEmisor)}</b>`;
+        const _txtBtn = d.razonSocialEmisor ? '+ Crear proveedor con estos datos' : '+ Crear proveedor';
         html += `<div class="mt-2 p-2 bg-amber-50 border border-amber-300 rounded text-amber-900">
-          ⚠️ El proveedor <b>${esc(d.razonSocialEmisor)}</b> (CUIT ${esc(d.cuitEmisor)}) no está en el catálogo.
-          <button type="button" class="btn btn-primary text-xs ml-2" onclick="compCrearProveedorDesdePDF()">+ Crear proveedor con estos datos</button>
+          ⚠️ El proveedor ${_nom} no está en el catálogo.${d.razonSocialEmisor ? '' : ' No se pudo leer la razón social — al crearlo te la pido.'}
+          <button type="button" class="btn btn-primary text-xs ml-2" onclick="compCrearProveedorDesdePDF()">${_txtBtn}</button>
         </div>`;
       }
       msg.innerHTML = html;
@@ -19244,10 +19249,16 @@ async function compCargarDesdePDF(input) {
 async function compCrearProveedorDesdePDF() {
   const d = state._compraPdfData;
   if (!d) return toast('No hay datos del PDF','warn');
-  if (!d.razonSocialEmisor) return toast('El PDF no trae razón social','warn');
+  let razon = (d.razonSocialEmisor || '').trim();
+  if (!razon) {
+    // El PDF no trae la razón social (formato sin ese dato): la pedimos.
+    razon = (window.prompt('No pude leer la razón social del proveedor. Escribí el nombre'
+      + (d.cuitEmisor ? ' (CUIT ' + d.cuitEmisor + ')' : '') + ':', '') || '').trim();
+    if (!razon) return;
+  }
   try {
     const data = {
-      razonSocial: d.razonSocialEmisor,
+      razonSocial: razon,
       cuit: d.cuitEmisor || null,
       observaciones: 'Creado automáticamente desde PDF de factura ' + (d.tipoCmpLetra||'') + ' ' + (d.puntoVenta||'') + '-' + (d.numero||''),
     };
