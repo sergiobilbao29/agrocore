@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.492.0';
+const AGROCORE_VERSION = '2.494.0';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24725,6 +24725,45 @@ const FACT_TIPO_AFIP = {
   2: 'NDA', 7: 'NDB', 12: 'NDC',            // Notas de débito
   3: 'NCA', 8: 'NCB', 13: 'NCC',            // Notas de crédito
 };
+// Extrae los RENGLONES (items) de la grilla de una factura/comprobante a partir del
+// texto con layout (filas separadas). Devuelve [{descripcion, cantidad, precioUnit (neto
+// unitario), alicuotaIva, importe}] o null si no encuentra una grilla confiable.
+// Guardas (para NO romper otros formatos): por renglón exige importe ~= cantidad * precioUnit
+// y descripción con letras; y globalmente exige que la SUMA de importes coincida con el
+// neto gravado. Si algo no cuadra, devuelve null y el front usa el ítem único de siempre.
+function _parseItemsGridFactura(texto, neto) {
+  if (!texto) return null;
+  const _n = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+  const TASAS = [0, 2.5, 5, 10.5, 21, 27];
+  const reNum = '[\\d.]+,\\d{2,4}';
+  // cant | (codigo+)descripcion | %IVA | PR.UNIT | (DESC% opcional) | IMPORTE
+  const reLine = new RegExp(
+    '^\\s*(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+(.*?)\\s+(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+(' +
+    reNum + ')\\s+(?:[\\d.]+,\\d{1,2}\\s*%\\s+)?(' + reNum + ')\\s*$');
+  const items = [];
+  for (const raw of String(texto).split('\n')) {
+    const m = raw.match(reLine);
+    if (!m) continue;
+    const cant = _n(m[1].includes(',') ? m[1] : m[1] + ',00');
+    let desc = m[2].trim();
+    const toks = desc.split(/\s+/);
+    while (toks.length > 1 && /^[-.\d/]+$/.test(toks[0])) toks.shift(); // sacar códigos al inicio
+    desc = toks.join(' ').slice(0, 300);
+    let alic = _n(m[3].includes(',') ? m[3] : m[3] + ',00');
+    alic = TASAS.reduce((b, t) => (Math.abs(t - alic) < Math.abs(b - alic) ? t : b), 21);
+    const pu = _n(m[4]), imp = _n(m[5]);
+    if (!(cant > 0 && pu > 0 && imp > 0)) continue;
+    if (Math.abs(cant * pu - imp) > Math.max(1, imp * 0.02)) continue; // importe = cant*pu
+    if (!/[a-zA-ZÁÉÍÓÚÑáéíóúñ]/.test(desc)) continue;                   // la desc debe tener letras
+    items.push({ descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +imp.toFixed(2) });
+    if (items.length >= 200) break;
+  }
+  if (!items.length) return null;
+  const suma = items.reduce((a, i) => a + i.importe, 0);
+  // La suma de los renglones (neto) debe coincidir con el neto gravado leído del pie.
+  if (neto && Math.abs(suma - Number(neto)) > Math.max(2, Number(neto) * 0.02)) return null;
+  return items;
+}
 app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.single('archivo'), async (req, res, next) => {
   try {
     if (!req.file) return res.status(400).json({ ok: false, error: 'Falta el archivo' });
@@ -25284,6 +25323,14 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
         }
       } catch (_) { /* si la IA falla, seguimos con lo que sacó el parser de texto */ }
     }
+
+    // Renglones de la grilla (si el comprobante trae varios items detallados). Solo se
+    // adjuntan si la suma de los renglones coincide con el neto gravado; si no, el front
+    // sigue usando el ítem único de siempre.
+    try {
+      const _items = _parseItemsGridFactura(texto, resultado.netoGravado);
+      if (_items && _items.length) resultado.items = _items;
+    } catch (_) { /* si falla, se ignora y queda el ítem único */ }
 
     res.json({
       ok: true,
