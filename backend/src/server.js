@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.491.0';
+const AGROCORE_VERSION = '2.492.0';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25094,6 +25094,11 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       for (const mm of texto.matchAll(re)) {
         for (const v of _montosDe(mm[1])) {
           if (resultado.total && v >= resultado.total) continue;
+          // Un importe de IVA nunca supera ~21% del total (aun al 27% da 21,3%). Si el
+          // monto hallado junto al rótulo "IVA" es mayor, es el SUBTOTAL/neto que quedó
+          // pegado al rótulo en el pie del comprobante (ej. "SUBTOTAL I.V.A. INSC.
+          // 239.796,19 %21,00: $ 50.357,20"): lo ignoramos para no tomar el neto como IVA.
+          if (resultado.total && v > resultado.total * 0.25) continue;
           if (best == null || v > best) best = v;
         }
       }

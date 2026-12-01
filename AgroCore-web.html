@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
+      titulo:'🧾 v2.492.0 — Factura de compra por PDF: el IVA ya no se confunde con el subtotal',
+      desc:'Al <b>importar una factura de compra por PDF</b> cuyo pie trae el subtotal pegado al rótulo del IVA (ej. <i>“SUBTOTAL I.V.A. INSC. 239.796,19 %21,00: $ 50.357,20”</i>), el sistema tomaba por error el <b>subtotal como IVA</b> y el <b>Neto gravado</b> quedaba con el valor del IVA (daba un total mucho más chico que el informado). Ahora descartamos cualquier importe junto al rótulo “IVA” que sea mayor al ~25% del total (un IVA real nunca lo supera), así se lee el IVA correcto y el neto cuadra con el total de la factura.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'30/11/2026',
       titulo:'💵 v2.491.0 — Mercado Pago ya no aparece como caja de Efectivo',
       desc:'Cuando elegís el método <b>💵 Efectivo</b> (en Movimientos diarios, cobros/pagos, facturas, viajes, etc.), el listado de <b>cajas</b> ya <b>no muestra</b> los <b>medios externos</b> (ej. <b>Mercado Pago</b>) ni las tarjetas de crédito. Esos tienen su propio método — <b>💸 Billetera / medio externo</b> — así que elegirlos por ahí es lo correcto. Antes, al seleccionar Efectivo + Mercado Pago, el movimiento solo impactaba en Control de Efectivo y no en la cuenta de Mercado Pago, lo que generaba confusión.' },
