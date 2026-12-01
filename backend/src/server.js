@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.4';
+const AGROCORE_VERSION = '2.494.6';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24752,10 +24752,24 @@ function _parseItemsGridFactura(texto, neto, alicPred) {
   // PATRÓN B — descripción primero, cantidad en el medio, montos con "$" (FIX IT y afines):
   //   DESC CANT  <2 a 4 montos: PR.UNIT [IVA$] [SUBTOTAL/TOTAL]>
   const reB = new RegExp('^\\s*(.+?)\\s+(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+((?:\\$?\\s*' + reNum + '\\s*){2,4})$');
+  // PATRÓN C — ARCA "comprobante en línea":
+  //   CÓDIGO PRODUCTO CANTIDAD $PR.UNIT [%Des/Rec] $SUBTOTAL  IVA%  $SUBTOTAL/IVA
+  const reC = new RegExp('^\\s*(\\d{2,})\\s+(.+?)\\s+(\\d{1,4}(?:[.,]\\d{1,3})?)\\s+\\$?\\s*(' + reNum +
+    ')\\s+(?:[\\d.]+,\\d{1,2}\\s*%?\\s+)?\\$?\\s*(' + reNum + ')\\s+(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+\\$?\\s*(' + reNum + ')\\s*$');
   const items = [];
   for (const raw of String(texto).split('\n')) {
     let it = null;
-    let m = raw.match(reA);
+    let m = raw.match(reC);
+    if (m) {
+      const desc = _cleanDesc(m[2]);
+      const cant = _n(m[3].includes(',') ? m[3] : m[3] + ',00');
+      const pu = _n(m[4]), net = _n(m[5]);
+      const alic = _snap(_n(m[6].includes(',') ? m[6] : m[6] + ',00'));
+      if (desc && /[a-zA-ZÁÉÍÓÚÑáéíóúñ]/.test(desc) && cant > 0 && pu > 0 && Math.abs(cant * pu - net) <= Math.max(1, net * 0.02))
+        it = { descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +net.toFixed(2) };
+    }
+    if (!it) m = raw.match(reA);
+    else m = null;
     if (m) {
       const cant = _n(m[1].includes(',') ? m[1] : m[1] + ',00');
       const desc = _cleanDesc(m[2]);
@@ -24786,7 +24800,7 @@ function _parseItemsGridFactura(texto, neto, alicPred) {
     if (it) items.push(it);
     if (items.length >= 200) break;
   }
-  if (items.length < 2) return null;   // 1 solo renglón: no aporta vs el ítem único de siempre
+  if (!items.length) return null;      // sin renglones legibles → el front usa el ítem único
   const suma = items.reduce((a, i) => a + i.importe, 0);
   // La suma de los renglones (neto) debe coincidir con el neto gravado leído del pie.
   if (neto && Math.abs(suma - Number(neto)) > Math.max(2, Number(neto) * 0.02)) return null;
@@ -25429,6 +25443,31 @@ function _parseVencimientosServicio(texto, total) {
     const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     out.push({ fecha: iso, importe: imp != null ? imp : null });
   };
+  // Importe argentino con o SIN separador de miles ("224.797,00" o "224797,00").
+  const RE_MONTO = '(?:\\d{1,3}(?:\\.\\d{3})+|\\d+),\\d{2}';
+  // 0) PRIORIDAD — tabla "VENCIMIENTO 1 / 2 / 3" (cooperativas y servicios): una fila con
+  //    las 3 fechas y otra con los 3 importes "Total a pagar" (es la fuente MÁS confiable;
+  //    estas facturas suelen traer además una 2da columna de importes que confunde).
+  {
+    const lns = String(texto).split(/\r?\n/).map((l) => l.trim());
+    const hdr = lns.findIndex((l) => /VENCIMIENTO\s*1\b/i.test(l) && /VENCIMIENTO\s*2\b/i.test(l) && /VENCIMIENTO\s*3\b/i.test(l));
+    if (hdr >= 0) {
+      let fechas = null, importes = null;
+      for (let k = hdr; k < Math.min(lns.length, hdr + 10); k++) {
+        const ds = lns[k].match(/\d{1,2}\/\d{1,2}\/\d{4}/g);
+        const ms = lns[k].match(new RegExp(RE_MONTO, 'g'));
+        if (!fechas && ds && ds.length >= 3) fechas = ds.slice(0, 3);
+        if (!importes && ms && ms.length >= 3) importes = ms.slice(0, 3);
+      }
+      if (fechas && importes) {
+        const res = fechas.map((f, i) => {
+          const m = f.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+          return { nro: i + 1, fecha: `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, importe: arNum(importes[i]) };
+        });
+        return res;   // tabla autoritativa: no mezclamos con los otros patrones
+      }
+    }
+  }
   let mm;
   // 1) "Vencimiento N  DD/MM/AAAA  importe"  (y variante con el importe adelante)
   const re1 = /Vencimiento\s*0?([12])\D{0,4}(\d{1,2}\/\d{1,2}\/\d{4})\D{0,4}(\d{1,3}(?:\.\d{3})*,\d{2})/gi;

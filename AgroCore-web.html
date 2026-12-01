@@ -3138,6 +3138,12 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
+      titulo:'📑 v2.494.6 — Importar factura: lee el detalle de las facturas ARCA "en línea" (y de 1 solo ítem)',
+      desc:'Sumamos el formato de <b>factura electrónica de ARCA</b> (grilla <i>Código · Producto · Cantidad · Precio Unit. · % Des/Rec · Subtotal · IVA · Subtotal/IVA</i>): ahora lee el <b>producto, la cantidad y el precio unitario</b> reales en vez de un ítem genérico. Y aunque la factura tenga <b>un solo renglón</b>, lo carga con su <b>descripción, cantidad y precio</b> correctos (antes, con 1 ítem, ponía "Factura …" y cantidad 1). Sigue validando que la suma dé el neto; si no puede leer el detalle, usa el ítem único.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
+      titulo:'🗓️ v2.494.5 — Vencimientos de la luz: toma los importes de la tabla correcta',
+      desc:'En las facturas de servicio que traen la <b>tabla “VENCIMIENTO 1 / 2 / 3”</b> (cooperativas), el sistema ahora toma los importes de <b>esa</b> tabla —la del “Total a pagar” por fecha— y ya no se confunde con una 2da columna de importes que algunas traen. Ej.: 11/12 <b>$224.797</b> · 21/12 <b>$230.237,09</b> · 31/12 <b>$235.677,17</b> (antes tomaba mal el 1ro). Además, al importar una factura, el botón <b>“+ Crear proveedor”</b> aparece también cuando se leyó el <b>nombre</b> aunque falte el CUIT (o al revés).' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
       titulo:'🗓️ v2.494.4 — Facturas de servicio: lee los 3 vencimientos escalonados (luz)',
       desc:'Al importar una <b>factura de servicios</b> (ej. la luz de la cooperativa) que trae <b>varios vencimientos con importe distinto según la fecha de pago</b> (1° sin recargo, 2° y 3° con recargo), el sistema ahora <b>carga solo los vencimientos</b> con su <b>fecha e importe</b> en la lista de "Vencimientos de pago". Por ejemplo: 11/12 $159.196 · 21/12 $163.048,54 · 31/12 $166.901,09. El <b>1er vencimiento</b> es el que se usa para la deuda y el aviso; si pagás más tarde, ya tenés a mano el importe con recargo.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
@@ -19230,8 +19236,9 @@ async function compCargarDesdePDF(input) {
         : '';
       const fuente = d.fuente === 'QR_ARCA' ? 'QR de ARCA' : 'texto del PDF';
       let html = `<span class="text-emerald-700">✅ ${tipoStr} ${String(d.puntoVenta).padStart(4,'0')}-${String(d.numero).padStart(8,'0')} cargada desde el ${fuente}${d.cuitEmisor?` · CUIT emisor ${d.cuitEmisor}`:''}${d.razonSocialEmisor?` · ${esc(d.razonSocialEmisor)}`:''} · CAE ${d.cae||'?'}</span>` + avisoNC;
-      if (!provMatch && d.cuitEmisor) {
-        const _nom = d.razonSocialEmisor ? `<b>${esc(d.razonSocialEmisor)}</b> (CUIT ${esc(d.cuitEmisor)})` : `con CUIT <b>${esc(d.cuitEmisor)}</b>`;
+      if (!provMatch && (d.cuitEmisor || d.razonSocialEmisor)) {
+        const _nom = d.razonSocialEmisor && d.cuitEmisor ? `<b>${esc(d.razonSocialEmisor)}</b> (CUIT ${esc(d.cuitEmisor)})`
+          : d.razonSocialEmisor ? `<b>${esc(d.razonSocialEmisor)}</b>` : `con CUIT <b>${esc(d.cuitEmisor)}</b>`;
         const _txtBtn = d.razonSocialEmisor ? '+ Crear proveedor con estos datos' : '+ Crear proveedor';
         html += `<div class="mt-2 p-2 bg-amber-50 border border-amber-300 rounded text-amber-900">
           ⚠️ El proveedor ${_nom} no está en el catálogo.${d.razonSocialEmisor ? '' : ' No se pudo leer la razón social — al crearlo te la pido.'}
