@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.6';
+const AGROCORE_VERSION = '2.494.7';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25265,11 +25265,28 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     // probamos el nombre suelto que aparece bajo ORIGINAL/DUPLICADO (formato ARCA online).
     const _esEtiqueta = (s) => /^(Domicilio|Condici[oó]n|C\.?U\.?I\.?T|Apellido|Ingresos|Fecha|Punto|Comp|Per[ií]odo|Raz[oó]n|IVA|COD)\b/i.test(s || '');
     let rsE = null;
-    const mEmiName = texto.match(/(?:ORIGINAL|DUPLICADO)\s*\n\s*([A-ZÁÉÍÓÚÑ0-9][^\n]{2,80})/);
-    if (mEmiName && !_esEtiqueta(mEmiName[1])) rsE = mEmiName[1].trim();
+    // 1) "Razón Social:" del EMISOR. En los PDF de ARCA el rótulo y el valor suelen estar
+    //    en LÍNEAS distintas (rótulos arriba, valores abajo), y en la misma fila conviven
+    //    varios rótulos ("Razón Social:  Condición IVA:") con sus valores debajo
+    //    ("Garay Luciano Oscar  Responsable Inscripto"). Tomamos el valor de la misma línea
+    //    o, si ahí está el rótulo de al lado, el de la línea de abajo, cortando antes de la
+    //    condición de IVA / CUIT.
+    {
+      const _lns = String(texto).split(/\r?\n/).map((l) => l.trim());
+      const _cut = (s) => String(s).split(/\s{2,}|\s(?:Responsable|Monotributo|Exento|Consumidor|Condici[oó]n|CUIT|I\.?V\.?A)/i)[0].trim();
+      const idx = _lns.findIndex((l) => /Raz[oó]n\s+Social\s*:/i.test(l));
+      if (idx >= 0) {
+        const same = (_lns[idx].match(/Raz[oó]n\s+Social\s*:\s*(.+)$/i) || [])[1] || '';
+        let c = _cut(same);
+        if (c && !_esEtiqueta(c) && /[A-Za-zÁÉÍÓÚÑ]{2,}/.test(c)) rsE = c;
+        if (!rsE && _lns[idx + 1]) { const c2 = _cut(_lns[idx + 1]); if (c2 && !_esEtiqueta(c2) && /[A-Za-zÁÉÍÓÚÑ]{2,}/.test(c2)) rsE = c2; }
+      }
+    }
+    // 2) Nombre suelto bajo ORIGINAL/DUPLICADO (ARCA online). Descartamos encabezados que
+    //    NO son el nombre del emisor ("FACTURA", "1 / 1", números, etc.).
     if (!rsE) {
-      const mRsE = texto.match(/Raz[oó]n\s+Social\s*:[ \t]*([^\n]+)/i);
-      if (mRsE && !_esEtiqueta(mRsE[1])) rsE = mRsE[1].trim();
+      const mEmiName = texto.match(/(?:ORIGINAL|DUPLICADO)\s*\n\s*([A-ZÁÉÍÓÚÑ0-9][^\n]{2,80})/);
+      if (mEmiName) { const c = mEmiName[1].trim(); if (!_esEtiqueta(c) && !/^(FACTURA|NOTA|RECIBO|REMITO|PRESUPUESTO|ORIGINAL|DUPLICADO)\b/i.test(c) && /[A-Za-zÁÉÍÓÚÑ]{3,}/.test(c) && !/^[\d\s/.\-]+$/.test(c)) rsE = c; }
     }
     if (!rsE) {
       // Nombre del emisor por SUFIJO SOCIETARIO (S.A., S.R.L., S.A.S., Ltda, Coop, S.H.)
@@ -25400,6 +25417,16 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
           }
         }
       } catch (_) { /* si la IA falla, seguimos con lo que sacó el parser de texto */ }
+    }
+
+    // COMBUSTIBLES: los impuestos internos (ICL/IDC, Ley 23.966) muchas veces figuran como
+    // "Conceptos No Gravados". Si el comprobante es de combustible y no detectamos "otros
+    // impuestos", pasamos ese no-gravado a OTROS IMPUESTOS para que se sume en "Otros
+    // impuestos y percepciones" (no infla el neto ni el IVA). El neto ya está calculado.
+    if (/GAS[\s-]?OIL|GASOIL|NAFTA|DIESEL|COMBUSTIBLE|\bICL\b|\bIDC\b|CUENTA Y ORDEN\s+DE\s+YPF/i.test(texto)
+        && Number(resultado.otrosImpuestos || 0) < 0.5 && Number(resultado.noGravado || 0) > 0.5) {
+      resultado.otrosImpuestos = Number(resultado.noGravado);
+      resultado.noGravado = 0;
     }
 
     // Renglones de la grilla (si el comprobante trae varios items detallados). Solo se

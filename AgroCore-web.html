@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
+      titulo:'🧾 v2.494.7 — Importar factura: razón social del proveedor + combustibles + aviso de stock',
+      desc:'Tres mejoras al importar facturas. <b>(1) Proveedor:</b> ahora lee bien la <b>razón social</b> en las facturas ARCA donde el nombre va debajo del rótulo (ej. “Garay Luciano Oscar”), en vez de poner “FACTURA”. <b>(2) Combustibles:</b> en facturas de nafta/gasoil, los <b>impuestos internos</b> (ICL/IDC) que figuran como “No Gravado” se cargan solos en <b>Otros impuestos y percepciones</b> (no inflan el neto ni el IVA). <b>(3) Aviso de stock:</b> en el detalle de la factura aparece una aclaración de que, si la compra <b>mueve stock</b>, hay que <b>asignar un artículo</b> a cada línea (las líneas sin artículo no suman al depósito). Recordá que si el total calculado no coincide con el informado, el sistema ya te muestra el aviso de <b>“Diferencia”</b> para revisar.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'01/12/2026',
       titulo:'📑 v2.494.6 — Importar factura: lee el detalle de las facturas ARCA "en línea" (y de 1 solo ítem)',
       desc:'Sumamos el formato de <b>factura electrónica de ARCA</b> (grilla <i>Código · Producto · Cantidad · Precio Unit. · % Des/Rec · Subtotal · IVA · Subtotal/IVA</i>): ahora lee el <b>producto, la cantidad y el precio unitario</b> reales en vez de un ítem genérico. Y aunque la factura tenga <b>un solo renglón</b>, lo carga con su <b>descripción, cantidad y precio</b> correctos (antes, con 1 ítem, ponía "Factura …" y cantidad 1). Sigue validando que la suma dé el neto; si no puede leer el detalle, usa el ítem único.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
@@ -16325,6 +16328,7 @@ function factCatFilterBar() {
       </select>
       <span class="text-slate-400">Elegí una familia y luego escribí en cada fila para buscar dentro de ella.</span>
     </div>
+    <div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">📦 Si la compra <b>mueve stock</b> (tenés un depósito elegido arriba), asigná un <b>artículo</b> a cada línea con el buscador 🔎 (o creálo con <b>+</b>). Las líneas sin artículo <b>no suman al depósito</b> — quedan solo como gasto/importe.</div>
     <datalist id="fi-datalist"></datalist>`;
 }
 // Rellena el datalist compartido según la familia elegida.
