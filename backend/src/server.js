@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.0';
+const AGROCORE_VERSION = '2.494.1';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24731,15 +24731,18 @@ const FACT_TIPO_AFIP = {
 // Guardas (para NO romper otros formatos): por renglón exige importe ~= cantidad * precioUnit
 // y descripción con letras; y globalmente exige que la SUMA de importes coincida con el
 // neto gravado. Si algo no cuadra, devuelve null y el front usa el ítem único de siempre.
-function _parseItemsGridFactura(texto, neto) {
+function _parseItemsGridFactura(texto, neto, alicPred) {
   if (!texto) return null;
   const _n = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
   const TASAS = [0, 2.5, 5, 10.5, 21, 27];
   const reNum = '[\\d.]+,\\d{2,4}';
-  // cant | (codigo+)descripcion | %IVA | PR.UNIT | (DESC% opcional) | IMPORTE
+  // cant | (codigo+)descripcion | [%IVA opcional] | PR.UNIT | [DESC% opcional] | IMPORTE
+  // El %IVA puede venir inline O en una línea aparte (pdf.js lo separa por su posición);
+  // por eso es opcional acá y, si no está en el renglón, usamos la alícuota predominante.
   const reLine = new RegExp(
-    '^\\s*(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+(.*?)\\s+(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+(' +
+    '^\\s*(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+(.+?)\\s+(?:(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+)?(' +
     reNum + ')\\s+(?:[\\d.]+,\\d{1,2}\\s*%\\s+)?(' + reNum + ')\\s*$');
+  const alicDefault = TASAS.includes(Number(alicPred)) ? Number(alicPred) : 21;
   const items = [];
   for (const raw of String(texto).split('\n')) {
     const m = raw.match(reLine);
@@ -24749,8 +24752,8 @@ function _parseItemsGridFactura(texto, neto) {
     const toks = desc.split(/\s+/);
     while (toks.length > 1 && /^[-.\d/]+$/.test(toks[0])) toks.shift(); // sacar códigos al inicio
     desc = toks.join(' ').slice(0, 300);
-    let alic = _n(m[3].includes(',') ? m[3] : m[3] + ',00');
-    alic = TASAS.reduce((b, t) => (Math.abs(t - alic) < Math.abs(b - alic) ? t : b), 21);
+    let alic = alicDefault;
+    if (m[3]) { const a = _n(m[3].includes(',') ? m[3] : m[3] + ',00'); alic = TASAS.reduce((b, t) => (Math.abs(t - a) < Math.abs(b - a) ? t : b), 21); }
     const pu = _n(m[4]), imp = _n(m[5]);
     if (!(cant > 0 && pu > 0 && imp > 0)) continue;
     if (Math.abs(cant * pu - imp) > Math.max(1, imp * 0.02)) continue; // importe = cant*pu
@@ -24758,7 +24761,7 @@ function _parseItemsGridFactura(texto, neto) {
     items.push({ descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +imp.toFixed(2) });
     if (items.length >= 200) break;
   }
-  if (!items.length) return null;
+  if (items.length < 2) return null;   // 1 solo renglón: no aporta vs el ítem único de siempre
   const suma = items.reduce((a, i) => a + i.importe, 0);
   // La suma de los renglones (neto) debe coincidir con el neto gravado leído del pie.
   if (neto && Math.abs(suma - Number(neto)) > Math.max(2, Number(neto) * 0.02)) return null;
@@ -25328,7 +25331,9 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     // adjuntan si la suma de los renglones coincide con el neto gravado; si no, el front
     // sigue usando el ítem único de siempre.
     try {
-      const _items = _parseItemsGridFactura(texto, resultado.netoGravado);
+      const _alicPred = resultado.iva27 != null ? 27 : resultado.iva105 != null ? 10.5
+        : resultado.iva25 != null ? 2.5 : resultado.iva5 != null ? 5 : 21;
+      const _items = _parseItemsGridFactura(texto, resultado.netoGravado, _alicPred);
       if (_items && _items.length) resultado.items = _items;
     } catch (_) { /* si falla, se ignora y queda el ítem único */ }
 
