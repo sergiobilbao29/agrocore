@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.1';
+const AGROCORE_VERSION = '2.494.2';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1980,7 +1980,7 @@ async function _iaAnalizarDocumento({ buffer, mime, filename, textoPdf }, ia) {
     'Sos un clasificador de documentos de una empresa agropecuaria argentina. Mirá el documento y respondé SOLO un JSON con esta forma:',
     '{ "tipo": "...", "resumen": "...", "datos": { ... } }',
     'tipo debe ser UNO de: factura_compra, liquidacion_cereal, liquidacion_animales, orden_trabajo, gasto, cheque, otro.',
-    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero, fecha, letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total.',
+    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero, fecha, letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items".',
     'MUY IMPORTANTE en facturas de COMBUSTIBLE (naftas/gasoil de estaciones YPF, Shell, Axion...): además del neto y el IVA 21%, traen ICL (Impuesto a los Combustibles Líquidos) e IDC (Impuesto al Dióxido de Carbono) y a veces un descuento. En esas, netoGravado = subtotal gravado, iva = IVA 21%, y otrosImpuestos = ICL + IDC sumados. Verificá que netoGravado + iva + noGravado + otrosImpuestos sea igual al total (si hay descuento, descontalo del neto).',
     '- liquidacion_cereal: liquidación primaria de granos / venta de cereal. datos: comprador, numero, fecha, grano, neto.',
     '- liquidacion_animales: liquidación de compra directa/faena de hacienda (porcinos/bovinos). datos: comprador, numero, fecha, categoria, cabezas, neto.',
@@ -24733,32 +24733,57 @@ const FACT_TIPO_AFIP = {
 // neto gravado. Si algo no cuadra, devuelve null y el front usa el ítem único de siempre.
 function _parseItemsGridFactura(texto, neto, alicPred) {
   if (!texto) return null;
-  const _n = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+  const _n = (s) => Number(String(s).replace(/\$/g, '').trim().replace(/\./g, '').replace(',', '.'));
   const TASAS = [0, 2.5, 5, 10.5, 21, 27];
+  const _snap = (a) => TASAS.reduce((b, t) => (Math.abs(t - a) < Math.abs(b - a) ? t : b), 21);
+  const _cleanDesc = (d) => {
+    const toks = String(d).trim().split(/\s+/);
+    while (toks.length > 1 && /^[-.\d/]+$/.test(toks[0])) toks.shift(); // sacar códigos al inicio
+    return toks.join(' ').slice(0, 300);
+  };
   const reNum = '[\\d.]+,\\d{2,4}';
-  // cant | (codigo+)descripcion | [%IVA opcional] | PR.UNIT | [DESC% opcional] | IMPORTE
-  // El %IVA puede venir inline O en una línea aparte (pdf.js lo separa por su posición);
-  // por eso es opcional acá y, si no está en el renglón, usamos la alícuota predominante.
-  const reLine = new RegExp(
-    '^\\s*(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+(.+?)\\s+(?:(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+)?(' +
-    reNum + ')\\s+(?:[\\d.]+,\\d{1,2}\\s*%\\s+)?(' + reNum + ')\\s*$');
   const alicDefault = TASAS.includes(Number(alicPred)) ? Number(alicPred) : 21;
+  // PATRÓN A — cantidad primero (TodoCampo, ARCA clásico):
+  //   CANT [codigo] DESC [%IVA inline opcional] PR.UNIT [DESC% opcional] IMPORTE
+  //   (el %IVA puede venir en una línea aparte: por eso es opcional y usamos la predominante)
+  const reA = new RegExp(
+    '^\\s*(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+(.+?)\\s+(?:(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%\\s+)?\\$?\\s*(' +
+    reNum + ')\\s+(?:[\\d.]+,\\d{1,2}\\s*%\\s+)?\\$?\\s*(' + reNum + ')\\s*$');
+  // PATRÓN B — descripción primero, cantidad en el medio, montos con "$" (FIX IT y afines):
+  //   DESC CANT  <2 a 4 montos: PR.UNIT [IVA$] [SUBTOTAL/TOTAL]>
+  const reB = new RegExp('^\\s*(.+?)\\s+(\\d{1,5}(?:[.,]\\d{1,3})?)\\s+((?:\\$?\\s*' + reNum + '\\s*){2,4})$');
   const items = [];
   for (const raw of String(texto).split('\n')) {
-    const m = raw.match(reLine);
-    if (!m) continue;
-    const cant = _n(m[1].includes(',') ? m[1] : m[1] + ',00');
-    let desc = m[2].trim();
-    const toks = desc.split(/\s+/);
-    while (toks.length > 1 && /^[-.\d/]+$/.test(toks[0])) toks.shift(); // sacar códigos al inicio
-    desc = toks.join(' ').slice(0, 300);
-    let alic = alicDefault;
-    if (m[3]) { const a = _n(m[3].includes(',') ? m[3] : m[3] + ',00'); alic = TASAS.reduce((b, t) => (Math.abs(t - a) < Math.abs(b - a) ? t : b), 21); }
-    const pu = _n(m[4]), imp = _n(m[5]);
-    if (!(cant > 0 && pu > 0 && imp > 0)) continue;
-    if (Math.abs(cant * pu - imp) > Math.max(1, imp * 0.02)) continue; // importe = cant*pu
-    if (!/[a-zA-ZÁÉÍÓÚÑáéíóúñ]/.test(desc)) continue;                   // la desc debe tener letras
-    items.push({ descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +imp.toFixed(2) });
+    let it = null;
+    let m = raw.match(reA);
+    if (m) {
+      const cant = _n(m[1].includes(',') ? m[1] : m[1] + ',00');
+      const desc = _cleanDesc(m[2]);
+      const alic = m[3] ? _snap(_n(m[3].includes(',') ? m[3] : m[3] + ',00')) : alicDefault;
+      const pu = _n(m[4]), imp = _n(m[5]);
+      if (cant > 0 && pu > 0 && imp > 0 && Math.abs(cant * pu - imp) <= Math.max(1, imp * 0.02) && /[a-zA-ZÁÉÍÓÚÑáéíóúñ]/.test(desc))
+        it = { descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +imp.toFixed(2) };
+    }
+    if (!it) {
+      m = raw.match(reB);
+      if (m) {
+        const desc = _cleanDesc(m[1]);
+        const cant = _n(m[2].includes(',') ? m[2] : m[2] + ',00');
+        const amts = (m[3].match(new RegExp('\\$?\\s*' + reNum, 'g')) || []).map(_n);
+        if (desc && /[a-zA-ZÁÉÍÓÚÑáéíóúñ]/.test(desc) && cant > 0 && amts.length >= 2) {
+          const pu = amts[0];
+          const net = +(cant * pu).toFixed(2);         // neto del renglón = cant * precio unitario
+          const last = amts[amts.length - 1];
+          let alic = alicDefault, ok = false;
+          if (amts.some((a) => Math.abs(a - net) <= Math.max(1, net * 0.02))) ok = true;   // hay columna subtotal = neto
+          for (const t of [21, 10.5, 27, 2.5, 5]) {                                        // o la última = neto*(1+tasa)
+            if (Math.abs(last - net * (1 + t / 100)) <= Math.max(1, last * 0.02)) { alic = t; ok = true; break; }
+          }
+          if (ok && net > 0) it = { descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: net };
+        }
+      }
+    }
+    if (it) items.push(it);
     if (items.length >= 200) break;
   }
   if (items.length < 2) return null;   // 1 solo renglón: no aporta vs el ítem único de siempre
@@ -24814,8 +24839,29 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
         noGravado: noGrav > 0.005 ? +noGrav.toFixed(2) : 0,
         descripcionItem: dat.descripcion || null,
         cantidadItem: dat.cantidad != null && _n(dat.cantidad) > 0 ? _n(dat.cantidad) : null,
+        items: _iaItems(dat.items, neto),
         moneda: /US|USD|D[OÓ]LAR|DOL/.test(monRaw) ? 'DOL' : 'PES', cotizacion: 1,
       };
+    };
+    // Normaliza y valida los renglones que devolvió la IA: 2+ items y que la suma de
+    // cantidad*precioUnit coincida con el neto. Si no, devuelve null (queda el ítem único).
+    const _iaItems = (arr, netoRef) => {
+      if (!Array.isArray(arr) || arr.length < 2) return null;
+      const TASAS = [0, 2.5, 5, 10.5, 21, 27];
+      const _num = (v) => { const x = Number(v); return isFinite(x) ? x : 0; };
+      const out = [];
+      for (const it of arr) {
+        const desc = String(it?.descripcion || '').trim().slice(0, 300);
+        const cant = _num(it?.cantidad);
+        const pu = _num(it?.precioUnit);
+        let alic = _num(it?.alicuotaIva);
+        alic = TASAS.reduce((b, t) => (Math.abs(t - alic) < Math.abs(b - alic) ? t : b), 21);
+        if (!desc || cant <= 0 || pu <= 0) return null;
+        out.push({ descripcion: desc, cantidad: cant, precioUnit: +pu.toFixed(4), alicuotaIva: alic, importe: +(cant * pu).toFixed(2) });
+      }
+      const suma = out.reduce((a, i) => a + i.importe, 0);
+      if (netoRef && Math.abs(suma - Number(netoRef)) > Math.max(2, Number(netoRef) * 0.05)) return null;
+      return out;
     };
     // Foto/imagen: la leemos con IA (visión). ARCA no aplica acá; es una factura fotografiada.
     if (esImagen) {
@@ -25318,6 +25364,7 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
             if (!resultado.razonSocialEmisor && iaMap.razonSocialEmisor) resultado.razonSocialEmisor = iaMap.razonSocialEmisor;
             if (!resultado.descripcionItem && iaMap.descripcionItem) resultado.descripcionItem = iaMap.descripcionItem;
             if (iaMap.cantidadItem && !resultado.cantidadItem) resultado.cantidadItem = iaMap.cantidadItem;
+            if (!resultado.items && Array.isArray(iaMap.items) && iaMap.items.length) resultado.items = iaMap.items;
             if (iaMap.otrosImpuestos) resultado.otrosImpuestos = (resultado.otrosImpuestos || 0) || iaMap.otrosImpuestos;
             if (iaMap.noGravado) resultado.noGravado = (resultado.noGravado || 0) || iaMap.noGravado;
             if (iaMap.moneda && (!resultado.moneda || resultado.moneda === 'PES')) resultado.moneda = iaMap.moneda;
