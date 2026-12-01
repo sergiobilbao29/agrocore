@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.2';
+const AGROCORE_VERSION = '2.495.3';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -3068,37 +3068,47 @@ async function _eliminarEmpresaCascada(empresaId, { force = false } = {}) {
     const isFK = e?.code === 'P2003' || /Foreign key|violates foreign key/i.test(String(e?.message || ''));
     if (!isFK) throw e;
     if (!force) return { ok: false, tieneRelacionados: true };
+    // Lista COMPLETA de tablas con companyId (hijas primero, luego cabeceras y maestros).
+    // Los detalles sin companyId (facturaItem, etc.) se borran solos por onDelete:Cascade al
+    // borrar su cabecera; igual se incluyen y, si no tienen companyId, el deleteMany es no-op.
+    // Se corre en VARIAS PASADAS para que el ORDEN no importe: si una borra falla por FK
+    // (porque todavía tiene hijos de otra tabla), se reintenta en la pasada siguiente.
+    const TABLAS_EMPRESA = [
+      'userCompany',
+      // detalles / hijos
+      'facturaItem', 'facturaCompraItem', 'laborInsumo', 'liquidacionCerealConcepto', 'liquidacionCerealRetencion',
+      'liquidacionDeduccion', 'liquidacionHaciendaRenglon', 'cuotaCredito', 'insumoAplicado', 'laborAplicada',
+      'guiaHaciendaRenglon', 'guiaHaciendaPago', 'rodeoEvento', 'animalEvento', 'recuentoCaravana', 'imputacionCC',
+      'entregaGrano', 'entregaCereal', 'granoCtaMov', 'canjeCtaMov', 'moliendaParte', 'secadoPartida',
+      'canjeOperacion', 'retencion', 'vendedorMovimiento', 'compensacion', 'aplicacionCreditoFiscal',
+      'arrendamientoVentaPago', 'corteForraje', 'ordenEmpaque', 'ordenTrabajoRenglon', 'formulaMoliendaItem',
+      'mezclaComponente', 'mensaje', 'entregaRopa', 'viajeLiquidacion', 'remitoCompraItem', 'remitoFacturaLink',
+      'minimoNoSujeto', 'minimoRetencion', 'alicuota', 'intercompanyMovimiento',
+      // cabeceras transaccionales
+      'movimientoEmpleado', 'liquidacionSueldo', 'liquidacionCereal', 'liquidacionHacienda', 'credito', 'cheque',
+      'factura', 'facturaCompra', 'remitoCompra', 'remitoInterno', 'ctaCte', 'efectivo', 'flujoCaja',
+      'arrendamiento', 'arrendamientoVenta', 'viaje', 'guiaHacienda', 'faena', 'contratoCereal', 'molienda',
+      'canje', 'parteMolienda', 'ordenTrabajo', 'haciendaMovimiento', 'haciendaStock', 'bancoMovimiento',
+      'bancoCuenta', 'conciliacionBancaria', 'movimiento', 'animal', 'caravana', 'activoFijo', 'mantenimientoActivo',
+      'cotizacion', 'documentoEmitido', 'pagoFiscal', 'resumenTarjeta', 'recordatorio', 'recordatorioOculto',
+      'balanceAjusteManual', 'chatEstado', 'pushSubscription', 'importLote', 'sociedadCampo', 'formulaMolienda',
+      'canjeParidad', 'mensajeGrupo', 'adjunto',
+      // maestros / catálogos
+      'rodeo', 'lote', 'campana', 'campo', 'empleado', 'suscripcion', 'secuenciaComprobante', 'categoriaGasto',
+      'categoriaArticulo', 'categoriaPlanilla', 'categoriaHaciendaConfig', 'centroCosto', 'cliente', 'proveedor',
+      'catalogo', 'producto', 'transportista', 'chofer', 'camion', 'acoplado', 'regimenRetencion', 'tributoCatalogo',
+      'trialSignup',
+      // depósitos: solo los EXCLUSIVOS (los compartidos tienen companyId null → se preservan)
+      'deposito',
+    ];
     await prisma.$transaction(async (tx) => {
-      const m = (model) => tx[model] ? tx[model].deleteMany({ where: { companyId: empresaId } }).catch(() => null) : null;
-      await tx.userCompany.deleteMany({ where: { companyId: empresaId } });
-      // Detalles e items que dependen de cabeceras (se borran primero por FK)
-      await m('facturaItem'); await m('facturaCompraItem'); await m('laborInsumo');
-      await m('liquidacionCerealConcepto'); await m('liquidacionCerealRetencion');
-      await m('liquidacionDeduccion'); await m('liquidacionHaciendaRenglon');
-      await m('cuotaCredito'); await m('insumoAplicado'); await m('laborAplicada');
-      await m('guiaHaciendaRenglon'); await m('guiaHaciendaPago'); await m('rodeoEvento');
-      await m('mantenimientoActivo'); await m('recuentoCaravana'); await m('imputacionCC');
-      await m('entregaGrano'); await m('granoCtaMov'); await m('moliendaParte'); await m('canjeOperacion');
-      await m('retencion'); await m('vendedorMovimiento'); await m('compensacion');
-      // Cabeceras transaccionales
-      await m('movimientoEmpleado'); await m('liquidacionSueldo'); await m('liquidacionCereal');
-      await m('liquidacionHacienda'); await m('credito'); await m('cheque'); await m('factura');
-      await m('facturaCompra'); await m('remitoCompra'); await m('remitoInterno'); await m('ctaCte');
-      await m('efectivo'); await m('flujoCaja'); await m('arrendamiento'); await m('viaje');
-      await m('guiaHacienda'); await m('faena'); await m('contratoCereal'); await m('molienda');
-      await m('haciendaMovimiento'); await m('haciendaStock'); await m('bancoMovimiento');
-      await m('bancoCuenta'); await m('conciliacionBancaria'); await m('movimiento');
-      await m('animal'); await m('caravana'); await m('activoFijo');
-      // Maestros
-      await m('rodeo'); await m('lote'); await m('campana'); await m('campo'); await m('empleado');
-      await m('suscripcion'); await m('secuenciaComprobante'); await m('categoriaGasto');
-      await m('categoriaArticulo'); await m('categoriaPlanilla'); await m('cliente'); await m('proveedor');
-      await m('catalogo'); await m('producto');
-      // Depósitos: pueden ser compartidos (companyId null). Solo borrar los exclusivos.
-      if (tx.deposito) await tx.deposito.deleteMany({ where: { companyId: empresaId } }).catch(() => null);
-      // Borrar la empresa misma
+      for (let pasada = 0; pasada < 4; pasada++) {
+        for (const t of TABLAS_EMPRESA) {
+          if (tx[t]) await tx[t].deleteMany({ where: { companyId: empresaId } }).catch(() => null);
+        }
+      }
       await tx.company.delete({ where: { id: empresaId } });
-    });
+    }, { timeout: 120000, maxWait: 20000 });
     return { ok: true, forzado: true };
   }
 }

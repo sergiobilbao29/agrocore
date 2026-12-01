@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
+      titulo:'🗑️ v2.495.3 — Borrar empresa (Forzar): ahora elimina TODOS los datos sin error de FK',
+      desc:'Al <b>borrar una empresa</b> con la opción <b>Forzar</b>, el borrado en cascada ahora cubre <b>todas</b> las tablas de la empresa (se habían quedado afuera varias: órdenes de trabajo, canjes, partes de molienda, recordatorios, cotizaciones, transportistas/choferes/camiones, fórmulas, etc.). Antes, en empresas con muchos datos, tiraba "foreign key constraint violated" y no se podía borrar. Además se corre en <b>varias pasadas</b> para que el orden de las tablas no importe y con un <b>tiempo de transacción más amplio</b> para empresas grandes.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
       titulo:'🧮 v2.495.2 — Importar factura: impuestos internos aparte + se limpia entre un archivo y otro',
       desc:'Dos correcciones. <b>(1)</b> En facturas/tickets de <b>combustible</b>, los <b>impuestos internos</b> (ICL/IDC o "Conceptos No Gravados") vuelven a cargarse <b>solos en "Otros impuestos y percepciones"</b>, y el <b>neto</b> sale de <b>total − impuestos internos</b> (no un cálculo forzado al 21% sobre todo). Así el detalle respeta el comprobante y el total del QR cierra igual. <b>(2)</b> Al importar un <b>archivo nuevo</b> (PDF o foto) en el formulario de compra, ahora se <b>limpia lo del archivo anterior</b> (ítems, vencimientos, otros impuestos, total informado) antes de cargar los datos nuevos — ya no se pisan ni quedan restos del import previo.' },
     { tag:'Novedad', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'01/12/2026',
