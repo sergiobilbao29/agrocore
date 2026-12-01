@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.3';
+const AGROCORE_VERSION = '2.494.4';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25441,6 +25441,17 @@ function _parseVencimientosServicio(texto, total) {
   // 3) "VENCIMIENTO: DD/MM/AAAA"  (no CAE / CESP / Próximo)
   const re4 = /VENCIMIENTO\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/gi;
   while ((mm = re4.exec(texto))) { const ctx = texto.slice(Math.max(0, mm.index - 30), mm.index); if (/CESP|CAE|Prox/i.test(ctx)) continue; add(mm[1], total); }
+  // 5) Cooperativas / servicios con varios vencimientos ESCALONADOS (importe distinto
+  //    según la fecha, por recargo). Formatos:
+  //      "VENCIMIENTO DD/MM/AAAA Total $ 159.196,00"   (1er vencimiento)
+  //      "VTO 2: DD/MM/AAAA Recargo:... $ 163.048,54"  (tomamos el ÚLTIMO importe del renglón)
+  for (const ln of String(texto).split(/\r?\n/)) {
+    if (/CAE|CESP|Emisi|Pr[oó]x/i.test(ln)) continue;                  // saltear CAE / deuda / emisión
+    const m5 = ln.match(/VENCIMIENTO\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+Total\s*\$?\s*([\d.]+,\d{2})/i);
+    if (m5) { add(m5[1], arNum(m5[2])); continue; }
+    const m6 = ln.match(/\bVTO\s*0?[123]?\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (m6) { const amts = ln.match(/[\d.]+,\d{2}/g); if (amts && amts.length) add(m6[1], arNum(amts[amts.length - 1])); }
+  }
   // 4) Fallback: una fecha pegada al TOTAL (<= 1 salto de línea), sin CESP/CAE/Emisión
   if (out.length === 0 && total) {
     let fmt; try { fmt = Number(total).toLocaleString('es-AR', { minimumFractionDigits: 2 }); } catch { fmt = String(total); }
