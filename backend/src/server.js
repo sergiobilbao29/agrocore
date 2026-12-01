@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.0';
+const AGROCORE_VERSION = '2.495.1';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24960,22 +24960,38 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       //    la razón social y la discriminación de IVA/otros impuestos.
       if (qrFields) {
         const out = { ...qrFields };
+        const T = Number(out.total || 0);
+        // La IA aporta descripción del ítem y razón social. La discriminación de importes
+        // (neto/IVA/otros) SOLO se usa si RECONCILIA con el total OFICIAL del QR; si no
+        // (la IA leyó mal los números de una foto térmica), el total manda y deducimos el
+        // neto de ese total (total/1.21), evitando dejar importes que no cierran.
+        out.descripcionItem = mapped ? (mapped.descripcionItem || null) : null;
+        out.cantidadItem = mapped ? (mapped.cantidadItem || null) : null;
+        out.razonSocialEmisor = mapped ? (mapped.razonSocialEmisor || null) : null;
+        let items = null;
         if (mapped) {
-          out.razonSocialEmisor = mapped.razonSocialEmisor || null;
-          out.descripcionItem = mapped.descripcionItem || null;
-          out.cantidadItem = mapped.cantidadItem || null;
-          out.items = mapped.items || null;
-          out.netoGravado = mapped.netoGravado || null;
-          out.otrosImpuestos = mapped.otrosImpuestos || 0;
-          out.noGravado = mapped.noGravado || 0;
-          out.iva21 = mapped.iva21; out.iva105 = mapped.iva105; out.iva27 = mapped.iva27;
+          const net = Number(mapped.netoGravado || 0);
+          const ivaIA = Number(mapped.iva21 || mapped.iva105 || mapped.iva27 || 0);
+          const otros = Number(mapped.otrosImpuestos || 0), noG = Number(mapped.noGravado || 0);
+          const sumIA = net + ivaIA + otros + noG;
+          const reconc = net > 0 && T > 0 && Math.abs(sumIA - T) <= Math.max(50, T * 0.02);
+          if (reconc) {
+            out.netoGravado = net; out.iva21 = mapped.iva21; out.iva105 = mapped.iva105; out.iva27 = mapped.iva27;
+            out.otrosImpuestos = otros; out.noGravado = noG;
+            items = Array.isArray(mapped.items) ? mapped.items : null;
+          }
         }
-        // Si no tenemos neto, lo deducimos del total oficial (sacando otros/no gravados).
-        if ((out.netoGravado == null || out.netoGravado <= 0) && out.total) {
-          const base = Number(out.total) - Number(out.otrosImpuestos || 0) - Number(out.noGravado || 0);
-          out.netoGravado = base > 0 ? +(base / 1.21).toFixed(2) : null;
-          if (!out.iva21 && !out.iva105 && !out.iva27 && out.netoGravado) out.iva21 = +(out.netoGravado * 0.21).toFixed(2);
+        if (out.netoGravado == null || out.netoGravado <= 0) {
+          // Fallback con el total oficial del QR. En combustibles los impuestos internos no
+          // se pueden separar del total solos: el total queda correcto y, si hace falta,
+          // el usuario ajusta el neto/no gravado.
+          out.otrosImpuestos = 0; out.noGravado = 0;
+          out.netoGravado = T > 0 ? +(T / 1.21).toFixed(2) : null;
+          out.iva21 = out.netoGravado ? +(out.netoGravado * 0.21).toFixed(2) : null;
+          out.iva105 = null; out.iva27 = null;
+          items = null;
         }
+        out.items = items;
         return res.json({ ok: true, data: out, viaIA: !!mapped, viaQR: true });
       }
       if (mapped) return res.json({ ok: true, data: mapped, viaIA: true });
