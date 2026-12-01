@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.1';
+const AGROCORE_VERSION = '2.495.2';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24961,35 +24961,36 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       if (qrFields) {
         const out = { ...qrFields };
         const T = Number(out.total || 0);
-        // La IA aporta descripción del ítem y razón social. La discriminación de importes
-        // (neto/IVA/otros) SOLO se usa si RECONCILIA con el total OFICIAL del QR; si no
-        // (la IA leyó mal los números de una foto térmica), el total manda y deducimos el
-        // neto de ese total (total/1.21), evitando dejar importes que no cierran.
         out.descripcionItem = mapped ? (mapped.descripcionItem || null) : null;
         out.cantidadItem = mapped ? (mapped.cantidadItem || null) : null;
         out.razonSocialEmisor = mapped ? (mapped.razonSocialEmisor || null) : null;
+        // Impuestos que van DESPUÉS del IVA (impuestos internos de combustible ICL/IDC,
+        // percepciones, no gravados): se RESPETAN tal como los leyó la IA — no dependen del
+        // renglón y no se pueden deducir del total. En combustibles el "No Gravado" es el
+        // impuesto interno: lo pasamos a "Otros impuestos".
+        let otros = mapped ? Number(mapped.otrosImpuestos || 0) : 0;
+        let noGrav = mapped ? Number(mapped.noGravado || 0) : 0;
+        const esComb = /GAS[\s-]?OIL|GASOIL|NAFTA|DIESEL|COMBUSTIBLE|\bYPF\b|SHELL|AXION/i
+          .test(String(out.descripcionItem || '') + ' ' + String(out.razonSocialEmisor || ''));
+        if (esComb && noGrav > 0.5 && otros < 0.5) { otros = noGrav; noGrav = 0; }
+        out.otrosImpuestos = otros; out.noGravado = noGrav;
+        const base = T - otros - noGrav;                 // base gravada oficial (sin esos impuestos)
         let items = null;
         if (mapped) {
           const net = Number(mapped.netoGravado || 0);
           const ivaIA = Number(mapped.iva21 || mapped.iva105 || mapped.iva27 || 0);
-          const otros = Number(mapped.otrosImpuestos || 0), noG = Number(mapped.noGravado || 0);
-          const sumIA = net + ivaIA + otros + noG;
-          const reconc = net > 0 && T > 0 && Math.abs(sumIA - T) <= Math.max(50, T * 0.02);
-          if (reconc) {
+          // Usamos el neto/IVA de la IA SOLO si (neto + IVA) coincide con la base oficial.
+          if (net > 0 && base > 0 && Math.abs((net + ivaIA) - base) <= Math.max(50, base * 0.03)) {
             out.netoGravado = net; out.iva21 = mapped.iva21; out.iva105 = mapped.iva105; out.iva27 = mapped.iva27;
-            out.otrosImpuestos = otros; out.noGravado = noG;
             items = Array.isArray(mapped.items) ? mapped.items : null;
           }
         }
         if (out.netoGravado == null || out.netoGravado <= 0) {
-          // Fallback con el total oficial del QR. En combustibles los impuestos internos no
-          // se pueden separar del total solos: el total queda correcto y, si hace falta,
-          // el usuario ajusta el neto/no gravado.
-          out.otrosImpuestos = 0; out.noGravado = 0;
-          out.netoGravado = T > 0 ? +(T / 1.21).toFixed(2) : null;
+          // Deducimos el neto de la BASE oficial (total − impuestos que van aparte), al 21%.
+          // En combustibles esto da el neto correcto si la IA leyó bien el impuesto interno.
+          out.netoGravado = base > 0 ? +(base / 1.21).toFixed(2) : null;
           out.iva21 = out.netoGravado ? +(out.netoGravado * 0.21).toFixed(2) : null;
-          out.iva105 = null; out.iva27 = null;
-          items = null;
+          out.iva105 = null; out.iva27 = null; items = null;
         }
         out.items = items;
         return res.json({ ok: true, data: out, viaIA: !!mapped, viaQR: true });

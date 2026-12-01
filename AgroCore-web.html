@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
+      titulo:'🧮 v2.495.2 — Importar factura: impuestos internos aparte + se limpia entre un archivo y otro',
+      desc:'Dos correcciones. <b>(1)</b> En facturas/tickets de <b>combustible</b>, los <b>impuestos internos</b> (ICL/IDC o "Conceptos No Gravados") vuelven a cargarse <b>solos en "Otros impuestos y percepciones"</b>, y el <b>neto</b> sale de <b>total − impuestos internos</b> (no un cálculo forzado al 21% sobre todo). Así el detalle respeta el comprobante y el total del QR cierra igual. <b>(2)</b> Al importar un <b>archivo nuevo</b> (PDF o foto) en el formulario de compra, ahora se <b>limpia lo del archivo anterior</b> (ítems, vencimientos, otros impuestos, total informado) antes de cargar los datos nuevos — ya no se pisan ni quedan restos del import previo.' },
     { tag:'Novedad', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'01/12/2026',
       titulo:'🔳 v2.495.1 — Importar por FOTO: ahora lee el QR de ARCA (datos oficiales, aun de costado)',
       desc:'Al importar una factura por <b>foto</b>, el sistema ahora <b>lee el QR de ARCA de la imagen</b> y toma de ahí los <b>datos oficiales</b>: número, punto de venta, fecha, CUIT del emisor, <b>total</b> y CAE — <b>exactos y aunque la foto esté rotada o sea un ticket térmico</b> (antes la IA leía mal los números). La IA se usa solo para el <b>detalle</b> (ítem y razón social), y si lo que leyó la IA <b>no coincide con el total oficial del QR</b>, el sistema usa el total del QR y deduce el neto, para que <b>siempre cierre</b> (sin el cartel de "Diferencia"). Ej.: el ticket de combustible de Saby Hermanos ahora entra con N° 0022-00006460, 21/11/2026 y <b>$2.399.000</b> bien. <i>Para el detalle fino del IVA de combustibles conviene el PDF; por foto queda el total correcto y el resto editable. Nota técnica: cada instancia instala solas las dependencias al actualizar; si una no tiene el lector de QR, sigue con la IA.</i>' },
@@ -19168,6 +19171,14 @@ async function compCargarDesdePDF(input) {
     const d = j.data;
     // Guardar datos del PDF para enviarlos a backend al guardar (CUIT, razón social aunque no haya proveedor)
     state._compraPdfData = d;
+
+    // LIMPIAR lo que haya quedado de un import ANTERIOR (otros impuestos, vencimientos,
+    // total informado e ítems) para que al importar otro archivo NO se pisen datos.
+    state._compTributos = [];
+    try { const _cv = document.getElementById('comp-vtos'); if (_cv) _cv.innerHTML = ''; } catch (_) {}
+    try { const _inf = document.getElementById('comp-t-informado'); if (_inf) _inf.value = ''; } catch (_) {}
+    try { const _tb = document.getElementById('fi-tbody'); if (_tb) _tb.innerHTML = factItemRow(0, { cantidad: 1, precioUnit: 0, alicuotaIva: 21 }); } catch (_) {}
+    try { compOtrosRender(); } catch (_) {}
 
     // Autopoblar campos
     const setVal = (id, valor) => { const el = document.getElementById(id); if (el && valor != null && valor !== '') el.value = valor; };
