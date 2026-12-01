@@ -31,6 +31,8 @@
   },
   "optionalDependencies": {
     "pdf-parse": "^1.1.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "jimp": "^0.22.12",
+    "jsqr": "^1.4.0"
   }
 }

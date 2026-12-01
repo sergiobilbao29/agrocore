@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.8';
+const AGROCORE_VERSION = '2.495.0';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24725,6 +24725,67 @@ const FACT_TIPO_AFIP = {
   2: 'NDA', 7: 'NDB', 12: 'NDC',            // Notas de débito
   3: 'NCA', 8: 'NCB', 13: 'NCC',            // Notas de crédito
 };
+// ---- QR de ARCA desde una IMAGEN (foto) ----
+// jimp (decodifica JPG/PNG a píxeles) y jsqr (lee el QR) son OPCIONALES: si no están
+// instalados, devolvemos null y se sigue con la IA (sin romper nada). Instalar con:
+//   cd C:\AgroCore\backend; npm install jimp jsqr
+let _jimpMod = null, _jsqrMod = null, _qrLibsTried = false;
+async function _loadQrLibs() {
+  if (_qrLibsTried) return _jimpMod && _jsqrMod;
+  _qrLibsTried = true;
+  try {
+    const j = await import('jimp'); _jimpMod = j.Jimp || j.default || j;
+    const q = await import('jsqr'); _jsqrMod = q.default || q;
+  } catch (_) { _jimpMod = null; _jsqrMod = null; }
+  return _jimpMod && _jsqrMod;
+}
+// Decodifica el PRIMER QR legible de una imagen. Prueba varias rotaciones por si la foto
+// está de costado (igual el QR es rotación-invariante, pero ayuda con fotos complicadas).
+async function _decodeQRfromImage(buffer) {
+  if (!(await _loadQrLibs())) return null;
+  try {
+    const base = await _jimpMod.read(buffer);
+    if (base.bitmap.width > 1800) base.resize(1800, _jimpMod.AUTO || -1);
+    for (const rot of [0, 90, 180, 270]) {
+      let im = base;
+      if (rot) { try { im = base.clone().rotate(rot); } catch { continue; } }
+      const { data, width, height } = im.bitmap;
+      const arr = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+      const code = _jsqrMod(arr, width, height);
+      if (code && code.data) return code.data;
+    }
+  } catch (_) { /* nada */ }
+  return null;
+}
+// Parsea la URL del QR de ARCA ("...afip.gob.ar/fe/qr/?p=<base64>") y devuelve el JSON.
+function _parseArcaQrUrl(url) {
+  try {
+    const m = String(url).match(/[?&]p=([A-Za-z0-9+/=_-]+)/);
+    if (!m) return null;
+    let b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4 !== 0) b64 += '=';
+    return JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+  } catch (_) { return null; }
+}
+// Mapea el JSON del QR de ARCA a los campos de la factura (datos OFICIALES).
+function _arcaQrAFactura(q) {
+  if (!q) return null;
+  const tipoCmp = Number(q.tipoCmp || 0);
+  const total = Number(q.importe || 0);
+  return {
+    fuente: 'QR_FOTO',
+    cae: q.codAut ? String(q.codAut) : null, caeVencimiento: null,
+    fecha: q.fecha || null,
+    cuitEmisor: q.cuit ? String(q.cuit) : null, razonSocialEmisor: null,
+    cuitReceptor: q.nroDocRec ? String(q.nroDocRec) : null, razonSocialReceptor: null,
+    puntoVenta: Number(q.ptoVta || 0), numero: Number(q.nroCmp || 0),
+    tipoCmpCodigo: tipoCmp, tipoCmpLetra: FACT_TIPO_AFIP[tipoCmp] || 'B', clase: 'factura',
+    total: total || null, netoGravado: null,
+    iva21: null, iva105: null, iva27: null, iva25: null, iva5: null,
+    moneda: q.moneda || 'PES', cotizacion: Number(q.ctz || 1),
+  };
+}
+
 // Extrae los RENGLONES (items) de la grilla de una factura/comprobante a partir del
 // texto con layout (filas separadas). Devuelve [{descripcion, cantidad, precioUnit (neto
 // unitario), alicuotaIva, importe}] o null si no encuentra una grilla confiable.
@@ -24879,12 +24940,47 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     };
     // Foto/imagen: la leemos con IA (visión). ARCA no aplica acá; es una factura fotografiada.
     if (esImagen) {
+      // 1) QR de ARCA desde la foto: datos OFICIALES (número, fecha, CUIT, total, CAE),
+      //    confiables y a prueba de rotación. Es lo mejor para tickets térmicos/fotos.
+      let qrFields = null;
+      try {
+        const qurl = await _decodeQRfromImage(req.file.buffer);
+        if (qurl) qrFields = _arcaQrAFactura(_parseArcaQrUrl(qurl));
+      } catch (_) { /* seguimos con IA */ }
+      // 2) IA (si está activada): el detalle (ítem, razón social, neto/IVA/otros impuestos).
+      let mapped = null;
       const ia = await _iaConfig();
-      if (!ia.enabled) return res.status(422).json({ ok: false, error: 'Para leer una FOTO de factura necesito la IA activada (Configuración → 🤖 Asistente IA). Mientras tanto, cargá la factura a mano.' });
-      const doc = await _iaAnalizarDocumento({ buffer: req.file.buffer, mime: req.file.mimetype }, ia);
-      const mapped = _iaAFactura(doc);
-      if (!mapped) return res.status(422).json({ ok: false, error: 'No pude reconocer una factura de compra en la foto. Probá con una foto más nítida y derecha, o cargala a mano.' });
-      return res.json({ ok: true, data: mapped, viaIA: true });
+      if (ia.enabled) {
+        try {
+          const doc = await _iaAnalizarDocumento({ buffer: req.file.buffer, mime: req.file.mimetype }, ia);
+          mapped = _iaAFactura(doc);
+        } catch (_) { mapped = null; }
+      }
+      // 3) Combinar: el QR MANDA en número/fecha/CUIT/total/tipo/CAE; la IA aporta el ítem,
+      //    la razón social y la discriminación de IVA/otros impuestos.
+      if (qrFields) {
+        const out = { ...qrFields };
+        if (mapped) {
+          out.razonSocialEmisor = mapped.razonSocialEmisor || null;
+          out.descripcionItem = mapped.descripcionItem || null;
+          out.cantidadItem = mapped.cantidadItem || null;
+          out.items = mapped.items || null;
+          out.netoGravado = mapped.netoGravado || null;
+          out.otrosImpuestos = mapped.otrosImpuestos || 0;
+          out.noGravado = mapped.noGravado || 0;
+          out.iva21 = mapped.iva21; out.iva105 = mapped.iva105; out.iva27 = mapped.iva27;
+        }
+        // Si no tenemos neto, lo deducimos del total oficial (sacando otros/no gravados).
+        if ((out.netoGravado == null || out.netoGravado <= 0) && out.total) {
+          const base = Number(out.total) - Number(out.otrosImpuestos || 0) - Number(out.noGravado || 0);
+          out.netoGravado = base > 0 ? +(base / 1.21).toFixed(2) : null;
+          if (!out.iva21 && !out.iva105 && !out.iva27 && out.netoGravado) out.iva21 = +(out.netoGravado * 0.21).toFixed(2);
+        }
+        return res.json({ ok: true, data: out, viaIA: !!mapped, viaQR: true });
+      }
+      if (mapped) return res.json({ ok: true, data: mapped, viaIA: true });
+      if (!ia.enabled) return res.status(422).json({ ok: false, error: 'No pude leer el QR de la foto y la IA no está activada. Enderezá/aclarar la foto (que se vea el QR), activá la IA (Configuración → 🤖 Asistente IA) o cargá la factura a mano.' });
+      return res.status(422).json({ ok: false, error: 'No pude reconocer una factura de compra en la foto. Probá con una foto más nítida y derecha (que se vea bien el QR), o cargala a mano.' });
     }
     let texto = '';
     let pdfParse;
