@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.494.7';
+const AGROCORE_VERSION = '2.494.8';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1981,7 +1981,7 @@ async function _iaAnalizarDocumento({ buffer, mime, filename, textoPdf }, ia) {
     '{ "tipo": "...", "resumen": "...", "datos": { ... } }',
     'tipo debe ser UNO de: factura_compra, liquidacion_cereal, liquidacion_animales, orden_trabajo, gasto, cheque, otro.',
     '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero, fecha, letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items".',
-    'MUY IMPORTANTE en facturas de COMBUSTIBLE (naftas/gasoil de estaciones YPF, Shell, Axion...): además del neto y el IVA 21%, traen ICL (Impuesto a los Combustibles Líquidos) e IDC (Impuesto al Dióxido de Carbono) y a veces un descuento. En esas, netoGravado = subtotal gravado, iva = IVA 21%, y otrosImpuestos = ICL + IDC sumados. Verificá que netoGravado + iva + noGravado + otrosImpuestos sea igual al total (si hay descuento, descontalo del neto).',
+    'MUY IMPORTANTE en facturas/tickets de COMBUSTIBLE (naftas/gasoil de estaciones YPF, Shell, Axion...): además del neto y el IVA 21%, traen ICL (Impuesto a los Combustibles Líquidos) e IDC (Impuesto al Dióxido de Carbono), a veces rotulados como "Conceptos No Gravados". En esas, netoGravado = subtotal/neto gravado, iva = IVA 21%, y otrosImpuestos = ICL + IDC (o el "No Gravado") sumados. Verificá que netoGravado + iva + otrosImpuestos sea igual al total. El PROVEEDOR (proveedor/cuit) es la ESTACIÓN que EMITE el ticket: tomá el NOMBRE Y CUIT de ARRIBA del comprobante (ej "SABY HERMANOS SRL", CUIT 30-71711867-5). NO uses a la petrolera de la leyenda "por cuenta y orden de YPF/Shell/Axion" ni su CUIT. Leé el TOTAL completo del pie SIN perder dígitos (ej 2399000.00, no 239000). La descripción del ítem es el producto real (ej "D DIESEL 500"), no la leyenda "NAFTAS Y GAS-OIL POR CUENTA Y ORDEN".',
     '- liquidacion_cereal: liquidación primaria de granos / venta de cereal. datos: comprador, numero, fecha, grano, neto.',
     '- liquidacion_animales: liquidación de compra directa/faena de hacienda (porcinos/bovinos). datos: comprador, numero, fecha, categoria, cabezas, neto.',
     '- orden_trabajo: orden de trabajo/laboreo/aplicación a campo. datos: establecimiento, lote, cultivo, labor, hectareas, contratista, fecha, tarifa.',
@@ -25298,6 +25298,9 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       for (const l of _lnsTop) {
         // Saltear líneas del RECEPTOR (cliente) para no tomar su nombre como el del emisor.
         if (/^(Nombre|Cliente|Se[ñn]or|Sr\.?|Titular|DATOS\s+DEL|RAZ[OÓ]N\s+SOCIAL)/i.test(l)) continue;
+        // Saltear "POR CUENTA Y ORDEN DE YPF/SHELL/AXION..." (en combustibles el que factura
+        // es la ESTACIÓN, no la petrolera): no es el emisor.
+        if (/CUENTA\s+Y\s+ORDEN|POR\s+CUENTA\s+DE/i.test(l)) continue;
         const mc = l.match(reCo);
         if (mc && !_esEtiqueta(mc[1])) { rsE = mc[1].trim(); break; }
       }
