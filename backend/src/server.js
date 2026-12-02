@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.10';
+const AGROCORE_VERSION = '2.495.11';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1980,7 +1980,7 @@ async function _iaAnalizarDocumento({ buffer, mime, filename, textoPdf }, ia) {
     'Sos un clasificador de documentos de una empresa agropecuaria argentina. Mirá el documento y respondé SOLO un JSON con esta forma:',
     '{ "tipo": "...", "resumen": "...", "datos": { ... } }',
     'tipo debe ser UNO de: factura_compra, liquidacion_cereal, liquidacion_animales, orden_trabajo, gasto, cheque, otro.',
-    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero, fecha, letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items".',
+    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero (el número del comprobante CON su punto de venta, formato "PPPP-NNNNNNNN", ej "0004-00004069" — leé los rótulos "Punto de Venta" y "Comp. Nro"/"Nro."), fecha (la fecha de EMISIÓN del comprobante — rótulo "Fecha" o "Fecha de Emisión" —, SIEMPRE en formato AAAA-MM-DD, ej "2026-10-09"; NO uses el período facturado ni el vencimiento), letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items".',
     'MUY IMPORTANTE en facturas/tickets de COMBUSTIBLE (naftas/gasoil de estaciones YPF, Shell, Axion...): además del neto y el IVA 21%, traen ICL (Impuesto a los Combustibles Líquidos) e IDC (Impuesto al Dióxido de Carbono), a veces rotulados como "Conceptos No Gravados". En esas, netoGravado = subtotal/neto gravado, iva = IVA 21%, y otrosImpuestos = ICL + IDC (o el "No Gravado") sumados. Verificá que netoGravado + iva + otrosImpuestos sea igual al total. El PROVEEDOR (proveedor/cuit) es la ESTACIÓN que EMITE el ticket: tomá el NOMBRE Y CUIT de ARRIBA del comprobante (ej "SABY HERMANOS SRL", CUIT 30-71711867-5). NO uses a la petrolera de la leyenda "por cuenta y orden de YPF/Shell/Axion" ni su CUIT. Leé el TOTAL completo del pie SIN perder dígitos (ej 2399000.00, no 239000). La descripción del ítem es el producto real (ej "D DIESEL 500"), no la leyenda "NAFTAS Y GAS-OIL POR CUENTA Y ORDEN".',
     '- liquidacion_cereal: liquidación primaria de granos / venta de cereal. datos: comprador, numero, fecha, grano, neto.',
     '- liquidacion_animales: liquidación de compra directa/faena de hacienda (porcinos/bovinos). datos: comprador, numero, fecha, categoria, cabezas, neto.',
@@ -24922,6 +24922,17 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       const dat = d.datos;
       const _n = (v) => { const x = Number(v); return isFinite(x) ? x : 0; };
       const cuit = String(dat.cuit || '').replace(/\D/g, '');
+      // Fecha a ISO (AAAA-MM-DD): la IA suele devolverla como está impresa (DD/MM/AAAA),
+      // y el campo <input type=date> del front SOLO acepta ISO; si no, queda vacío.
+      const _fechaISO = (s) => {
+        if (!s) return null;
+        const t = String(s).trim();
+        let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);                 // ya viene AAAA-MM-DD
+        if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+        m = t.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);                    // DD/MM/AAAA (o DD-MM-AA)
+        if (m) { let yy = m[3]; if (yy.length === 2) yy = '20' + yy; return `${yy}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+        return null;
+      };
       const numRaw = String(dat.numero || '');
       const mn = numRaw.match(/(\d{1,5})\D+(\d{1,8})/);
       const monRaw = String(dat.moneda || '').toUpperCase();
@@ -24940,7 +24951,7 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       }
       return {
         fuente: 'IA_VISION', cae: dat.cae ? String(dat.cae) : null, caeVencimiento: null,
-        fecha: dat.fecha ? String(dat.fecha).slice(0, 10) : null,
+        fecha: _fechaISO(dat.fecha),
         cuitEmisor: cuit.length === 11 ? cuit : null, razonSocialEmisor: dat.proveedor || null,
         cuitReceptor: null, razonSocialReceptor: null,
         puntoVenta: mn ? Number(mn[1]) : null, numero: mn ? Number(mn[2]) : (numRaw.replace(/\D/g, '') ? Number(numRaw.replace(/\D/g, '')) : null),

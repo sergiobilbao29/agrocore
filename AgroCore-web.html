@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'📷 v2.495.11 — Importar por foto: ahora toma bien la fecha y el número de comprobante',
+      desc:'Al importar facturas <b>desde foto</b> (cuando el QR no se llega a leer y entra por IA), la <b>fecha</b> quedaba vacía porque venía como “09/10/2026” y el campo de fecha solo acepta formato AAAA-MM-DD. Ahora la fecha se <b>convierte sola</b> a ese formato (y se toma la fecha de <b>emisión</b>, no el período ni el vencimiento). Además se mejoró la lectura del <b>número de comprobante</b> para que traiga el <b>punto de venta + número</b> (ej. 0002-00001060). Recordá: si tenés el <b>PDF</b> de la factura, importalo que se lee más preciso que la foto.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'🧾 v2.495.10 — Importar factura: proveedor correcto e IVA al 0% respetado por línea',
       desc:'Dos arreglos al importar facturas con detalle: (1) <b>Proveedor</b>: en comprobantes como TodoCampo, el sistema tomaba por error una línea del encabezado (ej. “Resp. IVA: Inscripto”) como nombre del emisor; ahora descarta esas etiquetas y toma la <b>razón social real</b> (ej. <b>TODOCAMPO S R L</b>). (2) <b>IVA 0%</b>: si un renglón venía con IVA al <b>0%</b>, el formulario lo forzaba a 21% y el total daba mal; ahora <b>respeta la alícuota de cada línea</b> (0%, 10,5%, 21%, 27%) y el subtotal/IVA/total cierran exactos.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
