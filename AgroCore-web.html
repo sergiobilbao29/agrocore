@@ -3138,6 +3138,12 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'🧾 v2.495.9 — Importar factura con IVA mixto (ej. una línea a 0% y otras a 21%)',
+      desc:'En facturas con <b>varias líneas y distinta alícuota de IVA</b> (p. ej. TodoCampo: un renglón a 0% y otros a 21%), antes el detalle no se cargaba y quedaba <b>un solo ítem genérico</b> con el neto y el IVA mal calculados (asumía 21% en todo). Ahora el sistema <b>lee bien los renglones</b> aunque el IVA venga antes del precio y con 4 decimales, y los valida contra el <b>total</b> del comprobante sumando el IVA de <b>cada línea</b>. Resultado: se cargan todas las líneas con su descripción, cantidad, precio e IVA correctos, y el subtotal/IVA/total cierran exactos.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
+      titulo:'🔎 v2.495.8 — Control de efectivo: filtrar por concepto (ej. cuánto retiró "Joni")',
+      desc:'En <b>Control de efectivo</b> se agregó un filtro de texto por <b>Concepto</b> (busca también en Observaciones). Escribís, por ejemplo, <b>“Joni”</b> o <b>“nafta”</b> y Enter, y la lista queda solo con esos movimientos. Arriba aparece un <b>resumen del filtro</b>: cantidad de movimientos, total de <b>ingresos</b>, total de <b>egresos/retiros</b> y el <b>neto</b> — así se ve de un vistazo, por ejemplo, <b>cuánta plata sacó Joni de la planta</b>. Se combina con los demás filtros (caja, tipo, clasificación, fechas) y se limpia con ✕ Limpiar.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'💡 v2.495.7 — Facturas de servicio (luz): total basura 999.999,99 y "otros" de centavos',
       desc:'En facturas de servicio desordenadas (cooperativas de luz), si el total leído era un valor <b>“centinela” tipo $999.999,99</b> (no es un total real), ahora se usa el <b>1er vencimiento</b> como total a pagar (lo que realmente se abona) y se recalcula el neto. Además se descartan los <b>“Otros impuestos” de menos de $1</b> (ruido tipo 0,11 de un “Total OTROS CONCEPTOS”). Los <b>vencimientos</b> ya salían bien. Nota: en estas cooperativas el <b>nombre del proveedor</b> puede venir mezclado con el del cliente —el <b>CUIT es el correcto</b>—, así que al crear el proveedor revisá/corregí el nombre.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
@@ -36879,7 +36885,8 @@ pages.efectivo = async function() {
   let rows=[];
   try { rows = await crudList('efectivo'); } catch (e) { return toast(e.message,'error'); }
 
-  state.efFilter = state.efFilter || { caja:'', tipo:'', clasif:'', desde:'', hasta:'' };
+  state.efFilter = state.efFilter || { caja:'', tipo:'', clasif:'', desde:'', hasta:'', q:'' };
+  if (state.efFilter.q === undefined) state.efFilter.q = '';
   const ef = state.efFilter;
 
   // Cajas: las del catálogo + las que aparezcan en movimientos
@@ -36921,6 +36928,7 @@ pages.efectivo = async function() {
   const movs = rows.filter(r => {
     if (ef.tipo && r.tipo!==ef.tipo) return false;
     if (ef.clasif && r.clasificacion!==ef.clasif) return false;
+    if (ef.q) { const q = ef.q.toLowerCase(); const hay = `${r.concepto||''} ${r.observaciones||''}`.toLowerCase(); if (!hay.includes(q)) return false; }
     if (ef.caja) {
       if (r.tipo==='transferencia') { if (r.caja!==ef.caja && r.cajaDestino!==ef.caja) return false; }
       else if ((r.caja||'Sin caja')!==ef.caja) return false;
@@ -36932,7 +36940,7 @@ pages.efectivo = async function() {
     }
     return true;
   });
-  const hayFiltro = !!(ef.caja||ef.tipo||ef.clasif||ef.desde||ef.hasta);
+  const hayFiltro = !!(ef.caja||ef.tipo||ef.clasif||ef.desde||ef.hasta||ef.q);
 
   $('#page-body').innerHTML = `
     <div class="kpi mb-4" style="background:linear-gradient(135deg,#047857,#065f46);border:none;">
@@ -37031,6 +37039,7 @@ pages.efectivo = async function() {
             <option value="propio" ${ef.clasif==='propio'?'selected':''}>Propio</option>
           </select>
         </div>
+        <div><label class="label">Concepto</label><input type="search" class="input" value="${esc(ef.q||'')}" placeholder="Ej: Joni, nafta…" title="Filtra por concepto u observaciones. Enter para aplicar." onchange="efSetFilter('q',this.value)" onsearch="efSetFilter('q',this.value)"/></div>
         <div><label class="label">Desde</label><input type="date" class="input" value="${ef.desde||''}" onchange="efSetFilter('desde',this.value)"/></div>
         <div><label class="label">Hasta</label><input type="date" class="input" value="${ef.hasta||''}" onchange="efSetFilter('hasta',this.value)"/></div>
         ${hayFiltro?`<button class="btn btn-ghost text-xs" onclick="efLimpiar()">✕ Limpiar</button>`:''}
@@ -37040,6 +37049,14 @@ pages.efectivo = async function() {
         <button class="btn btn-primary" onclick="efForm()">+ Nuevo movimiento</button>
       </div>`:''}
     </div>
+
+    ${hayFiltro && movs.length ? (()=>{ let ing=0,egr=0; movs.forEach(r=>{ const m=Number(r.monto||0); if(r.tipo==='ingreso')ing+=m; else if(r.tipo==='egreso')egr+=m; }); const neto=ing-egr; return `
+      <div class="kpi mb-3 flex flex-wrap items-center gap-x-6 gap-y-1" style="border-left:4px solid #047857">
+        <div><span class="text-xs text-slate-500 uppercase tracking-wider">Resultado del filtro</span> <span class="font-semibold text-slate-800">${movs.length} movimiento${movs.length===1?'':'s'}</span></div>
+        <div class="text-sm"><span class="text-emerald-700 font-semibold">↓ ${fmt$(ing)}</span> ingresos</div>
+        <div class="text-sm"><span class="text-red-600 font-semibold">↑ ${fmt$(egr)}</span> egresos / retiros</div>
+        <div class="text-sm">Neto <span class="font-bold ${neto>=0?'text-emerald-700':'text-red-600'}">${fmt$(neto)}</span></div>
+      </div>`; })() : ''}
 
     ${movs.length===0 ? `<div class="stub-card">${hayFiltro?'Ningún movimiento coincide con los filtros.':'Sin movimientos de efectivo cargados.'}</div>` : `
       <div class="overflow-x-auto">
@@ -37154,8 +37171,8 @@ pages.efectivo = async function() {
     })();
   }
 };
-function efSetFilter(k,v){ state.efFilter = state.efFilter||{caja:'',tipo:'',clasif:'',desde:'',hasta:''}; state.efFilter[k]=v; pages.efectivo(); }
-function efLimpiar(){ state.efFilter = {caja:'',tipo:'',clasif:'',desde:'',hasta:''}; pages.efectivo(); }
+function efSetFilter(k,v){ state.efFilter = state.efFilter||{caja:'',tipo:'',clasif:'',desde:'',hasta:'',q:''}; state.efFilter[k]=v; pages.efectivo(); }
+function efLimpiar(){ state.efFilter = {caja:'',tipo:'',clasif:'',desde:'',hasta:'',q:''}; pages.efectivo(); }
 function efForm(id=null, tipoInicial=null) {
   const it = id ? (state.cache.efectivo||[]).find(x=>x.id===id)||{} : {};
   const tipo = it.tipo || tipoInicial || 'ingreso';

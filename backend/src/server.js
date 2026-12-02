@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.7';
+const AGROCORE_VERSION = '2.495.9';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24826,7 +24826,7 @@ function _arcaQrAFactura(q) {
 // Guardas (para NO romper otros formatos): por renglón exige importe ~= cantidad * precioUnit
 // y descripción con letras; y globalmente exige que la SUMA de importes coincida con el
 // neto gravado. Si algo no cuadra, devuelve null y el front usa el ítem único de siempre.
-function _parseItemsGridFactura(texto, neto, alicPred) {
+function _parseItemsGridFactura(texto, neto, alicPred, total) {
   if (!texto) return null;
   const _n = (s) => Number(String(s).replace(/\$/g, '').trim().replace(/\./g, '').replace(',', '.'));
   const TASAS = [0, 2.5, 5, 10.5, 21, 27];
@@ -24896,9 +24896,16 @@ function _parseItemsGridFactura(texto, neto, alicPred) {
     if (items.length >= 200) break;
   }
   if (!items.length) return null;      // sin renglones legibles → el front usa el ítem único
-  const suma = items.reduce((a, i) => a + i.importe, 0);
-  // La suma de los renglones (neto) debe coincidir con el neto gravado leído del pie.
-  if (neto && Math.abs(suma - Number(neto)) > Math.max(2, Number(neto) * 0.02)) return null;
+  const suma = items.reduce((a, i) => a + i.importe, 0);                              // neto (suma de renglones)
+  const sumaConIva = items.reduce((a, i) => a + i.importe * (1 + (i.alicuotaIva || 0) / 100), 0); // neto + IVA de cada línea
+  // La suma de los renglones debe cuadrar contra una referencia confiable:
+  //  (a) el neto gravado leído del pie, o
+  //  (b) el TOTAL del comprobante, sumando el IVA de CADA línea (clave cuando hay IVA
+  //      mixto —p. ej. una línea a 0% y otras a 21%—: en ese caso el neto del pie suele
+  //      venir mal deducido como total/1,21, pero el total siempre es fiable).
+  const okNeto = neto ? Math.abs(suma - Number(neto)) <= Math.max(2, Number(neto) * 0.02) : false;
+  const okTotal = total ? Math.abs(sumaConIva - Number(total)) <= Math.max(2, Number(total) * 0.02) : false;
+  if ((neto || total) && !okNeto && !okTotal) return null;
   return items;
 }
 app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.single('archivo'), async (req, res, next) => {
@@ -25605,7 +25612,7 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     try {
       const _alicPred = resultado.iva27 != null ? 27 : resultado.iva105 != null ? 10.5
         : resultado.iva25 != null ? 2.5 : resultado.iva5 != null ? 5 : 21;
-      const _items = _parseItemsGridFactura(texto, resultado.netoGravado, _alicPred);
+      const _items = _parseItemsGridFactura(texto, resultado.netoGravado, _alicPred, resultado.total);
       if (_items && _items.length) resultado.items = _items;
     } catch (_) { /* si falla, se ignora y queda el ítem único */ }
 
