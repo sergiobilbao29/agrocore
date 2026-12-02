@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.3';
+const AGROCORE_VERSION = '2.495.5';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24751,21 +24751,45 @@ async function _loadQrLibs() {
 }
 // Decodifica el PRIMER QR legible de una imagen. Prueba varias rotaciones por si la foto
 // está de costado (igual el QR es rotación-invariante, pero ayuda con fotos complicadas).
+// Devuelve { data, rot } donde rot es cuántos grados hay que rotar la imagen (sentido de
+// jimp.rotate) para que quede DERECHA, deducido de la orientación del QR. Si no hay QR, null.
 async function _decodeQRfromImage(buffer) {
   if (!(await _loadQrLibs())) return null;
+  const _rotDeQR = (loc) => {
+    try {
+      const a = loc.topLeftCorner, b = loc.topRightCorner;
+      const deg = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;      // ángulo del borde superior
+      return ((Math.round(deg / 90) * 90) % 360 + 360) % 360;             // 0/90/180/270
+    } catch { return 0; }
+  };
   try {
     const base = await _jimpMod.read(buffer);
-    if (base.bitmap.width > 1800) base.resize(1800, _jimpMod.AUTO || -1);
-    for (const rot of [0, 90, 180, 270]) {
-      let im = base;
-      if (rot) { try { im = base.clone().rotate(rot); } catch { continue; } }
+    if (base.bitmap.width > 2000) base.resize(2000, _jimpMod.AUTO || -1);
+    // jsQR lee el QR en cualquier rotación: probamos el original y, si falla, rotaciones.
+    for (const r of [0, 90, 180, 270]) {
+      const im = r ? base.clone().rotate(r) : base;
       const { data, width, height } = im.bitmap;
       const arr = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
       const code = _jsqrMod(arr, width, height);
-      if (code && code.data) return code.data;
+      if (code && code.data) {
+        // rot total = la rotación de prueba + la que indica la geometría del QR.
+        const rot = ((r + _rotDeQR(code.location)) % 360 + 360) % 360;
+        return { data: code.data, rot };
+      }
     }
   } catch (_) { /* nada */ }
   return null;
+}
+// Devuelve el buffer de la imagen ENDEREZADA (rotada `rot` grados con jimp) para que la IA
+// lea el texto derecho. Si rot=0 o falla, devuelve el buffer original.
+async function _imagenEnderezada(buffer, rot) {
+  if (!rot || !(await _loadQrLibs())) return buffer;
+  try {
+    const img = await _jimpMod.read(buffer);
+    img.rotate(rot);
+    const mime = (img.getMIME && img.getMIME()) || 'image/jpeg';
+    return await img.getBufferAsync(mime);
+  } catch (_) { return buffer; }
 }
 // Parsea la URL del QR de ARCA ("...afip.gob.ar/fe/qr/?p=<base64>") y devuelve el JSON.
 function _parseArcaQrUrl(url) {
@@ -24952,17 +24976,20 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     if (esImagen) {
       // 1) QR de ARCA desde la foto: datos OFICIALES (número, fecha, CUIT, total, CAE),
       //    confiables y a prueba de rotación. Es lo mejor para tickets térmicos/fotos.
-      let qrFields = null;
+      let qrFields = null, _qrRot = 0;
       try {
-        const qurl = await _decodeQRfromImage(req.file.buffer);
-        if (qurl) qrFields = _arcaQrAFactura(_parseArcaQrUrl(qurl));
+        const qr = await _decodeQRfromImage(req.file.buffer);
+        if (qr && qr.data) { qrFields = _arcaQrAFactura(_parseArcaQrUrl(qr.data)); _qrRot = qr.rot || 0; }
       } catch (_) { /* seguimos con IA */ }
       // 2) IA (si está activada): el detalle (ítem, razón social, neto/IVA/otros impuestos).
+      //    Le mandamos la imagen ENDEREZADA (según la orientación del QR) para que lea bien
+      //    los números aunque la foto esté de costado (clave en tickets térmicos).
       let mapped = null;
       const ia = await _iaConfig();
       if (ia.enabled) {
         try {
-          const doc = await _iaAnalizarDocumento({ buffer: req.file.buffer, mime: req.file.mimetype }, ia);
+          const bufIA = _qrRot ? await _imagenEnderezada(req.file.buffer, _qrRot) : req.file.buffer;
+          const doc = await _iaAnalizarDocumento({ buffer: bufIA, mime: req.file.mimetype }, ia);
           mapped = _iaAFactura(doc);
         } catch (_) { mapped = null; }
       }

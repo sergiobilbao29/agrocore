@@ -3137,6 +3137,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
+      titulo:'🪙 v2.495.5 — Importar factura: “Ajuste por redondeo” automático para que cuadre al centavo',
+      desc:'Al importar una factura, si el <b>total calculado</b> no da <b>exacto</b> contra el <b>total informado</b> por una diferencia chica (centavos de redondeo, a veces amplificados por la cantidad), el sistema agrega solo una línea <b>“Ajuste por redondeo”</b> en Otros impuestos con esos centavos, para que <b>cuadre perfecto</b> y no aparezca el aviso de “Diferencia”. Si la diferencia es grande (un error real), no toca nada y deja el aviso para que lo revises.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
+      titulo:'↻ v2.495.4 — Foto de factura torcida: se endereza sola para que la IA lea bien',
+      desc:'Cuando importás una factura por <b>foto</b> y está <b>de costado</b> (típico en tickets térmicos de combustible), el sistema ahora detecta la orientación por el <b>QR</b> y <b>endereza la imagen</b> antes de mandarla a la IA. Así la IA lee bien los números del detalle —entre ellos los <b>impuestos internos / “Conceptos No Gravados”</b>— y se cargan solos en “Otros impuestos”, además del número/fecha/total/CUIT que ya salían del QR. Consejo: igual conviene sacar la foto lo más <b>derecha y nítida</b> posible; y si tenés el <b>PDF</b>, es lo más preciso.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'01/12/2026',
       titulo:'🗑️ v2.495.3 — Borrar empresa (Forzar): ahora elimina TODOS los datos sin error de FK',
       desc:'Al <b>borrar una empresa</b> con la opción <b>Forzar</b>, el borrado en cascada ahora cubre <b>todas</b> las tablas de la empresa (se habían quedado afuera varias: órdenes de trabajo, canjes, partes de molienda, recordatorios, cotizaciones, transportistas/choferes/camiones, fórmulas, etc.). Antes, en empresas con muchos datos, tiraba "foreign key constraint violated" y no se podía borrar. Además se corre en <b>varias pasadas</b> para que el orden de las tablas no importe y con un <b>tiempo de transacción más amplio</b> para empresas grandes.' },
@@ -18977,6 +18983,24 @@ function _compImporteTributo(t, sub, iva) {
   }
   return Math.round((Number(t.importe) || 0) * 100) / 100;
 }
+// Si el TOTAL calculado no da EXACTO contra el total informado por una diferencia chica
+// (centavos de redondeo, a veces amplificados por la cantidad), agrega una línea
+// "Ajuste por redondeo" en Otros impuestos para que cuadre. Si la diferencia es grande
+// (un error real), NO toca nada y deja el aviso de "Diferencia" para revisar.
+function compAplicarRedondeo() {
+  const infEl = document.getElementById('comp-t-informado');
+  const inf = infEl && infEl.value !== '' ? Number(infEl.value) : null;
+  state._compTributos = (state._compTributos || []).filter(t => !/ajuste por redondeo/i.test(t.descripcion || ''));
+  if (!(inf > 0)) { compOtrosRender(); return; }
+  const cTot = _compCalc().total;
+  const dif = Math.round((inf - cTot) * 100) / 100;
+  let cantTot = 0; document.querySelectorAll('#fi-tbody tr[data-fi]').forEach(tr => { cantTot += Math.abs(Number(tr.querySelector('[data-f="cantidad"]')?.value || 0)); });
+  const tope = Math.max(5, cantTot * 0.02);          // solo redondeo, no errores grandes
+  if (dif !== 0 && Math.abs(dif) <= tope) {
+    state._compTributos.push({ descripcion: 'Ajuste por redondeo', tipo: 'fijo', base: 'neto', alicuota: 0, importe: dif });
+  }
+  compOtrosRender();
+}
 function compTotRender() {
   const c = _compCalc();
   const mon = (document.getElementById('fc-moneda')?.value) || 'ARS';
@@ -19257,6 +19281,7 @@ async function compCargarDesdePDF(input) {
       factRecalc();
       // Pre-cargar el total informado para la comparación visual.
       const _infEl = document.getElementById('comp-t-informado'); if (_infEl && d.total) _infEl.value = Number(d.total).toFixed(2);
+      try { compAplicarRedondeo(); } catch {}   // ajusta centavos para que cuadre exacto
       try { compTotRender(); } catch {}
     }
 
