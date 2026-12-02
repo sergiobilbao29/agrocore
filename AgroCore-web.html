@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'⛽ v2.495.6 — Combustible por foto: el impuesto interno ya no se cuenta dos veces',
+      desc:'En los tickets de combustible leídos por foto, la IA a veces devolvía el <b>mismo monto de impuesto interno</b> (“Conceptos No Gravados”) en <b>dos campos a la vez</b>, y el sistema lo <b>restaba doble</b> → el neto y el IVA quedaban mal (ej. neto $1.481.680 en vez de $1.732.162). Ahora, si el mismo importe viene duplicado, se cuenta <b>una sola vez</b>: el neto, el IVA y los impuestos internos quedan bien y el total cierra con el del QR.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
       titulo:'🪙 v2.495.5 — Importar factura: “Ajuste por redondeo” automático para que cuadre al centavo',
       desc:'Al importar una factura, si el <b>total calculado</b> no da <b>exacto</b> contra el <b>total informado</b> por una diferencia chica (centavos de redondeo, a veces amplificados por la cantidad), el sistema agrega solo una línea <b>“Ajuste por redondeo”</b> en Otros impuestos con esos centavos, para que <b>cuadre perfecto</b> y no aparezca el aviso de “Diferencia”. Si la diferencia es grande (un error real), no toca nada y deja el aviso para que lo revises.' },

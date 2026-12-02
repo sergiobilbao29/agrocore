@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.5';
+const AGROCORE_VERSION = '2.495.6';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25007,6 +25007,10 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
         // impuesto interno: lo pasamos a "Otros impuestos".
         let otros = mapped ? Number(mapped.otrosImpuestos || 0) : 0;
         let noGrav = mapped ? Number(mapped.noGravado || 0) : 0;
+        // La IA a veces reporta el MISMO monto en otrosImpuestos Y noGravado (DOBLE CONTEO,
+        // típico en combustible donde el impuesto interno figura como "Conceptos No Gravados").
+        // Si son casi iguales, lo contamos UNA sola vez.
+        if (otros > 0.5 && noGrav > 0.5 && Math.abs(otros - noGrav) <= Math.max(1, Math.max(otros, noGrav) * 0.03)) { noGrav = 0; }
         const esComb = /GAS[\s-]?OIL|GASOIL|NAFTA|DIESEL|COMBUSTIBLE|\bYPF\b|SHELL|AXION/i
           .test(String(out.descripcionItem || '') + ' ' + String(out.razonSocialEmisor || ''));
         if (esComb && noGrav > 0.5 && otros < 0.5) { otros = noGrav; noGrav = 0; }
