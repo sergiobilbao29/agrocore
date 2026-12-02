@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.6';
+const AGROCORE_VERSION = '2.495.7';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25585,6 +25585,19 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       resultado.otrosImpuestos = Number(resultado.noGravado);
       resultado.noGravado = 0;
     }
+
+    // Saneos finales para facturas de SERVICIO desordenadas (cooperativas de luz, etc.):
+    //  (a) Total "centinela" tipo 999.999,99 → no es un total real. Si hay vencimientos,
+    //      usamos el 1er vencimiento (lo que realmente se paga) y recalculamos el neto.
+    //  (b) "Otros impuestos" de menos de $1 (ej. 0,11 de un "Total OTROS CONCEPTOS") = ruido.
+    if (resultado.total != null && /^9+(?:[.,]9+)?$/.test(String(resultado.total))) {
+      const v1 = (resultado.vencimientos && resultado.vencimientos[0] && resultado.vencimientos[0].importe) || null;
+      resultado.total = v1 || null;
+      resultado.netoGravado = null; resultado.iva21 = null; resultado.iva105 = null; resultado.iva27 = null;
+      if (resultado.total) { resultado.netoGravado = +(resultado.total / 1.21).toFixed(2); resultado.iva21 = +(resultado.netoGravado * 0.21).toFixed(2); }
+    }
+    if (resultado.otrosImpuestos != null && Math.abs(Number(resultado.otrosImpuestos)) < 1) resultado.otrosImpuestos = 0;
+    if (resultado.noGravado != null && Math.abs(Number(resultado.noGravado)) < 1) resultado.noGravado = 0;
 
     // Renglones de la grilla (si el comprobante trae varios items detallados). Solo se
     // adjuntan si la suma de los renglones coincide con el neto gravado; si no, el front

@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'💡 v2.495.7 — Facturas de servicio (luz): total basura 999.999,99 y "otros" de centavos',
+      desc:'En facturas de servicio desordenadas (cooperativas de luz), si el total leído era un valor <b>“centinela” tipo $999.999,99</b> (no es un total real), ahora se usa el <b>1er vencimiento</b> como total a pagar (lo que realmente se abona) y se recalcula el neto. Además se descartan los <b>“Otros impuestos” de menos de $1</b> (ruido tipo 0,11 de un “Total OTROS CONCEPTOS”). Los <b>vencimientos</b> ya salían bien. Nota: en estas cooperativas el <b>nombre del proveedor</b> puede venir mezclado con el del cliente —el <b>CUIT es el correcto</b>—, así que al crear el proveedor revisá/corregí el nombre.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'⛽ v2.495.6 — Combustible por foto: el impuesto interno ya no se cuenta dos veces',
       desc:'En los tickets de combustible leídos por foto, la IA a veces devolvía el <b>mismo monto de impuesto interno</b> (“Conceptos No Gravados”) en <b>dos campos a la vez</b>, y el sistema lo <b>restaba doble</b> → el neto y el IVA quedaban mal (ej. neto $1.481.680 en vez de $1.732.162). Ahora, si el mismo importe viene duplicado, se cuenta <b>una sola vez</b>: el neto, el IVA y los impuestos internos quedan bien y el total cierra con el del QR.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
