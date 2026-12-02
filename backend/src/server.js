@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.11';
+const AGROCORE_VERSION = '2.495.12';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1980,7 +1980,7 @@ async function _iaAnalizarDocumento({ buffer, mime, filename, textoPdf }, ia) {
     'Sos un clasificador de documentos de una empresa agropecuaria argentina. Mirá el documento y respondé SOLO un JSON con esta forma:',
     '{ "tipo": "...", "resumen": "...", "datos": { ... } }',
     'tipo debe ser UNO de: factura_compra, liquidacion_cereal, liquidacion_animales, orden_trabajo, gasto, cheque, otro.',
-    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero (el número del comprobante CON su punto de venta, formato "PPPP-NNNNNNNN", ej "0004-00004069" — leé los rótulos "Punto de Venta" y "Comp. Nro"/"Nro."), fecha (la fecha de EMISIÓN del comprobante — rótulo "Fecha" o "Fecha de Emisión" —, SIEMPRE en formato AAAA-MM-DD, ej "2026-10-09"; NO uses el período facturado ni el vencimiento), letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items".',
+    '- factura_compra: factura/remito de un proveedor (nos venden algo). datos: proveedor, cuit, numero (el número del comprobante CON su punto de venta, formato "PPPP-NNNNNNNN", ej "0004-00004069" — leé los rótulos "Punto de Venta" y "Comp. Nro"/"Nro."), fecha (la fecha de EMISIÓN del comprobante — rótulo "Fecha" o "Fecha de Emisión" —, SIEMPRE en formato AAAA-MM-DD, ej "2026-10-09"; NO uses el período facturado ni el vencimiento), letra (A/B/C), moneda, descripcion (del producto/servicio principal, ej "NAFTA SUPER XXI"), cantidad (del ítem principal si hay), netoGravado (neto/subtotal gravado antes de IVA), alicuotaIva (la alícuota de IVA predominante: 21, 10.5 o 27), iva (monto total de IVA discriminado), noGravado (conceptos no gravados o exentos), otrosImpuestos (SUMA de todos los otros tributos/impuestos: ICL e IDC de combustibles, impuestos internos, percepciones de IVA/IIBB, Ley 27.743, tasas), total. ADEMÁS, si el comprobante tiene una GRILLA/DETALLE de artículos con varios renglones, incluí "items": un array con CADA renglón { "descripcion": nombre del artículo (sin el código interno), "cantidad": número, "precioUnit": precio unitario NETO sin IVA, "alicuotaIva": 21/10.5/27 }. La suma de cantidad*precioUnit de todos los items debe dar el netoGravado. Si no hay detalle de artículos (o es una factura de servicios tipo luz/gas), omití "items". ATENCIÓN (proveedor vs cliente): el PROVEEDOR/emisor (proveedor + cuit) es la empresa de ARRIBA del comprobante, la que EMITE/vende (su nombre y CUIT están en el encabezado, junto al logo). NUNCA tomes como proveedor a quien figura después de "Señor/es", "Sr/es", "Cliente", "Apellido y Nombre / Razón Social" o en el bloque del comprador: ESE es el RECEPTOR (el cliente, ej "AGR SRL") y su CUIT NO va en "cuit". Copiá los números (número de comprobante, CUIT, fecha, importes) EXACTO, dígito por dígito, sin agregar ni perder dígitos.',
     'MUY IMPORTANTE en facturas/tickets de COMBUSTIBLE (naftas/gasoil de estaciones YPF, Shell, Axion...): además del neto y el IVA 21%, traen ICL (Impuesto a los Combustibles Líquidos) e IDC (Impuesto al Dióxido de Carbono), a veces rotulados como "Conceptos No Gravados". En esas, netoGravado = subtotal/neto gravado, iva = IVA 21%, y otrosImpuestos = ICL + IDC (o el "No Gravado") sumados. Verificá que netoGravado + iva + otrosImpuestos sea igual al total. El PROVEEDOR (proveedor/cuit) es la ESTACIÓN que EMITE el ticket: tomá el NOMBRE Y CUIT de ARRIBA del comprobante (ej "SABY HERMANOS SRL", CUIT 30-71711867-5). NO uses a la petrolera de la leyenda "por cuenta y orden de YPF/Shell/Axion" ni su CUIT. Leé el TOTAL completo del pie SIN perder dígitos (ej 2399000.00, no 239000). La descripción del ítem es el producto real (ej "D DIESEL 500"), no la leyenda "NAFTAS Y GAS-OIL POR CUENTA Y ORDEN".',
     '- liquidacion_cereal: liquidación primaria de granos / venta de cereal. datos: comprador, numero, fecha, grano, neto.',
     '- liquidacion_animales: liquidación de compra directa/faena de hacienda (porcinos/bovinos). datos: comprador, numero, fecha, categoria, cabezas, neto.',
@@ -24762,19 +24762,36 @@ async function _decodeQRfromImage(buffer) {
       return ((Math.round(deg / 90) * 90) % 360 + 360) % 360;             // 0/90/180/270
     } catch { return 0; }
   };
-  try {
-    const base = await _jimpMod.read(buffer);
-    if (base.bitmap.width > 2000) base.resize(2000, _jimpMod.AUTO || -1);
-    // jsQR lee el QR en cualquier rotación: probamos el original y, si falla, rotaciones.
-    for (const r of [0, 90, 180, 270]) {
-      const im = r ? base.clone().rotate(r) : base;
+  const AUTO = _jimpMod.AUTO != null ? _jimpMod.AUTO : -1;
+  const _tryDecode = (im, rBase) => {
+    try {
       const { data, width, height } = im.bitmap;
       const arr = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
-      const code = _jsqrMod(arr, width, height);
-      if (code && code.data) {
-        // rot total = la rotación de prueba + la que indica la geometría del QR.
-        const rot = ((r + _rotDeQR(code.location)) % 360 + 360) % 360;
-        return { data: code.data, rot };
+      const code = _jsqrMod(arr, width, height, { inversionAttempts: 'attemptBoth' });
+      if (code && code.data) return { data: code.data, rot: ((rBase + _rotDeQR(code.location)) % 360 + 360) % 360 };
+    } catch (_) { /* variante falló, seguimos */ }
+    return null;
+  };
+  try {
+    const original = await _jimpMod.read(buffer);
+    // Fotos de celular suelen ser enormes: jsQR anda mejor con el QR a un tamaño medio.
+    // Probamos VARIAS escalas (el QR puede quedar muy grande o muy chico) y, en cada una,
+    // la imagen tal cual y una versión en ESCALA DE GRISES + NORMALIZADA + más contraste
+    // (ayuda muchísimo con brillo, sombras y fotos medio desenfocadas). Y cada una en las
+    // 4 rotaciones. Devolvemos apenas UNA variante lee el QR (orden: lo más probable 1°).
+    const anchoBase = original.bitmap.width || 1600;
+    const anchos = [...new Set([Math.min(anchoBase, 1600), 1100, 760, Math.min(anchoBase, 2200)])].filter((w) => w >= 300);
+    for (const w of anchos) {
+      const esc = original.clone(); if (w !== anchoBase) esc.resize(w, AUTO);
+      // Variante 1: a color tal cual. Variante 2: gris + normalizado + contraste.
+      let gris = null;
+      try { gris = esc.clone().greyscale().normalize().contrast(0.25); } catch (_) { gris = null; }
+      for (const variante of [esc, gris].filter(Boolean)) {
+        for (const r of [0, 90, 180, 270]) {
+          const im = r ? variante.clone().rotate(r) : variante;
+          const hit = _tryDecode(im, r);
+          if (hit) return hit;
+        }
       }
     }
   } catch (_) { /* nada */ }

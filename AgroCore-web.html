@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
+      titulo:'📷 v2.495.12 — Importar por foto: mejor lectura del QR y menos confusión de proveedor',
+      desc:'Se reforzó la lectura del <b>QR de ARCA</b> en las fotos (que es lo que trae los datos EXACTOS: número, fecha, CUIT, total): ahora se prueba en <b>varias escalas</b>, en <b>escala de grises con más contraste</b> y en todas las rotaciones, para que lo lea aunque la foto tenga brillo o esté algo torcida. Además se le indicó a la IA que <b>no confunda al cliente (AGR SRL) con el proveedor</b> —el proveedor es siempre la empresa de arriba del comprobante— y que copie los números dígito por dígito. <b>Importante:</b> en fotos borrosas o en ángulo la IA igual puede equivocar un dígito; lo más seguro es importar el <b>PDF</b> de la factura (ahí el QR se lee perfecto) o sacar la foto <b>derecha, nítida y con el QR bien visible</b>.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'📷 v2.495.11 — Importar por foto: ahora toma bien la fecha y el número de comprobante',
       desc:'Al importar facturas <b>desde foto</b> (cuando el QR no se llega a leer y entra por IA), la <b>fecha</b> quedaba vacía porque venía como “09/10/2026” y el campo de fecha solo acepta formato AAAA-MM-DD. Ahora la fecha se <b>convierte sola</b> a ese formato (y se toma la fecha de <b>emisión</b>, no el período ni el vencimiento). Además se mejoró la lectura del <b>número de comprobante</b> para que traiga el <b>punto de venta + número</b> (ej. 0002-00001060). Recordá: si tenés el <b>PDF</b> de la factura, importalo que se lee más preciso que la foto.' },
