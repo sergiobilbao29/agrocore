@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.9';
+const AGROCORE_VERSION = '2.495.10';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25424,7 +25424,7 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
     // Razón social emisor. OJO: el texto de los PDF de ARCA viene desordenado, así que
     // NO usamos "\s*" (saltaría a la etiqueta siguiente, ej. "Domicilio:"). Primero
     // probamos el nombre suelto que aparece bajo ORIGINAL/DUPLICADO (formato ARCA online).
-    const _esEtiqueta = (s) => /^(Domicilio|Condici[oó]n|C\.?U\.?I\.?T|Apellido|Ingresos|Fecha|Punto|Comp|Per[ií]odo|Raz[oó]n|IVA|COD)\b/i.test(s || '');
+    const _esEtiqueta = (s) => /^(Domicilio|Condici[oó]n|C\.?U\.?I\.?T|Apellido|Ingresos|Fecha|Punto|Comp|Per[ií]odo|Raz[oó]n|IVA|COD|Resp|Responsable|Nro|Hoja|Tel|Inicio|Se[ñn]or)\b/i.test(s || '');
     let rsE = null;
     // 1) "Razón Social:" del EMISOR. En los PDF de ARCA el rótulo y el valor suelen estar
     //    en LÍNEAS distintas (rótulos arriba, valores abajo), y en la misma fila conviven

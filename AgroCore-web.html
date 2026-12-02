@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'🧾 v2.495.10 — Importar factura: proveedor correcto e IVA al 0% respetado por línea',
+      desc:'Dos arreglos al importar facturas con detalle: (1) <b>Proveedor</b>: en comprobantes como TodoCampo, el sistema tomaba por error una línea del encabezado (ej. “Resp. IVA: Inscripto”) como nombre del emisor; ahora descarta esas etiquetas y toma la <b>razón social real</b> (ej. <b>TODOCAMPO S R L</b>). (2) <b>IVA 0%</b>: si un renglón venía con IVA al <b>0%</b>, el formulario lo forzaba a 21% y el total daba mal; ahora <b>respeta la alícuota de cada línea</b> (0%, 10,5%, 21%, 27%) y el subtotal/IVA/total cierran exactos.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'🧾 v2.495.9 — Importar factura con IVA mixto (ej. una línea a 0% y otras a 21%)',
       desc:'En facturas con <b>varias líneas y distinta alícuota de IVA</b> (p. ej. TodoCampo: un renglón a 0% y otros a 21%), antes el detalle no se cargaba y quedaba <b>un solo ítem genérico</b> con el neto y el IVA mal calculados (asumía 21% en todo). Ahora el sistema <b>lee bien los renglones</b> aunque el IVA venga antes del precio y con 4 decimales, y los valida contra el <b>total</b> del comprobante sumando el IVA de <b>cada línea</b>. Resultado: se cargan todas las líneas con su descripción, cantidad, precio e IVA correctos, y el subtotal/IVA/total cierran exactos.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
@@ -16399,7 +16402,7 @@ function factItemRow(i=0, it={}) {
       <td><input class="input text-sm w-24 text-right" type="number" step="0.01" data-f="cantidad" value="${it.cantidad||1}"/></td>
       <td><input class="input text-sm w-28 text-right" type="number" step="0.01" data-f="precioUnit" value="${it.precioUnit||0}"/></td>
       <td class="iva-col"><select class="input text-sm w-20" data-f="alicuotaIva">
-        ${[0,10.5,21,27].map(a=>`<option ${Number(it.alicuotaIva||21)===a?'selected':''}>${a}</option>`).join('')}
+        ${[0,10.5,21,27].map(a=>`<option ${Number(it.alicuotaIva!=null?it.alicuotaIva:21)===a?'selected':''}>${a}</option>`).join('')}
       </select></td>
       <td class="text-right text-xs text-slate-500" data-total>$ 0,00</td>
       <td class="text-center"><button class="btn btn-ghost text-red-600" onclick="this.closest('tr').remove(); factRecalc()">×</button></td>
@@ -17042,7 +17045,7 @@ async function factPdfCargar(input){
         // Varios renglones detectados: una fila por ítem (producto sin vincular).
         tbody.innerHTML = d.items.map((it,i)=>factItemRow(i,{
           descripcion: it.descripcion || '', cantidad: Number(it.cantidad)||1,
-          precioUnit: Number(it.precioUnit)||0, alicuotaIva: Number(it.alicuotaIva)||iva,
+          precioUnit: Number(it.precioUnit)||0, alicuotaIva: (it.alicuotaIva!=null && isFinite(Number(it.alicuotaIva))) ? Number(it.alicuotaIva) : iva,
         })).join('');
       } else {
       const fila = tbody.querySelector('tr[data-fi]');
@@ -17531,7 +17534,7 @@ async function factExternaCargarDesdePDF(input) {
         // Varios renglones detectados: una fila por ítem (producto sin vincular).
         tbody.innerHTML = d.items.map((it,i)=>factItemRow(i,{
           descripcion: it.descripcion || '', cantidad: Number(it.cantidad)||1,
-          precioUnit: Number(it.precioUnit)||0, alicuotaIva: Number(it.alicuotaIva)||iva,
+          precioUnit: Number(it.precioUnit)||0, alicuotaIva: (it.alicuotaIva!=null && isFinite(Number(it.alicuotaIva))) ? Number(it.alicuotaIva) : iva,
         }).replace(/data-fi/g,'data-fei').replace(/factRecalc\(\)/g,'factExtRecalc()')).join('');
       } else {
       const fila = tbody.querySelector('tr[data-fei]');
@@ -19260,7 +19263,7 @@ async function compCargarDesdePDF(input) {
           descripcion: it.descripcion || '',
           cantidad: Number(it.cantidad)||1,
           precioUnit: Number(it.precioUnit)||0,
-          alicuotaIva: Number(it.alicuotaIva)||iva,
+          alicuotaIva: (it.alicuotaIva!=null && isFinite(Number(it.alicuotaIva))) ? Number(it.alicuotaIva) : iva,
         })).join('');
       } else {
       const fila = tbody.querySelector('tr[data-fi]');
