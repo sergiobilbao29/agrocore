@@ -3142,7 +3142,7 @@ pages.inicio = async function() {
   state._novedades = [
     { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
       titulo:'📷 v2.497.4 — Carga de ticket: importar desde una foto del comprobante',
-      desc:'En <b>Nuevo ticket</b> hay un botón <b>“📷 Importar foto”</b>: le sacás una foto al <b>comprobante interno</b> (el de balanza, aunque esté manuscrito) y la IA autocompleta <b>cliente, fecha, chofer, patente, bruto/tara/neto</b>, el <b>tipo</b> (ingreso/egreso/canje según lo marcado) y las <b>observaciones</b>. <b>Importante:</b> al ser manuscrito puede equivocarse en algún número o nombre, así que <b>revisá los datos</b> antes de guardar. Requiere tener activada la IA (Configuración → 🤖 Asistente IA).' },
+      desc:'En <b>Nuevo ticket</b> ahora podés <b>“📷 Sacar foto”</b> (abre la cámara del celular) o <b>“🖼️ Elegir archivo”</b> (una foto que ya tengas) del <b>comprobante interno</b> (el de balanza, aunque esté manuscrito), y la IA autocompleta <b>cliente, fecha, chofer, patente, bruto/tara/neto</b>, el <b>tipo</b> (ingreso/egreso/canje según lo marcado) y las <b>observaciones</b>. <b>Importante:</b> al ser manuscrito puede equivocarse en algún número o nombre, así que <b>revisá los datos</b> antes de guardar. Requiere tener activada la IA (Configuración → 🤖 Asistente IA).' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
       titulo:'🧹 v2.497.3 — Carga de ticket: el buscador de cliente/proveedor ya no repite',
       desc:'En el formulario de <b>ticket</b>, si un cliente o proveedor estaba cargado <b>varias veces</b> en la base, el desplegable lo mostraba repetido. Ahora se muestra <b>una sola vez</b> (dedupe por CUIT, o por nombre si no tiene CUIT). <i>Nota:</i> los registros duplicados siguen existiendo en la base; conviene limpiarlos para que la cuenta corriente no quede partida (ver con soporte).' },
@@ -32923,9 +32923,13 @@ function ticketForm(pre){
     <input type="hidden" id="tk-modo" value="ingreso"/>
     <div class="flex gap-2 mb-3">${modoBtns}</div>
     <div class="mb-3 p-2 bg-blue-50 border border-blue-200 rounded flex items-center justify-between flex-wrap gap-2">
-      <div class="text-xs text-blue-900">📷 ¿Tenés el comprobante en papel? Sacale una foto y autocompletamos el ticket (revisá los datos: es manuscrito).</div>
-      <button type="button" class="btn btn-secondary text-xs" onclick="document.getElementById('tk-foto').click()">📷 Importar foto</button>
-      <input id="tk-foto" type="file" accept="image/*" capture="environment" class="hidden" onchange="ticketImportarFoto(this)"/>
+      <div class="text-xs text-blue-900">📷 ¿Tenés el comprobante en papel? Sacale una foto (o elegí una) y autocompletamos el ticket (revisá los datos: es manuscrito).</div>
+      <div class="flex gap-2">
+        <button type="button" class="btn btn-secondary text-xs" onclick="document.getElementById('tk-foto-cam').click()">📷 Sacar foto</button>
+        <button type="button" class="btn btn-ghost text-xs" onclick="document.getElementById('tk-foto').click()">🖼️ Elegir archivo</button>
+      </div>
+      <input id="tk-foto-cam" type="file" accept="image/*" capture="environment" class="hidden" onchange="ticketImportarFoto(this)"/>
+      <input id="tk-foto" type="file" accept="image/*" class="hidden" onchange="ticketImportarFoto(this)"/>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
       <div><label class="label">Fecha</label><input id="tk-fecha" type="date" class="input" value="${hoy}"/></div>
