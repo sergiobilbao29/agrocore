@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'🔢 v2.496.1 — Número sugerido correcto por tipo y punto de venta al abrir',
+      desc:'Al abrir “Emitir comprobante”, el <b>número sugerido</b> ahora se calcula de entrada según el <b>tipo (Factura / Nota de Crédito / Nota de Débito)</b> y el <b>punto de venta</b> — cada uno lleva su propia numeración. Antes mostraba un número mezclado hasta que cambiabas un campo. En la emisión real por ARCA el número definitivo lo sigue asignando ARCA (se guarda tal cual lo devuelve), y el numerador interno queda sincronizado con ese número.' },
     { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
       titulo:'🎫 v2.496.0 — Carga de ticket: ingreso, egreso y canje en una sola pantalla',
       desc:'Nueva pantalla en <b>Comercial → Carga de ticket</b> para registrar de una sola vez lo que entra y sale de la planta. Elegís el tipo (<b>Ingreso</b> de insumos/granos, <b>Egreso</b> de productos o <b>Canje</b>), el cliente/proveedor (va directo a su cuenta), el producto (mueve stock), la <b>pesada</b> (bruto/tara/neto con merma), la <b>calidad de granos</b> (humedad, mat. extraña, tierra, granos dañados/negros/verdes, etc.), la <b>condición de pago</b> y el <b>método</b>. Según la condición: <b>“a cuenta” deja el saldo en kilos</b> de grano en la cuenta del contacto; <b>contado</b> registra el cobro/pago (efectivo, cheque o transferencia); <b>15/30 días</b> genera la deuda con vencimiento. En <b>canje</b> podés cargar los dos N° de ticket (entrega y retiro). Todo desde un solo lugar, sin tener que ir módulo por módulo. <i>Es una primera versión: conviene probarla con algunos tickets antes de usarla a diario.</i>' },
@@ -16810,6 +16813,9 @@ async function factForm(prefill = null) {
       if (prefill.observaciones && $('#f-obs')) $('#f-obs').value = prefill.observaciones;
       factTipoUI();
     }
+    // Número sugerido según TIPO (Factura/NC/ND) y PUNTO DE VENTA: cada uno lleva su propia
+    // numeración. (En emisión real por ARCA el número definitivo lo asigna ARCA igual.)
+    if (!state._factEdit && !(prefill && prefill.numero != null)) { try { await factSugerirNro(); } catch (_) {} }
   }, 0);
 }
 // Clave de secuencia de una factura/NC/ND según clase y letra (espeja al backend).
