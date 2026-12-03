@@ -3138,6 +3138,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
+      titulo:'🧾 v2.496.2 — Factura, NC y ND pueden tener el mismo número (numeración independiente)',
+      desc:'Al importar de ARCA (Mis Comprobantes) o al cargar comprobantes, daba error <b>“Unique constraint… (tipo, puntoVenta, numero)”</b> cuando una <b>Nota de Crédito</b> tenía el mismo número que una <b>Factura</b> ya cargada (p. ej. Factura C 0003-00000008 y NC C 0003-00000008). En ARCA cada tipo lleva su <b>propia numeración</b>, así que ahora la base lo permite: la clave única incluye la <b>clase</b> (Factura / NC / ND). Con esto, la importación de las NC/ND desde el Excel de ARCA entra sin chocar contra las facturas.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
       titulo:'🔢 v2.496.1 — Número sugerido correcto por tipo y punto de venta al abrir',
       desc:'Al abrir “Emitir comprobante”, el <b>número sugerido</b> ahora se calcula de entrada según el <b>tipo (Factura / Nota de Crédito / Nota de Débito)</b> y el <b>punto de venta</b> — cada uno lleva su propia numeración. Antes mostraba un número mezclado hasta que cambiabas un campo. En la emisión real por ARCA el número definitivo lo sigue asignando ARCA (se guarda tal cual lo devuelve), y el numerador interno queda sincronizado con ese número.' },

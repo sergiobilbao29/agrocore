@@ -853,7 +853,10 @@ model Factura {
   items           FacturaItem[]
   imputacionesCC  ImputacionCC[]
 
-  @@unique([companyId, tipo, puntoVenta, numero])
+  // Numeración INDEPENDIENTE por clase: Factura, Nota de Crédito y Nota de Débito
+  // de la misma letra y punto de venta llevan su propia secuencia (igual que en ARCA),
+  // por eso la clave única incluye `clase`.
+  @@unique([companyId, clase, tipo, puntoVenta, numero])
   @@index([companyId])
   @@index([fecha])
 }
