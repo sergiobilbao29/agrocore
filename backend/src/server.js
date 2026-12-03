@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.497.2';
+const AGROCORE_VERSION = '2.497.4';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13281,6 +13281,67 @@ app.delete('/api/tickets/:id', requireCompany, requirePermission('stock:delete')
 // 2) retiro_producto (se lleva producto) descuenta su equivalente en grano.
 // Saldo = suma de equivSoja (+ a favor del cliente / - debe).
 // ============================================================
+// Lee con IA (visión) un COMPROBANTE INTERNO MANUSCRITO de la planta (ticket de balanza)
+// y devuelve los campos para autocompletar la Carga de ticket. Es manuscrito: sirve como
+// borrador para revisar (no es tan exacto como un QR).
+async function _iaAnalizarTicketFoto(buffer, mime, ia) {
+  const cfg = ia || await _iaConfig();
+  if (!cfg.apiKey) return null;
+  const sys = [
+    'Leé este COMPROBANTE INTERNO MANUSCRITO de una planta aceitera/agrícola argentina (ticket de balanza). Respondé SOLO un JSON con esta forma:',
+    '{ "cliente": "...", "fecha": "AAAA-MM-DD", "chofer": "...", "patente": "...", "bruto": num, "tara": num, "neto": num, "modo": "ingreso|egreso|canje", "productos": ["..."], "observaciones": "..." }',
+    'El nombre va escrito a mano en "Cliente:". La fecha suele venir DD/MM/AA: convertila a AAAA-MM-DD (año "26" = 2026).',
+    'Bruto, Tara y Neto son KILOS escritos un dígito por casilla: leé de izquierda a derecha, uní los dígitos e ignorá las casillas vacías (ej. casillas 1 7 8 0 = 1780). Normalmente Neto = Bruto - Tara; si el Neto escrito no coincide, devolvé igual lo que está escrito en Neto.',
+    'Hay casillas tildadas (X o tilde) al lado de etiquetas como Retira, Expeller, Aceite, Soja, Entrega, etc. Poné en "productos" SOLO las etiquetas que están marcadas.',
+    'Deducí "modo": si el cliente RETIRA producto (Retira/Expeller/Aceite marcado) es "egreso"; si INGRESA grano (Soja/Entrega/Ingreso marcado) es "ingreso"; si entrega grano y retira producto a la vez es "canje".',
+    'Copiá "observaciones" tal cual (ej. "340 x $561,76 = $191.000"). Usá números sin separadores de miles ni símbolos (ej. 1780, no 1.780). Si un dato no está, omitilo. Respondé SOLO el JSON.',
+  ].join('\n');
+  const userContent = [
+    { type: 'text', text: 'Leé este comprobante interno manuscrito y devolvé el JSON.' },
+    { type: 'image_url', image_url: { url: `data:${mime || 'image/jpeg'};base64,${buffer.toString('base64')}` } },
+  ];
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: cfg.model || 'gpt-4o-mini', temperature: 0, max_tokens: 500, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sys }, { role: 'user', content: userContent }] }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(to);
+    if (!r.ok) { console.warn('IA ticket HTTP', r.status); return null; }
+    const j = await r.json();
+    try { return JSON.parse((j?.choices?.[0]?.message?.content || '').trim()); } catch { return null; }
+  } catch (e) { clearTimeout(to); if (e.name !== 'AbortError') console.warn('IA ticket error:', e.message); return null; }
+}
+app.post('/api/admin/parse-ticket-foto', requireCompany, requirePermission('stock:create'), upload.single('archivo'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, error: 'Falta la foto.' });
+    const esImagen = /^image\//.test(req.file.mimetype || '') || /\.(jpe?g|png|webp|heic)$/i.test(req.file.originalname || '');
+    if (!esImagen) return res.status(400).json({ ok: false, error: 'Subí una FOTO (JPG/PNG) del comprobante.' });
+    const ia = await _iaConfig();
+    if (!ia.enabled || !ia.apiKey) return res.status(422).json({ ok: false, error: 'La lectura por IA no está activada. Activala en Configuración → 🤖 Asistente IA, o cargá el ticket a mano.' });
+    const d = await _iaAnalizarTicketFoto(req.file.buffer, req.file.mimetype, ia);
+    if (!d) return res.status(422).json({ ok: false, error: 'No pude leer el comprobante. Probá con una foto más nítida y derecha, o cargalo a mano.' });
+    // Normalizar fecha a AAAA-MM-DD
+    const _fechaISO = (s) => {
+      if (!s) return null; const t = String(s).trim();
+      let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+      m = t.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/); if (m) { let yy=m[3]; if(yy.length===2) yy='20'+yy; return `${yy}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+      return null;
+    };
+    const _n = (v) => { const x = Number(String(v==null?'':v).replace(/[^\d.-]/g,'')); return isFinite(x) ? x : null; };
+    const out = {
+      cliente: d.cliente || null, fecha: _fechaISO(d.fecha), chofer: d.chofer || null, patente: d.patente || null,
+      bruto: _n(d.bruto), tara: _n(d.tara), neto: _n(d.neto),
+      modo: ['ingreso','egreso','canje'].includes(String(d.modo)) ? d.modo : null,
+      productos: Array.isArray(d.productos) ? d.productos.filter(Boolean).map(String) : [],
+      observaciones: d.observaciones ? String(d.observaciones) : null,
+    };
+    res.json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
 async function _nombreContacto(req, tipo, id) {
   if (!id) return null;
   try {

@@ -3140,6 +3140,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
+      titulo:'📷 v2.497.4 — Carga de ticket: importar desde una foto del comprobante',
+      desc:'En <b>Nuevo ticket</b> hay un botón <b>“📷 Importar foto”</b>: le sacás una foto al <b>comprobante interno</b> (el de balanza, aunque esté manuscrito) y la IA autocompleta <b>cliente, fecha, chofer, patente, bruto/tara/neto</b>, el <b>tipo</b> (ingreso/egreso/canje según lo marcado) y las <b>observaciones</b>. <b>Importante:</b> al ser manuscrito puede equivocarse en algún número o nombre, así que <b>revisá los datos</b> antes de guardar. Requiere tener activada la IA (Configuración → 🤖 Asistente IA).' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'🧹 v2.497.3 — Carga de ticket: el buscador de cliente/proveedor ya no repite',
+      desc:'En el formulario de <b>ticket</b>, si un cliente o proveedor estaba cargado <b>varias veces</b> en la base, el desplegable lo mostraba repetido. Ahora se muestra <b>una sola vez</b> (dedupe por CUIT, o por nombre si no tiene CUIT). <i>Nota:</i> los registros duplicados siguen existiendo en la base; conviene limpiarlos para que la cuenta corriente no quede partida (ver con soporte).' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
       titulo:'🏭 v2.497.2 — Carga de ticket solo en empresas de Fábrica + instructivo',
       desc:'La pantalla <b>Carga de ticket</b> (y su botón en la Ficha) ahora se muestra <b>solo en empresas de Fábrica</b> — en las empresas comunes no aparece. Además se agregó el <b>instructivo paso a paso</b> en <b>Ayuda y manual → Instructivos → Stock y fábrica</b>, con cómo cargar ingreso/egreso/canje, la pesada, la calidad, la condición de pago y la integración con la ficha.' },
@@ -32884,7 +32890,21 @@ function _ticketRender(){
       </table>
     </div>`}`;
 }
-function _ticketOpts(list, sel){ return (list||[]).map(x=>`<option value="${esc(x.id)}" ${sel===x.id?'selected':''}>${esc(x.razonSocial||x.nombre||'')}</option>`).join(''); }
+function _ticketOpts(list, sel){
+  // Deduplicar contactos repetidos (mismo CUIT, o mismo nombre si no hay CUIT): la base
+  // puede tener proveedores/clientes cargados varias veces y el desplegable los mostraba todos.
+  const vistos = new Set(); const out = [];
+  (list||[]).forEach(x=>{
+    const nom = (x.razonSocial||x.nombre||'').trim();
+    const cuit = String(x.cuit||'').replace(/\D/g,'');
+    const key = cuit ? ('c:'+cuit) : ('n:'+nom.toLowerCase());
+    if(!nom) return;
+    if(vistos.has(key) && x.id!==sel) return; // deja pasar el seleccionado aunque repita
+    vistos.add(key);
+    out.push(`<option value="${esc(x.id)}" ${sel===x.id?'selected':''}>${esc(nom)}</option>`);
+  });
+  return out.join('');
+}
 function _ticketProdOpts(cats){
   const prods = (state.cache.productos||[]).filter(p=>p.activo!==false && (!cats || cats.includes((p.categoria||'').toLowerCase())));
   return prods.map(p=>`<option value="${esc(p.id)}" data-nombre="${esc(p.nombre||'')}" data-unidad="${esc(p.unidad||'')}">${esc(p.nombre||'')}${p.unidad?` (${p.unidad})`:''}</option>`).join('');
@@ -32902,6 +32922,11 @@ function ticketForm(pre){
   const body = `
     <input type="hidden" id="tk-modo" value="ingreso"/>
     <div class="flex gap-2 mb-3">${modoBtns}</div>
+    <div class="mb-3 p-2 bg-blue-50 border border-blue-200 rounded flex items-center justify-between flex-wrap gap-2">
+      <div class="text-xs text-blue-900">📷 ¿Tenés el comprobante en papel? Sacale una foto y autocompletamos el ticket (revisá los datos: es manuscrito).</div>
+      <button type="button" class="btn btn-secondary text-xs" onclick="document.getElementById('tk-foto').click()">📷 Importar foto</button>
+      <input id="tk-foto" type="file" accept="image/*" capture="environment" class="hidden" onchange="ticketImportarFoto(this)"/>
+    </div>
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
       <div><label class="label">Fecha</label><input id="tk-fecha" type="date" class="input" value="${hoy}"/></div>
       <div><label class="label" id="tk-lbl-nro">N° Ticket</label><input id="tk-nro" class="input" placeholder="N° comprobante"/></div>
@@ -32996,6 +33021,37 @@ async function ticketNuevoDesde(contactoTipo, contactoId){
     try{ await cargarCotizVivas(); }catch{}
   }catch(e){ return toast(e.message,'error'); }
   ticketForm({ modo: contactoTipo==='proveedor'?'ingreso':'egreso', contactoId });
+}
+// Lee una FOTO del comprobante interno (manuscrito) con IA y autocompleta el ticket.
+async function ticketImportarFoto(input){
+  const f = input && input.files && input.files[0]; if(!f) return;
+  toast('Leyendo la foto con IA…','info');
+  try{
+    const fd = new FormData(); fd.append('archivo', f);
+    const r = await fetch(API_BASE+'/api/admin/parse-ticket-foto', { method:'POST', headers:{ 'Authorization':'Bearer '+state.token, 'X-Company-Id':state.companyId }, body:fd });
+    const j = await r.json();
+    if(!r.ok || !j.ok) throw new Error(j.error||('Error '+r.status));
+    const d = j.data;
+    if(d.modo) ticketModo(d.modo);
+    const sv=(id,v)=>{ const el=document.getElementById(id); if(el&&v!=null&&v!=='') el.value=v; };
+    if(d.fecha) sv('tk-fecha', d.fecha);
+    sv('tk-chofer', d.chofer); sv('tk-patente', d.patente);
+    sv('tk-bruto', d.bruto); sv('tk-tara', d.tara); sv('tk-neto', d.neto);
+    // Contacto: intentar matchear por nombre en la lista; si no, dejarlo como texto libre.
+    if(d.cliente){
+      const sel=document.getElementById('tk-contacto'); let ok=false;
+      if(sel){ const t=String(d.cliente).trim().toLowerCase();
+        const hit=[...sel.options].find(o=>{ const x=o.textContent.trim().toLowerCase(); return o.value && (x.includes(t)||t.includes(x)); });
+        if(hit){ sel.value=hit.value; ok=true; } }
+      if(!ok){ sv('tk-contacto-libre', d.cliente); }
+    }
+    let obs = d.observaciones||'';
+    if(d.productos && d.productos.length) obs = (obs?obs+' · ':'')+'Marcado: '+d.productos.join(', ');
+    sv('tk-obs', obs);
+    ticketRecalc(true);
+    toast('Datos cargados de la foto. Revisá bien antes de guardar (es manuscrito).','success');
+  }catch(e){ toast(e.message,'error'); }
+  finally{ try{ input.value=''; }catch(_){} }
 }
 function ticketModo(m){
   document.getElementById('tk-modo').value = m;
