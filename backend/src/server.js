@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.13';
+const AGROCORE_VERSION = '2.495.14';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6879,11 +6879,18 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
       cae = Math.floor(1e13 + Math.random() * 9e13).toString();
       caeVto = new Date(input.fecha); caeVto.setDate(caeVto.getDate() + 10);
     }
-    // Evitar numeración duplicada: mismo comprobante (tipo+PV+número) ya existente.
+    // Evitar numeración duplicada: mismo comprobante (CLASE+tipo+PV+número) ya existente.
     // (Con ARCA el número viene de ellos, igual chequeamos por las dudas.)
+    // IMPORTANTE: hay que filtrar por CLASE: Factura C, Nota de Crédito C y Nota de Débito C
+    // tienen numeración INDEPENDIENTE en ARCA (códigos 11/13/12). Sin el filtro por clase,
+    // una NC C N°2 chocaba falsamente contra una Factura C N°2 y ARCA ya había otorgado el CAE.
     // Los comprobantes internos usan su propia secuencia (no aplica este chequeo).
-    if (!_interno) {
-      const dup = await prisma.factura.findFirst({ where: { companyId: req.companyId, tipo: input.tipo, puntoVenta: input.puntoVenta, numero: numeroFinal } });
+    // Cuando el número lo asigna ARCA (_usarArca), ARCA ES la fuente de verdad y ya otorgó el
+    // CAE: NO rechazamos por "duplicado" local (si lo hiciéramos, se quemaría el CAE y habría
+    // que reintentar con otro número a mano). El chequeo queda solo para números elegidos por
+    // el usuario (CAE externo / comprobante simulado sin ARCA).
+    if (!_interno && !_usarArca) {
+      const dup = await prisma.factura.findFirst({ where: { companyId: req.companyId, clase: _clase0, tipo: input.tipo, puntoVenta: input.puntoVenta, numero: numeroFinal } });
       if (dup) {
         const _etq = `${_labelComp(_clase0, input.tipo)} ${String(input.puntoVenta).padStart(4,'0')}-${String(numeroFinal).padStart(8,'0')}`;
         const _anul = dup.estado === 'anulada' ? ' (está anulada, pero su número no se puede reutilizar). Usá el número siguiente.' : '. Cambiá el número.';

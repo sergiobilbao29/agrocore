@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
+      titulo:'🔢 v2.495.14 — Nota de Crédito/Débito: toma el próximo número libre de una',
+      desc:'Al emitir una Nota de Crédito/Débito con ARCA, el sistema avisaba falsamente <b>“Ya existe… cambiá el número”</b> y había que ir probando número por número hasta encontrar uno libre. El motivo: comparaba contra las <b>facturas</b> con el mismo número, cuando en ARCA las <b>Facturas, Notas de Crédito y Notas de Débito tienen numeración independiente</b> (son comprobantes distintos). Ahora el número lo asigna ARCA (el próximo que corresponde) y el comprobante <b>se emite a la primera</b>, sin reintentos ni riesgo de “quemar” números.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
       titulo:'↩️ v2.495.13 — Nota de Crédito en ARCA: se envía el comprobante asociado (error 10197)',
       desc:'Al emitir una <b>Nota de Crédito</b> (o Débito) desde el botón <b>“Anular con Nota de Crédito”</b>, ARCA rechazaba el pedido con el error <b>[10197] “Si el comprobante es Débito o Crédito, enviar estructura CbteAsoc o PeriodoAsoc”</b>. Faltaba mandarle a ARCA la <b>factura que la NC anula</b>. Ahora la NC viaja con esa referencia (tipo, punto de venta, número, CUIT y fecha de la factura original) y ARCA le otorga el CAE. <b>Importante:</b> para que tome la factura asociada, generá la NC desde el botón “Anular con Nota de Crédito” de la factura (no la cargues a mano).' },
