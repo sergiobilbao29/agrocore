@@ -3138,6 +3138,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'🎫 v2.497.1 — Carga de ticket integrada en la Ficha Cliente/Proveedor',
+      desc:'Ahora desde la <b>Ficha Cliente/Proveedor</b> podés cargar un ticket directo para ese contacto con el botón <b>“🎫 Cargar ticket”</b> (abre el formulario ya con el contacto puesto; si es cliente y proveedor a la vez, hay un botón extra “🎫 Egreso”). Además, la ficha muestra una sección <b>“Tickets de este contacto”</b> con todos los que cargó (fecha, tipo, N°, producto, neto y condición). La pantalla suelta <b>Carga de ticket</b> sigue igual para la carga rápida del día a día.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'🔗 v2.497.0 — Trazabilidad entre Nota de Crédito y Nota de Débito',
+      desc:'Cuando una <b>Nota de Débito anula una Nota de Crédito</b> (o una NC anula una factura), ahora queda el <b>vínculo visible</b> en Movimientos de ventas: en la que anula aparece <b>“↩ anula …”</b> y en la anulada <b>“↔ anulada por …”</b>. Ambas siguen <b>Autorizadas en ARCA</b> (una ND no borra la NC, solo neutraliza su efecto); el badge es solo para seguir el rastro de un vistazo, sin cambiar el estado.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
       titulo:'📅 v2.496.4 — Fecha correcta a ARCA + anular bien las NC importadas',
       desc:'Dos arreglos: (1) <b>Fecha del comprobante</b>: al emitir en ARCA se enviaba el <b>día anterior</b> al cargado (ej. cargabas 02/12 y en ARCA figuraba 01/12) por un problema de zona horaria; ahora se envía la <b>fecha exacta</b>. (2) <b>Anular una NC importada de ARCA</b>: las Notas de Crédito/Débito traídas del Excel de “Mis Comprobantes” ahora quedan marcadas como <b>CAE real</b>, así al anularlas el sistema <b>propone la Nota de Débito</b> (no las marca como anuladas localmente sin más). Las que ya habías importado también quedan cubiertas.' },
@@ -15886,12 +15892,16 @@ pages.facturacion = async function() {
 
   const render = () => {
     const ff = state.ventaFilter;
+    // Trazabilidad NC↔ND: por cada comprobante, quién anula a quién.
+    const _rowById = {}; rows.forEach(r=>{ _rowById[r.id]=r; });
+    const _anuladoPor = {}; rows.forEach(r=>{ if(r.anulaFacturaId) _anuladoPor[r.anulaFacturaId]=r; });
+    const _nroCorto = (r)=> r? `${r.tipo} ${String(r.puntoVenta).padStart(4,'0')}-${String(r.numero).padStart(8,'0')}` : '';
     // Movimientos = facturas de venta (Factura/NC/ND) + cobros (recibos)
     const movFact = rows.map(r => ({
       kind:'factura', id:r.id, fecha:r.fecha, clienteId:r.clienteId,
       clienteNombre:r.cliente?.razonSocial||'Consumidor final',
       tipoKey: r.clase==='nota_credito'?'nc':(r.clase==='nota_debito'?'nd':'factura'),
-      letra:r.tipo, pv:r.puntoVenta, nro:r.numero, cae:r.cae, estado:r.estado, origen:r.origen, total:r.total, pagada:r.pagada,
+      letra:r.tipo, pv:r.puntoVenta, nro:r.numero, cae:r.cae, estado:r.estado, origen:r.origen, total:r.total, pagada:r.pagada, anulaId:r.anulaFacturaId||null,
       numeroInterno:r.numeroInterno||null, esInterno:!!r.esInterno,
     }));
     const movCob = cobros.map(o => ({
@@ -15930,7 +15940,7 @@ pages.facturacion = async function() {
               <td class="text-xs">${m.kind==='factura'
                 ? (m.esInterno
                     ? `<span class="badge badge-gray" title="Comprobante interno (sin factura fiscal)">🧾 Interno</span> <span class="font-mono">${esc(m.numeroInterno||'')}</span>`
-                    : `<span class="badge badge-blue">${esc(m.letra)}</span> <span class="font-mono">${String(m.pv).padStart(4,'0')}-${String(m.nro).padStart(8,'0')}</span>${m.origen==='arca_externa'?` <span class="badge badge-yellow text-[10px]" title="Cargada manualmente desde ARCA">📥 ARCA ext.</span>`:''}${m.numeroInterno?` <span class="text-[10px] text-slate-400" title="Nº de comprobante interno">· int ${esc(m.numeroInterno)}</span>`:''}`)
+                    : `<span class="badge badge-blue">${esc(m.letra)}</span> <span class="font-mono">${String(m.pv).padStart(4,'0')}-${String(m.nro).padStart(8,'0')}</span>${m.origen==='arca_externa'?` <span class="badge badge-yellow text-[10px]" title="Cargada manualmente desde ARCA">📥 ARCA ext.</span>`:''}${m.anulaId&&_rowById[m.anulaId]?` <span class="badge badge-purple text-[10px]" title="Este comprobante anula a ${esc(_nroCorto(_rowById[m.anulaId]))}">↩ anula ${esc(_nroCorto(_rowById[m.anulaId]))}</span>`:''}${_anuladoPor[m.id]?` <span class="badge badge-gray text-[10px]" title="Neutralizada por ${esc(_nroCorto(_anuladoPor[m.id]))}">↔ anulada por ${esc(_nroCorto(_anuladoPor[m.id]))}</span>`:''}${m.numeroInterno?` <span class="text-[10px] text-slate-400" title="Nº de comprobante interno">· int ${esc(m.numeroInterno)}</span>`:''}`)
                 : `<span class="text-slate-500">Recibo${m.numero?' '+esc(m.numero):''}</span>${m.enviado?' <span title="Enviado por email">✉️</span>':''}`}</td>
               <td>${esc(m.clienteNombre)}</td>
               <td class="text-right font-bold">${fmt$(m.total)}</td>
@@ -22505,6 +22515,7 @@ async function fichaComercialVer(){
   const box = $('#fc-body'); if (box) box.innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   let d; try { d = (await api('/api/contacto-ficha?'+qs)).data; } catch(e){ if(box) box.innerHTML = `<div class="kpi text-red-600">${esc(e.message)}</div>`; return; }
   state._fichaData = d; state._fichaGroup = g;
+  let _tks=[]; try{ _tks=((await api('/api/tickets')).data||[]).filter(t=>t.contactoId && (t.contactoId===g.clienteId||t.contactoId===g.proveedorId)); }catch{}
   const _kg = n => (Math.round(Number(n||0)*100)/100).toLocaleString('es-AR',{maximumFractionDigits:2})+' kg';
   const chips = [ d.clienteId?'<span class="badge badge-blue text-[10px]">Cliente</span>':'', d.proveedorId?'<span class="badge badge-amber text-[10px]">Proveedor</span>':'', d.esGranos?'<span class="badge badge-green text-[10px]">🌾 Granos</span>':'', d.vinculado?'<span class="text-[10px] text-slate-400">🔗 vinculado</span>':'' ].filter(Boolean).join(' ');
   const rango = (desde||hasta) ? `<span class="text-[11px] text-slate-500">· ${desde?('desde '+desde):''} ${hasta?('hasta '+hasta):''}</span>` : '';
@@ -22520,11 +22531,21 @@ async function fichaComercialVer(){
       <td class="text-right ${m.kg>=0?'text-emerald-700':'text-red-600'}">${m.kg>=0?'+':''}${_kg(m.kg)}</td>
       <td class="text-right font-medium">${_kg(m.saldo)}</td></tr>`).join('') : `<tr><td colspan="4" class="text-center text-slate-400 py-3">Sin movimientos en kilos${(desde||hasta)?' en el rango':''}.</td></tr>`;
   const b = g.clienteId, p = g.proveedorId, nom = JSON.stringify(g.nombre);
+  const _TKM={ingreso:'📥 Ingreso',egreso:'📤 Egreso',canje:'🔁 Canje'};
+  const _TKC={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'};
+  const ticketsBox = _tks.length ? `<div class="kpi mb-3">
+      <div class="text-xs font-semibold text-slate-500 mb-1">🎫 Tickets de este contacto (${_tks.length})</div>
+      <div class="overflow-x-auto" style="max-height:260px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N°</th><th>Producto</th><th class="text-right">Neto (kg)</th><th>Condición</th></tr></thead><tbody>${_tks.map(t=>`<tr>
+        <td class="whitespace-nowrap">${fmtFecha(t.fecha)}</td><td>${_TKM[t.modo]||t.modo}</td><td>${esc(t.nroTicket||'—')}</td>
+        <td>${esc(t.productoNombre||'—')}${t.modo==='canje'&&t.canjeProductoNombre?` → ${esc(t.canjeProductoNombre)}`:''}</td>
+        <td class="text-right">${_kg(t.kgNetoFinal)}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}</td></tr>`).join('')}</tbody></table></div>
+    </div>` : '';
   box.innerHTML = `
     <div class="flex items-center gap-2 mb-2 flex-wrap"><h3 class="font-semibold text-slate-800">${esc(d.nombre)}</h3> ${chips} ${rango} ${d.cuit?`<span class="text-xs text-slate-500 font-mono ml-auto">CUIT ${esc(d.cuit)}</span>`:''}</div>
     <div class="flex flex-wrap gap-2 mb-3">
       ${b?`<button class="btn btn-secondary text-xs" onclick="go('facturacion')">🧾 Nueva venta</button>`:''}
       ${p?`<button class="btn btn-secondary text-xs" onclick="go('compras')">🛒 Nueva compra</button>`:''}
+      <button class="btn btn-secondary text-xs" onclick='ticketNuevoDesde(${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)})'>🎫 Cargar ticket</button>${(b&&p)?`<button class="btn btn-ghost text-xs" title="Cargar ticket de EGRESO (como cliente)" onclick='ticketNuevoDesde("cliente",${JSON.stringify(b)})'>🎫 Egreso</button>`:''}
       ${b?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("cliente",${JSON.stringify(b)})'>💰 Registrar cobro</button>`:''}
       ${p?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("proveedor",${JSON.stringify(p)})'>💸 Registrar pago</button>`:''}
       ${(p&&d.esGranos)?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("ingreso_grano","proveedor",${JSON.stringify(p)},${nom})'>🌾 Entrega de grano</button>`:''}
@@ -22546,7 +22567,8 @@ async function fichaComercialVer(){
       <div class="text-xs font-semibold text-slate-500 mb-1">⚖️ Movimientos en kilos (grano + canje)</div>
       <div class="overflow-x-auto" style="max-height:300px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Detalle</th><th class="text-right">Kg</th><th class="text-right">Saldo kg</th></tr></thead><tbody>${kgRows}</tbody></table></div>
       <div class="text-[11px] text-slate-400 mt-1"><b>+</b> = dejó grano (le debés kg), <b>−</b> = retiró producto.</div>
-    </div>`:''}`;
+    </div>`:''}
+    ${ticketsBox}`;
 }
 
 pages.compensaciones = async function() {
@@ -32862,7 +32884,7 @@ function _ticketProdOpts(cats){
   const prods = (state.cache.productos||[]).filter(p=>p.activo!==false && (!cats || cats.includes((p.categoria||'').toLowerCase())));
   return prods.map(p=>`<option value="${esc(p.id)}" data-nombre="${esc(p.nombre||'')}" data-unidad="${esc(p.unidad||'')}">${esc(p.nombre||'')}${p.unidad?` (${p.unidad})`:''}</option>`).join('');
 }
-function ticketForm(){
+function ticketForm(pre){
   const deps = (state.cache.depositos||[]).filter(d=>d.activo!==false);
   const depOpts = `<option value="">Sin depósito</option>`+deps.map(d=>`<option value="${esc(d.id)}">${esc(d.nombre||'')}</option>`).join('');
   const cajas = catByTipo('Caja').map(c=>c.nombre).filter(Boolean);
@@ -32950,8 +32972,25 @@ function ticketForm(){
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
   openModal({ title:'Nuevo ticket', size:'max-w-3xl', body,
     footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
-  ticketModo('ingreso');
+  // Contacto preseleccionado (ej. abierto desde la Ficha Cliente/Proveedor).
+  ticketModo((pre && pre.modo) || 'ingreso');
+  if (pre && pre.contactoId) {
+    const sel = document.getElementById('tk-contacto');
+    if (sel) { const o=[...sel.options].find(x=>x.value===pre.contactoId); if(o) sel.value=pre.contactoId; }
+  }
   ticketCond();
+}
+// Abrir el form de ticket desde la Ficha Cliente/Proveedor (asegura caches y presetea el contacto).
+async function ticketNuevoDesde(contactoTipo, contactoId){
+  try{
+    if(!state.cache.productos){ state.cache.productos=(await api('/api/productos')).data||[]; }
+    if(!state.cache.depositos){ state.cache.depositos=(await api('/api/depositos')).data||[]; }
+    if(!state.cache.bancoCuentas){ state.cache.bancoCuentas=(await api('/api/banco-cuentas')).data||[]; }
+    if(!state.cache.clientes){ state.cache.clientes=(await api('/api/clientes')).data||[]; }
+    if(!state.cache.proveedores){ state.cache.proveedores=(await api('/api/proveedores')).data||[]; }
+    try{ await cargarCotizVivas(); }catch{}
+  }catch(e){ return toast(e.message,'error'); }
+  ticketForm({ modo: contactoTipo==='proveedor'?'ingreso':'egreso', contactoId });
 }
 function ticketModo(m){
   document.getElementById('tk-modo').value = m;
@@ -33041,7 +33080,10 @@ async function ticketSave(){
     await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
     toast('Ticket guardado','success'); closeModal();
     delete state.cache.stockMap;
-    state._tickets = (await api('/api/tickets')).data||[]; _ticketRender();
+    state._tickets = (await api('/api/tickets')).data||[];
+    // Refrescar la pantalla desde la que se abrió (Carga de ticket o Ficha del contacto).
+    if (state.currentPage==='fichaComercial' && typeof fichaComercialVer==='function') { try{ fichaComercialVer(); }catch(_){} }
+    else { _ticketRender(); }
   }catch(e){ toast(e.message,'error'); }
 }
 async function ticketDel(id){

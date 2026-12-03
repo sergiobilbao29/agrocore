@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.496.4';
+const AGROCORE_VERSION = '2.497.1';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6926,6 +6926,7 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
           cae, caeVto, estado: 'autorizada',
           arcaReal: !!_usarArca,
           origen: _interno ? 'interno' : input.origen,
+          anulaFacturaId: (_clase === 'nota_credito' || _clase === 'nota_debito') ? (input.anulaFacturaId || null) : null,
           items: { create: totales.items },
         },
         include: { cliente: true, items: true },

@@ -844,6 +844,7 @@ model Factura {
   origen          String    @default("agrocore") // "agrocore" (emitida desde el sistema) | "arca_externa" (emitida directamente en ARCA y cargada manualmente)
   suscripcionId   String?   // si esta factura corresponde a la cuota de un abono, lo vinculamos acá
   abonoPeriodo    String?   // período del abono facturado (YYYY-MM) — junto con suscripcionId identifica la cuota
+  anulaFacturaId  String?   // NC/ND: id del comprobante que esta nota ANULA/revierte (trazabilidad NC↔ND)
   observaciones   String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
