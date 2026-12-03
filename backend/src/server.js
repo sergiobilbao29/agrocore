@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.496.3';
+const AGROCORE_VERSION = '2.496.4';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -3475,9 +3475,11 @@ function _afipIvaId(pct) {
   return 5;
 }
 function _afipFecha(d) { // Date -> yyyymmdd
-  const x = new Date(d); const y = x.getFullYear();
-  const m = String(x.getMonth() + 1).padStart(2, '0');
-  const dd = String(x.getDate()).padStart(2, '0');
+  // Las fechas "solo dia" se guardan a MEDIANOCHE UTC (el front manda new Date('YYYY-MM-DD').toISOString()).
+  // Hay que leer el dia en UTC; con hora LOCAL del servidor (ej. UTC-3) restaba un dia (ARCA tomaba el dia anterior).
+  const x = new Date(d); const y = x.getUTCFullYear();
+  const m = String(x.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(x.getUTCDate()).padStart(2, '0');
   return `${y}${m}${dd}`;
 }
 function _afipParseFecha(s) { // yyyymmdd -> Date (mediodía local, TZ-safe)
@@ -7253,7 +7255,7 @@ app.post('/api/facturas/import-arca', requireCompany, requirePermission('ventas:
           const f = await tx.factura.create({ data:{
             companyId:req.companyId, clienteId: cli?cli.id:null, tipo:letra, clase, puntoVenta:pv, numero, fecha,
             moneda, cotizacion:cotiz, observaciones:obs, subtotal:calc.subtotal, iva:calc.iva, total:calc.total,
-            cae: cae||null, caeVto:null, estado:'autorizada', origen:'arca_externa',
+            cae: cae||null, caeVto:null, estado:'autorizada', origen:'arca_externa', arcaReal: !!cae,
             items:{ create: calc.items },
           }, include:{ items:true } });
           if(clase==='factura'){

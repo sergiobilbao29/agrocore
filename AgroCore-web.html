@@ -3139,6 +3139,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
+      titulo:'📅 v2.496.4 — Fecha correcta a ARCA + anular bien las NC importadas',
+      desc:'Dos arreglos: (1) <b>Fecha del comprobante</b>: al emitir en ARCA se enviaba el <b>día anterior</b> al cargado (ej. cargabas 02/12 y en ARCA figuraba 01/12) por un problema de zona horaria; ahora se envía la <b>fecha exacta</b>. (2) <b>Anular una NC importada de ARCA</b>: las Notas de Crédito/Débito traídas del Excel de “Mis Comprobantes” ahora quedan marcadas como <b>CAE real</b>, así al anularlas el sistema <b>propone la Nota de Débito</b> (no las marca como anuladas localmente sin más). Las que ya habías importado también quedan cubiertas.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
       titulo:'↩️ v2.496.3 — Anular una Nota de Crédito ahora ofrece una Nota de Débito',
       desc:'Al anular un comprobante con CAE real, el sistema ofrece el comprobante <b>correcto para revertirlo</b>: una <b>Factura</b> se anula con <b>Nota de Crédito</b>; una <b>Nota de Crédito</b> se anula con <b>Nota de Débito</b> (que vuelve a sumar lo que la NC había descontado); y una <b>Nota de Débito</b> con Nota de Crédito. Antes, anular una NC ofrecía por error otra NC.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
@@ -17756,7 +17759,7 @@ async function factVer(id) {
     const f = r.data;
     state._factActual = f;
     const sinCae = !f.cae;
-    const arcaReal = !!f.arcaReal;
+    const arcaReal = !!f.arcaReal || (f.origen==='arca_externa' && !!f.cae);
     const esFactura = (f.clase||'factura')==='factura';
     const badge = arcaReal
       ? `<div style="margin:0 0 8px;padding:7px 10px;border-radius:8px;background:#dcfce7;border:1px solid #86efac;color:#166534;font-size:12px">✅ <b>Autorizada por ARCA</b> — CAE real <b>${esc(f.cae||'')}</b>. No se puede anular ni eliminar: para anularla, emití una <b>Nota de Crédito</b>.</div>`
@@ -18061,7 +18064,10 @@ async function factAnular(id) {
   // Si la factura tiene CAE real de ARCA, no se anula ni se borra: se anula con Nota de Crédito.
   try {
     const r = await api('/api/facturas/'+id); const f = r.data;
-    if (f && f.arcaReal) {
+    // Tiene CAE real en ARCA si lo emitió el sistema (arcaReal) o si se importó de ARCA
+    // (origen 'arca_externa' con CAE). En ambos casos NO se anula/elimina local: se revierte
+    // con el comprobante opuesto (la NC importada también exige su Nota de Débito).
+    if (f && (f.arcaReal || (f.origen==='arca_externa' && f.cae))) {
       // La reversión depende del tipo: Factura → Nota de Crédito; Nota de Crédito → Nota de
       // Débito; Nota de Débito → Nota de Crédito (cada una revierte a la otra ante ARCA).
       const revTxt = f.clase==='nota_credito' ? 'Nota de Débito' : 'Nota de Crédito';
