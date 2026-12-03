@@ -3137,6 +3137,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'02/12/2026',
+      titulo:'↩️ v2.495.13 — Nota de Crédito en ARCA: se envía el comprobante asociado (error 10197)',
+      desc:'Al emitir una <b>Nota de Crédito</b> (o Débito) desde el botón <b>“Anular con Nota de Crédito”</b>, ARCA rechazaba el pedido con el error <b>[10197] “Si el comprobante es Débito o Crédito, enviar estructura CbteAsoc o PeriodoAsoc”</b>. Faltaba mandarle a ARCA la <b>factura que la NC anula</b>. Ahora la NC viaja con esa referencia (tipo, punto de venta, número, CUIT y fecha de la factura original) y ARCA le otorga el CAE. <b>Importante:</b> para que tome la factura asociada, generá la NC desde el botón “Anular con Nota de Crédito” de la factura (no la cargues a mano).' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'02/12/2026',
       titulo:'📷 v2.495.12 — Importar por foto: mejor lectura del QR y menos confusión de proveedor',
       desc:'Se reforzó la lectura del <b>QR de ARCA</b> en las fotos (que es lo que trae los datos EXACTOS: número, fecha, CUIT, total): ahora se prueba en <b>varias escalas</b>, en <b>escala de grises con más contraste</b> y en todas las rotaciones, para que lo lea aunque la foto tenga brillo o esté algo torcida. Además se le indicó a la IA que <b>no confunda al cliente (AGR SRL) con el proveedor</b> —el proveedor es siempre la empresa de arriba del comprobante— y que copie los números dígito por dígito. <b>Importante:</b> en fotos borrosas o en ángulo la IA igual puede equivocar un dígito; lo más seguro es importar el <b>PDF</b> de la factura (ahí el QR se lee perfecto) o sacar la foto <b>derecha, nítida y con el QR bien visible</b>.' },
@@ -16582,6 +16585,8 @@ function factTipoUI() {
 }
 async function factForm(prefill = null) {
   state._factEdit = (prefill && prefill._editId) ? prefill._editId : null;
+  // NC/ND: id de la factura que se anula/ajusta (va como comprobante asociado a ARCA).
+  state._factAnulaId = (prefill && prefill.anulaFacturaId) ? prefill.anulaFacturaId : null;
   // Si se entra a facturar desde Abonos/Clientes (viene con suscripcionId), al
   // guardar volvemos a esa pantalla. Si no, limpiamos la marca.
   state._abonoReturn = !!(prefill && prefill.suscripcionId);
@@ -17212,6 +17217,7 @@ async function factSave() {
     suscripcionId: $('#f-abono-sus')?.value || null,
     abonoPeriodo: $('#f-abono-periodo')?.value || null,
     imputacionCC: (state.usaCentrosCosto && typeof ccRepartoGet==='function') ? ccRepartoGet('vta') : null,
+    anulaFacturaId: state._factAnulaId || null,
     items,
   };
   // Comprobante interno (no fiscal, no va a ARCA): nº propio CI-####, se factura después.
@@ -18063,7 +18069,7 @@ async function factNotaCredito(id) {
     if (!confirm('Vas a emitir una NOTA DE CRÉDITO para anular la '+_factClaseTxt(f)+' '+_factNroFmt(f)+'.\n\nLa NC se emite a ARCA (si la empresa tiene ARCA configurado) y revierte lo facturado (reingresa stock y baja lo que el cliente debe). ¿Continuar?')) return;
     closeModal();
     await factForm({
-      clase:'nota_credito', tipo:f.tipo,
+      clase:'nota_credito', tipo:f.tipo, anulaFacturaId:f.id,
       clienteId:f.clienteId, moneda:f.moneda, cotizacion:f.cotizacion,
       condicionVenta:f.condicionVenta, depositoId:f.depositoId,
       observaciones:'Anula '+_factClaseTxt(f)+' '+_factNroFmt(f)+(f.cae?' (CAE '+f.cae+')':''),

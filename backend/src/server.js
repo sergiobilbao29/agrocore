@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.12';
+const AGROCORE_VERSION = '2.495.13';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -3575,10 +3575,16 @@ async function _arcaWsfeParamPtosVenta({ token, sign, cuit, modo }) {
 // { cae, caeVto (Date), numero }. Lanza error con el detalle de ARCA si rechaza.
 async function _arcaWsfeSolicitarCAE({ token, sign, cuit, ptoVta, cbteTipo, numero, fecha,
   docTipo, docNro, impTotal, impNeto, impIVA, impTotConc, impOpEx, impTrib, ivaArray,
-  concepto, fchServDesde, fchServHasta, fchVtoPago, monId, monCotiz, condIvaReceptorId, modo }) {
+  concepto, fchServDesde, fchServHasta, fchVtoPago, monId, monCotiz, condIvaReceptorId, cbtesAsoc, modo }) {
   const r2 = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
   const ivaXml = (ivaArray && ivaArray.length)
     ? `<ar:Iva>${ivaArray.map(i => `<ar:AlicIva><ar:Id>${i.id}</ar:Id><ar:BaseImp>${r2(i.base)}</ar:BaseImp><ar:Importe>${r2(i.importe)}</ar:Importe></ar:AlicIva>`).join('')}</ar:Iva>`
+    : '';
+  // Comprobantes asociados (OBLIGATORIO en Notas de Crédito/Débito, error ARCA 10197):
+  // referencia a la/s factura/s que la NC/ND ajusta. Va DESPUÉS de CondicionIVAReceptorId
+  // y ANTES de Iva (orden del esquema WSFEv1).
+  const cbtesAsocXml = (cbtesAsoc && cbtesAsoc.length)
+    ? `<ar:CbtesAsoc>${cbtesAsoc.map(c => `<ar:CbteAsoc><ar:Tipo>${c.tipo}</ar:Tipo><ar:PtoVta>${c.ptoVta}</ar:PtoVta><ar:Nro>${c.nro}</ar:Nro>${c.cuit ? `<ar:Cuit>${c.cuit}</ar:Cuit>` : ''}${c.fecha ? `<ar:CbteFch>${c.fecha}</ar:CbteFch>` : ''}</ar:CbteAsoc>`).join('')}</ar:CbtesAsoc>`
     : '';
   const servXml = (concepto === 2 || concepto === 3)
     ? `<ar:FchServDesde>${fchServDesde}</ar:FchServDesde><ar:FchServHasta>${fchServHasta}</ar:FchServHasta><ar:FchVtoPago>${fchVtoPago}</ar:FchVtoPago>`
@@ -3600,6 +3606,7 @@ async function _arcaWsfeSolicitarCAE({ token, sign, cuit, ptoVta, cbteTipo, nume
     <ar:MonId>${monId}</ar:MonId>
     <ar:MonCotiz>${r2(monCotiz)}</ar:MonCotiz>
     <ar:CondicionIVAReceptorId>${condIvaReceptorId}</ar:CondicionIVAReceptorId>
+    ${cbtesAsocXml}
     ${ivaXml}
   </ar:FECAEDetRequest>`;
   const inner = `${_authXml(token, sign, cuit)}<ar:FeCAEReq>
@@ -3677,11 +3684,21 @@ async function _arcaEmitirFacturaReal(company, f) {
   else if (/exento/.test(condTxt)) condIvaReceptorId = 4;
   else if (/consumidor/.test(condTxt)) condIvaReceptorId = 5;
   else condIvaReceptorId = (docTipo === 80) ? 1 : 5;
+  // Comprobante asociado (NC/ND): la factura que se está ajustando/anulando. ARCA lo exige
+  // (error 10197). El CUIT del CbteAsoc es el del EMISOR (la propia empresa).
+  let cbtesAsoc = null;
+  const _asoc = f.cbteAsoc;
+  if ((f.clase === 'nota_credito' || f.clase === 'nota_debito') && _asoc && _asoc.ptoVenta != null && _asoc.numero != null) {
+    const _tcode = _AFIP_CBTE_TIPO[`${_asoc.clase || 'factura'}:${_asoc.tipo}`];
+    if (_tcode) {
+      cbtesAsoc = [{ tipo: _tcode, ptoVta: _asoc.ptoVenta, nro: _asoc.numero, cuit, fecha: _asoc.fecha ? _afipFecha(_asoc.fecha) : null }];
+    }
+  }
   return await _arcaWsfeSolicitarCAE({
     token: ta.token, sign: ta.sign, cuit, ptoVta: f.ptoVenta, cbteTipo, numero,
     fecha: _afipFecha(f.fecha), docTipo, docNro,
     impTotal: f.total, impNeto, impIVA, impTotConc: 0, impOpEx: 0, impTrib: 0,
-    ivaArray, concepto, monId, monCotiz, condIvaReceptorId, modo,
+    ivaArray, concepto, monId, monCotiz, condIvaReceptorId, cbtesAsoc, modo,
   });
 }
 
@@ -6788,6 +6805,7 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
       suscripcionId: z.string().nullable().optional(),     // si la factura es la cuota de un abono, la vinculamos
       abonoPeriodo: z.string().nullable().optional(),      // período del abono (YYYY-MM)
       imputacionCC: _imputCCSchema,                        // reparto del INGRESO por centro de costo (opt-in)
+      anulaFacturaId: z.string().nullable().optional(),    // NC/ND: id de la factura que ajusta/anula (para el CbteAsoc de ARCA)
       items: z.array(itemFacSchema).min(1),
     });
     const input = schema.parse(req.body);
@@ -6832,11 +6850,19 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
         let _cli = null;
         if (input.clienteId) _cli = await prisma.cliente.findFirst({ where: { id: input.clienteId, companyId: req.companyId }, select: { cuit: true, condIVA: true } });
         const _tot = calcFactura(input.items);
+        // NC/ND: buscamos la factura original para enviar el comprobante asociado a ARCA (error 10197).
+        let _cbteAsoc = null;
+        if ((_clase0 === 'nota_credito' || _clase0 === 'nota_debito') && input.anulaFacturaId) {
+          const _orig = await prisma.factura.findFirst({ where: { id: input.anulaFacturaId, companyId: req.companyId }, select: { clase: true, tipo: true, puntoVenta: true, numero: true, fecha: true } });
+          if (_orig && _orig.puntoVenta != null && _orig.numero != null) {
+            _cbteAsoc = { clase: _orig.clase || 'factura', tipo: _orig.tipo, ptoVenta: _orig.puntoVenta, numero: _orig.numero, fecha: _orig.fecha };
+          }
+        }
         const _emit = await _arcaEmitirFacturaReal(_co, {
           clase: _clase0, tipo: input.tipo, fecha: input.fecha,
           moneda: input.moneda || 'ARS', cotizacion: input.cotizacion,
           subtotal: _tot.subtotal, iva: _tot.iva, total: _tot.total, items: _tot.items,
-          cliente: _cli, ptoVenta: input.puntoVenta,
+          cliente: _cli, ptoVenta: input.puntoVenta, cbteAsoc: _cbteAsoc,
         });
         cae = _emit.cae; caeVto = _emit.caeVto; numeroFinal = _emit.numero;
       } catch (e) {
