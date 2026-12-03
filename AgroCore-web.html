@@ -1088,7 +1088,7 @@ const MODULES = [
 
   // ===== COMERCIAL — ventas y compras (lo que entra y lo que sale) =====
   { id:'clientes',      label:'Clientes',             icon:'👥', perm:'contactos:read',  section:'Comercial' },
-  { id:'cargaTicket',   label:'Carga de ticket',      icon:'🎫', perm:'stock:read',      section:'Comercial' },
+  { id:'cargaTicket',   label:'Carga de ticket',      icon:'🎫', perm:'stock:read',      section:'Comercial', soloFabrica:true },
   { id:'facturacion',   label:'Movimientos de ventas', icon:'🧮', perm:'finanzas:read',   section:'Comercial' },
   { id:'liquidaciones', label:'Liquidaciones cereal', icon:'🧾', perm:'ventas:read',     section:'Comercial' },
   { id:'liquidacionesHacienda', label:'Liquidaciones animales', icon:'🐄', perm:'ventas:read', section:'Comercial' },
@@ -1926,6 +1926,7 @@ function renderNav() {
     if (m.section === 'Comercial / AgroCore' && !state.usaComercial) return false; // módulo comercial opt-in
     if ((m.id === 'secado' || m.id === 'arrozTablero') && !state.usaArroz) return false; // circuito arroz opt-in
     if (m.section === 'Fábrica' && !state.usaProduccionIndustrial) return false; // sección Fábrica: opt-in por empresa
+    if (m.soloFabrica && !state.usaProduccionIndustrial) return false; // solo empresas de Fábrica (aunque esté en otra sección)
     if (!puedeVerModulo(m)) return false;   // lista blanca de menú por rol
     if (m.perm === '*') return state.user.superAdmin || can('*:*') || can('usuarios:*') || can('roles:*') || can('empresas:*');
     if (!can(m.perm)) return false;
@@ -2884,6 +2885,7 @@ pages.ayuda = async function() {
       { f:'Instructivo-Cuenta-Canje-en-Grano.pdf', t:'Canje (grano): cuenta corriente flexible', d:'Una sola pantalla flexible: entró grano, se llevó producto, liquidar en pesos (deuda a pagar) o ajuste, con el saldo en kilos por cliente. La operación completa queda como opción.' },
     ]},
     { grupo:'Stock y fábrica', items:[
+      { f:'Instructivo-Carga-de-Ticket.pdf', t:'Carga de ticket (ingreso, egreso y canje en una sola carga)', d:'Registrar de una vez lo que entra y sale de la planta: elegís Ingreso / Egreso / Canje, el cliente/proveedor (va a su cuenta), el producto (mueve stock), la pesada bruto/tara/neto con merma, la calidad del grano, la condición de pago (a cuenta en kg / contado / 15-30 días) y el método. Integrado con la Ficha del contacto. Solo en empresas de Fábrica.' },
       { f:'Instructivo-Molienda-Fabrica.pdf', t:'Molienda / Fábrica (parte de producción, luz y gasoil)', d:'Procesar soja (expeller, aceite, merma) con costo por kilo y precio sugerido. Parte de producción con Kg estimado vs real, costos indirectos de luz (kWh) y gasoil (litros, con artículo/depósito y descuento de stock), reparto de la factura de luz entre los partes, y la planilla en blanco por turnos.' },
       { f:'Instructivo-Cuentas-de-Fabrica.pdf', t:'Cuentas de Fábrica (saldos $ y kg + proveedores de grano)', d:'Una sola lista por contacto: saldo en pesos, saldo en kilos y la cuenta en kilos de cada proveedor de grano (entregado, liquidado, disponible, vencimientos) con las acciones de entrega, liquidación y comprobantes. Unifica lo que antes eran Proveedores de granos y Cuentas de Fábrica 360.' },
     ]},
@@ -3096,7 +3098,7 @@ pages.inicio = async function() {
   const atajos = state.userShortcuts
     .map(sid => MODULES.find(m => m.id === sid))
     .filter(Boolean)
-    .filter(m => (!m.perm || m.perm === '*' || can(m.perm)) && puedeVerModulo(m) && !empresaOcultaModulo(m.id) && (m.id !== 'centrosCosto' || state.usaCentrosCosto) && (m.section !== 'Fábrica' || state.usaProduccionIndustrial))
+    .filter(m => (!m.perm || m.perm === '*' || can(m.perm)) && puedeVerModulo(m) && !empresaOcultaModulo(m.id) && (m.id !== 'centrosCosto' || state.usaCentrosCosto) && (m.section !== 'Fábrica' || state.usaProduccionIndustrial) && (!m.soloFabrica || state.usaProduccionIndustrial))
     .map(m => ({ id: m.id, label: m.label, sub: m.section, icon: m.icon }));
 
   const puedeVerKPIs = can('dashboard:read');
@@ -3138,6 +3140,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'🏭 v2.497.2 — Carga de ticket solo en empresas de Fábrica + instructivo',
+      desc:'La pantalla <b>Carga de ticket</b> (y su botón en la Ficha) ahora se muestra <b>solo en empresas de Fábrica</b> — en las empresas comunes no aparece. Además se agregó el <b>instructivo paso a paso</b> en <b>Ayuda y manual → Instructivos → Stock y fábrica</b>, con cómo cargar ingreso/egreso/canje, la pesada, la calidad, la condición de pago y la integración con la ficha.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
       titulo:'🎫 v2.497.1 — Carga de ticket integrada en la Ficha Cliente/Proveedor',
       desc:'Ahora desde la <b>Ficha Cliente/Proveedor</b> podés cargar un ticket directo para ese contacto con el botón <b>“🎫 Cargar ticket”</b> (abre el formulario ya con el contacto puesto; si es cliente y proveedor a la vez, hay un botón extra “🎫 Egreso”). Además, la ficha muestra una sección <b>“Tickets de este contacto”</b> con todos los que cargó (fecha, tipo, N°, producto, neto y condición). La pantalla suelta <b>Carga de ticket</b> sigue igual para la carga rápida del día a día.' },
@@ -22515,7 +22520,7 @@ async function fichaComercialVer(){
   const box = $('#fc-body'); if (box) box.innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   let d; try { d = (await api('/api/contacto-ficha?'+qs)).data; } catch(e){ if(box) box.innerHTML = `<div class="kpi text-red-600">${esc(e.message)}</div>`; return; }
   state._fichaData = d; state._fichaGroup = g;
-  let _tks=[]; try{ _tks=((await api('/api/tickets')).data||[]).filter(t=>t.contactoId && (t.contactoId===g.clienteId||t.contactoId===g.proveedorId)); }catch{}
+  let _tks=[]; if(state.usaProduccionIndustrial){ try{ _tks=((await api('/api/tickets')).data||[]).filter(t=>t.contactoId && (t.contactoId===g.clienteId||t.contactoId===g.proveedorId)); }catch{} }
   const _kg = n => (Math.round(Number(n||0)*100)/100).toLocaleString('es-AR',{maximumFractionDigits:2})+' kg';
   const chips = [ d.clienteId?'<span class="badge badge-blue text-[10px]">Cliente</span>':'', d.proveedorId?'<span class="badge badge-amber text-[10px]">Proveedor</span>':'', d.esGranos?'<span class="badge badge-green text-[10px]">🌾 Granos</span>':'', d.vinculado?'<span class="text-[10px] text-slate-400">🔗 vinculado</span>':'' ].filter(Boolean).join(' ');
   const rango = (desde||hasta) ? `<span class="text-[11px] text-slate-500">· ${desde?('desde '+desde):''} ${hasta?('hasta '+hasta):''}</span>` : '';
@@ -22545,7 +22550,7 @@ async function fichaComercialVer(){
     <div class="flex flex-wrap gap-2 mb-3">
       ${b?`<button class="btn btn-secondary text-xs" onclick="go('facturacion')">🧾 Nueva venta</button>`:''}
       ${p?`<button class="btn btn-secondary text-xs" onclick="go('compras')">🛒 Nueva compra</button>`:''}
-      <button class="btn btn-secondary text-xs" onclick='ticketNuevoDesde(${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)})'>🎫 Cargar ticket</button>${(b&&p)?`<button class="btn btn-ghost text-xs" title="Cargar ticket de EGRESO (como cliente)" onclick='ticketNuevoDesde("cliente",${JSON.stringify(b)})'>🎫 Egreso</button>`:''}
+      ${state.usaProduccionIndustrial?`<button class="btn btn-secondary text-xs" onclick='ticketNuevoDesde(${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)})'>🎫 Cargar ticket</button>${(b&&p)?`<button class="btn btn-ghost text-xs" title="Cargar ticket de EGRESO (como cliente)" onclick='ticketNuevoDesde("cliente",${JSON.stringify(b)})'>🎫 Egreso</button>`:''}`:''}
       ${b?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("cliente",${JSON.stringify(b)})'>💰 Registrar cobro</button>`:''}
       ${p?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("proveedor",${JSON.stringify(p)})'>💸 Registrar pago</button>`:''}
       ${(p&&d.esGranos)?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("ingreso_grano","proveedor",${JSON.stringify(p)},${nom})'>🌾 Entrega de grano</button>`:''}
@@ -32829,7 +32834,7 @@ const TK_CALIDAD = [
 const TK_MODOS = { ingreso:{lbl:'Ingreso (insumos/granos)',ico:'📥',col:'#047857'}, egreso:{lbl:'Egreso (productos)',ico:'📤',col:'#b45309'}, canje:{lbl:'Canje',ico:'🔁',col:'#6d28d9'} };
 pages.cargaTicket = async function(){
   setHeader('Carga de ticket','Ingreso, egreso y canje de la planta — en una sola carga');
-  if(!can('stock:read')){ $('#page-body').innerHTML = stubPage('cargaTicket','Carga de ticket'); return; }
+  if(!can('stock:read') || !state.usaProduccionIndustrial){ $('#page-body').innerHTML = stubPage('cargaTicket','Carga de ticket'); return; }
   $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
   try{
     state._tickets = (await api('/api/tickets')).data || [];
