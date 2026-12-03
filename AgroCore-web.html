@@ -1088,6 +1088,7 @@ const MODULES = [
 
   // ===== COMERCIAL — ventas y compras (lo que entra y lo que sale) =====
   { id:'clientes',      label:'Clientes',             icon:'👥', perm:'contactos:read',  section:'Comercial' },
+  { id:'cargaTicket',   label:'Carga de ticket',      icon:'🎫', perm:'stock:read',      section:'Comercial' },
   { id:'facturacion',   label:'Movimientos de ventas', icon:'🧮', perm:'finanzas:read',   section:'Comercial' },
   { id:'liquidaciones', label:'Liquidaciones cereal', icon:'🧾', perm:'ventas:read',     section:'Comercial' },
   { id:'liquidacionesHacienda', label:'Liquidaciones animales', icon:'🐄', perm:'ventas:read', section:'Comercial' },
@@ -3137,6 +3138,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
+      titulo:'🎫 v2.496.0 — Carga de ticket: ingreso, egreso y canje en una sola pantalla',
+      desc:'Nueva pantalla en <b>Comercial → Carga de ticket</b> para registrar de una sola vez lo que entra y sale de la planta. Elegís el tipo (<b>Ingreso</b> de insumos/granos, <b>Egreso</b> de productos o <b>Canje</b>), el cliente/proveedor (va directo a su cuenta), el producto (mueve stock), la <b>pesada</b> (bruto/tara/neto con merma), la <b>calidad de granos</b> (humedad, mat. extraña, tierra, granos dañados/negros/verdes, etc.), la <b>condición de pago</b> y el <b>método</b>. Según la condición: <b>“a cuenta” deja el saldo en kilos</b> de grano en la cuenta del contacto; <b>contado</b> registra el cobro/pago (efectivo, cheque o transferencia); <b>15/30 días</b> genera la deuda con vencimiento. En <b>canje</b> podés cargar los dos N° de ticket (entrega y retiro). Todo desde un solo lugar, sin tener que ir módulo por módulo. <i>Es una primera versión: conviene probarla con algunos tickets antes de usarla a diario.</i>' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
       titulo:'🔢 v2.495.14 — Nota de Crédito/Débito: toma el próximo número libre de una',
       desc:'Al emitir una Nota de Crédito/Débito con ARCA, el sistema avisaba falsamente <b>“Ya existe… cambiá el número”</b> y había que ir probando número por número hasta encontrar uno libre. El motivo: comparaba contra las <b>facturas</b> con el mismo número, cuando en ARCA las <b>Facturas, Notas de Crédito y Notas de Débito tienen numeración independiente</b> (son comprobantes distintos). Ahora el número lo asigna ARCA (el próximo que corresponde) y el comprobante <b>se emite a la primera</b>, sin reintentos ni riesgo de “quemar” números.' },
@@ -32764,6 +32768,285 @@ async function _canjeCargarDatos(){
   if (!state.cache.proveedores) { try { state.cache.proveedores = (await api('/api/proveedores')).data || []; } catch { state.cache.proveedores = []; } }
   try { state._molCanjes = (await api('/api/canjes')).data || []; } catch { state._molCanjes = state._molCanjes||[]; }
   try { state._molParidades = (await api('/api/canje-paridades')).data || []; } catch { state._molParidades = state._molParidades||[]; }
+}
+/* =========================================================
+ * CARGA DE TICKET (planta) — Ingreso / Egreso / Canje en una sola carga
+ * ========================================================= */
+const TK_CALIDAD = [
+  ['humedad','Humedad'], ['matExtrana','Mat. extraña'], ['tierra','Tierra'],
+  ['granosDanados','Granos dañados'], ['granosNegros','Granos negros'], ['granosVerdes','Granos verdes'],
+  ['amohosados','GR amohosados'], ['olorObj','Olor/Com. obj.'],
+];
+const TK_MODOS = { ingreso:{lbl:'Ingreso (insumos/granos)',ico:'📥',col:'#047857'}, egreso:{lbl:'Egreso (productos)',ico:'📤',col:'#b45309'}, canje:{lbl:'Canje',ico:'🔁',col:'#6d28d9'} };
+pages.cargaTicket = async function(){
+  setHeader('Carga de ticket','Ingreso, egreso y canje de la planta — en una sola carga');
+  if(!can('stock:read')){ $('#page-body').innerHTML = stubPage('cargaTicket','Carga de ticket'); return; }
+  $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
+  try{
+    state._tickets = (await api('/api/tickets')).data || [];
+    if(!state.cache.clientes){ try{ state.cache.clientes=(await api('/api/clientes')).data||[]; }catch{} }
+    if(!state.cache.proveedores){ try{ state.cache.proveedores=(await api('/api/proveedores')).data||[]; }catch{} }
+    if(!state.cache.productos){ try{ state.cache.productos=(await api('/api/productos')).data||[]; }catch{} }
+    if(!state.cache.depositos){ try{ state.cache.depositos=(await api('/api/depositos')).data||[]; }catch{} }
+    if(!state.cache.bancoCuentas){ try{ state.cache.bancoCuentas=(await api('/api/banco-cuentas')).data||[]; }catch{} }
+    try{ await cargarCotizVivas(); }catch{}
+  }catch(e){ return toast(e.message,'error'); }
+  _ticketRender();
+};
+function _ticketRender(){
+  const rows = state._tickets||[];
+  const badge = (m)=>{ const x=TK_MODOS[m]||{}; return `<span class="badge" style="background:${x.col}1a;color:${x.col}">${x.ico||''} ${x.lbl? x.lbl.split(' ')[0] : m}</span>`; };
+  const condTxt = { a_cuenta_kg:'A cuenta (kg)', contado:'Contado', '15':'15 días', '30':'30 días' };
+  $('#page-body').innerHTML = `
+    <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
+      <div class="text-sm text-slate-500">${rows.length} ticket${rows.length===1?'':'s'} cargado${rows.length===1?'':'s'}. Cada ticket mueve stock y va a la cuenta del cliente/proveedor.</div>
+      ${can('stock:create')?`<button class="btn btn-primary" onclick="ticketForm()">🎫 Nuevo ticket</button>`:''}
+    </div>
+    ${rows.length===0 ? `<div class="stub-card">Todavía no cargaste tickets. Tocá <b>Nuevo ticket</b> para registrar un ingreso, egreso o canje.</div>` : `
+    <div class="overflow-x-auto border border-slate-200 rounded-lg">
+      <table class="min-w-full text-sm">
+        <thead class="bg-slate-50 text-slate-600"><tr>
+          <th class="text-left px-3 py-2">Fecha</th><th class="text-left px-3 py-2">Tipo</th>
+          <th class="text-left px-3 py-2">N° Ticket</th><th class="text-left px-3 py-2">Cliente / Proveedor</th>
+          <th class="text-left px-3 py-2">Producto</th><th class="text-right px-3 py-2">Neto (kg)</th>
+          <th class="text-left px-3 py-2">Condición</th><th class="text-right px-3 py-2">Monto</th><th class="px-3 py-2"></th>
+        </tr></thead>
+        <tbody class="divide-y divide-slate-200">
+          ${rows.map(r=>`<tr class="hover:bg-slate-50">
+            <td class="px-3 py-2 whitespace-nowrap">${r.fecha?new Date(r.fecha).toLocaleDateString('es-AR'):'—'}</td>
+            <td class="px-3 py-2">${badge(r.modo)}</td>
+            <td class="px-3 py-2">${esc(r.nroTicket||'—')}${r.nroTicketRetiro?` / ${esc(r.nroTicketRetiro)}`:''}</td>
+            <td class="px-3 py-2">${esc(r.contactoNombre||'—')}</td>
+            <td class="px-3 py-2">${esc(r.productoNombre||'—')}${r.modo==='canje'&&r.canjeProductoNombre?` → ${esc(r.canjeProductoNombre)}`:''}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">${(Number(r.kgNetoFinal||0)).toLocaleString('es-AR')}</td>
+            <td class="px-3 py-2">${condTxt[r.condicionPago]||r.condicionPago||'—'}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">${r.montoPesos?fmt$(r.montoPesos):'—'}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">
+              <button class="btn btn-ghost text-xs" onclick='ticketVer(${JSON.stringify(r.id)})'>👁️</button>
+              ${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='ticketDel(${JSON.stringify(r.id)})'>🗑️</button>`:''}
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`}`;
+}
+function _ticketOpts(list, sel){ return (list||[]).map(x=>`<option value="${esc(x.id)}" ${sel===x.id?'selected':''}>${esc(x.razonSocial||x.nombre||'')}</option>`).join(''); }
+function _ticketProdOpts(cats){
+  const prods = (state.cache.productos||[]).filter(p=>p.activo!==false && (!cats || cats.includes((p.categoria||'').toLowerCase())));
+  return prods.map(p=>`<option value="${esc(p.id)}" data-nombre="${esc(p.nombre||'')}" data-unidad="${esc(p.unidad||'')}">${esc(p.nombre||'')}${p.unidad?` (${p.unidad})`:''}</option>`).join('');
+}
+function ticketForm(){
+  const deps = (state.cache.depositos||[]).filter(d=>d.activo!==false);
+  const depOpts = `<option value="">Sin depósito</option>`+deps.map(d=>`<option value="${esc(d.id)}">${esc(d.nombre||'')}</option>`).join('');
+  const cajas = catByTipo('Caja').map(c=>c.nombre).filter(Boolean);
+  const cajaOpts = `<option value="">Elegir caja…</option>`+cajas.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  const bancos = (state.cache.bancoCuentas||[]).filter(c=>c.activo!==false);
+  const bancoOpts = `<option value="">Elegir cuenta…</option>`+bancos.map(c=>`<option value="${esc(c.id)}">${esc(c.nombre||c.banco||'')}</option>`).join('');
+  const hoy = new Date().toISOString().slice(0,10);
+  const modoBtns = Object.keys(TK_MODOS).map(m=>`<button type="button" id="tkb-${m}" class="btn btn-secondary" style="flex:1" onclick="ticketModo('${m}')">${TK_MODOS[m].ico} ${TK_MODOS[m].lbl}</button>`).join('');
+  const calidadInputs = TK_CALIDAD.map(([k,l])=>`<div><label class="label text-xs">${l}</label><input class="input text-sm" type="number" step="0.01" data-cal="${k}" placeholder="%"/></div>`).join('');
+  const body = `
+    <input type="hidden" id="tk-modo" value="ingreso"/>
+    <div class="flex gap-2 mb-3">${modoBtns}</div>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+      <div><label class="label">Fecha</label><input id="tk-fecha" type="date" class="input" value="${hoy}"/></div>
+      <div><label class="label" id="tk-lbl-nro">N° Ticket</label><input id="tk-nro" class="input" placeholder="N° comprobante"/></div>
+      <div class="tk-canje" style="display:none"><label class="label">N° Ticket retiro</label><input id="tk-nro2" class="input" placeholder="2° ticket (canje)"/></div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+      <div><label class="label" id="tk-lbl-cont">Proveedor</label>
+        <select id="tk-contacto" class="input"></select>
+        <input id="tk-contacto-libre" class="input text-sm mt-1" placeholder="…o escribí un nombre si no está en la lista"/>
+      </div>
+      <div><label class="label" id="tk-lbl-prod">Producto que ingresa</label>
+        <select id="tk-prod" class="input"></select>
+        <input id="tk-prod-libre" class="input text-sm mt-1" placeholder="…o nombre de un producto nuevo"/>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-3">
+      <div><label class="label">Depósito (stock)</label><select id="tk-dep" class="input">${depOpts}</select></div>
+      <div><label class="label">Chofer</label><input id="tk-chofer" class="input"/></div>
+      <div><label class="label">Patente</label><input id="tk-patente" class="input"/></div>
+      <div></div>
+    </div>
+    <div class="kpi mb-3" style="border-left:4px solid #0f766e">
+      <div class="font-semibold text-slate-800 mb-2">⚖️ Pesada</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div><label class="label text-xs">Bruto (kg)</label><input id="tk-bruto" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
+        <div><label class="label text-xs">Tara (kg)</label><input id="tk-tara" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
+        <div><label class="label text-xs">Neto (kg)</label><input id="tk-neto" type="number" step="0.01" class="input" oninput="ticketRecalc(true)"/></div>
+        <div><label class="label text-xs">Merma (%)</label><input id="tk-merma" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
+      </div>
+      <div class="text-sm text-slate-600 mt-2">Neto final (después de merma): <b id="tk-netofinal">0</b> kg</div>
+    </div>
+    <details class="kpi mb-3"><summary class="font-semibold text-slate-800 cursor-pointer">🌾 Calidad de granos (opcional)</summary>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">${calidadInputs}</div>
+    </details>
+    <div class="tk-canje-box kpi mb-3" style="display:none;border-left:4px solid #6d28d9">
+      <div class="font-semibold text-slate-800 mb-2">🔁 Canje — producto que entrega la planta</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="sm:col-span-2"><label class="label text-xs">Producto a entregar</label><select id="tk-canjeprod" class="input">${_ticketProdOpts(null)}</select></div>
+        <div><label class="label text-xs">% / Paridad</label><input id="tk-canjeporc" type="number" step="0.01" class="input" placeholder="%"/></div>
+        <div><label class="label text-xs">Kg a entregar</label><input id="tk-canjekg" type="number" step="0.01" class="input"/></div>
+      </div>
+    </div>
+    <div class="kpi mb-2" style="border-left:4px solid #047857">
+      <div class="font-semibold text-slate-800 mb-2">💳 Condición de pago</div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div><label class="label text-xs">Condición</label>
+          <select id="tk-cond" class="input" onchange="ticketCond()">
+            <option value="a_cuenta_kg">A cuenta (queda en kg)</option>
+            <option value="contado">Contado (paga ahora)</option>
+            <option value="15">15 días</option>
+            <option value="30">30 días</option>
+          </select>
+        </div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">Cotización ($/tn)</label><input id="tk-cotiz" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento ($)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
+      </div>
+      <div class="tk-contado grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2" style="display:none">
+        <div><label class="label text-xs">Método</label>
+          <select id="tk-met" class="input" onchange="ticketMetodo()">
+            <option value="efectivo">Efectivo</option>
+            <option value="cheque">Cheque</option>
+            <option value="transferencia">Transferencia</option>
+          </select>
+        </div>
+        <div class="tk-met-efectivo"><label class="label text-xs">Caja</label><select id="tk-caja" class="input">${cajaOpts}</select></div>
+        <div class="tk-met-banco" style="display:none"><label class="label text-xs">Cuenta bancaria</label><select id="tk-banco" class="input">${bancoOpts}</select></div>
+        <div class="tk-met-cheque" style="display:none"><label class="label text-xs">N° Cheque</label><input id="tk-chqnro" class="input"/></div>
+        <div class="tk-met-cheque" style="display:none"><label class="label text-xs">Fecha de pago cheque</label><input id="tk-chqfec" type="date" class="input"/></div>
+      </div>
+      <div class="tk-pesos text-sm text-slate-700 mt-2" style="display:none">Monto: <input id="tk-monto" type="number" step="0.01" class="input inline-block w-40 text-right" oninput="this.dataset.manual='1'"/> <span class="text-xs text-slate-400">(se calcula solo; podés ajustarlo)</span></div>
+      <div class="tk-acuenta text-sm text-emerald-700 mt-2">El saldo queda <b>a cuenta en kilos</b> en la cuenta del contacto (se liquida o canjea después).</div>
+    </div>
+    <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
+  openModal({ title:'Nuevo ticket', size:'max-w-3xl', body,
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
+  ticketModo('ingreso');
+  ticketCond();
+}
+function ticketModo(m){
+  document.getElementById('tk-modo').value = m;
+  Object.keys(TK_MODOS).forEach(k=>{ const b=document.getElementById('tkb-'+k); if(b){ const on=k===m; b.style.background=on?TK_MODOS[k].col:''; b.style.color=on?'#fff':''; b.classList.toggle('btn-primary',on); b.classList.toggle('btn-secondary',!on); } });
+  // Contacto (proveedor/cliente/ambos)
+  const cont = document.getElementById('tk-contacto');
+  const provs = state.cache.proveedores||[], clis = state.cache.clientes||[];
+  let list, lblC, lblP;
+  if(m==='ingreso'){ list=provs; lblC='Proveedor'; lblP='Producto que ingresa'; }
+  else if(m==='egreso'){ list=clis; lblC='Cliente'; lblP='Producto que egresa'; }
+  else { list=[...clis,...provs]; lblC='Cliente / Proveedor'; lblP='Grano que recibe'; }
+  cont.innerHTML = `<option value="">Elegir…</option>`+_ticketOpts(list);
+  document.getElementById('tk-lbl-cont').textContent = lblC;
+  document.getElementById('tk-lbl-prod').textContent = lblP;
+  document.getElementById('tk-lbl-nro').textContent = m==='canje' ? 'N° Ticket entrega' : 'N° Ticket';
+  // Producto principal: granos/insumos para ingreso, productos para egreso, granos para canje
+  const prodSel = document.getElementById('tk-prod');
+  const cats = m==='egreso' ? null : ['granos','insumos','otros'];
+  prodSel.innerHTML = `<option value="">Elegir…</option>`+_ticketProdOpts(cats);
+  document.querySelectorAll('.tk-canje,.tk-canje-box').forEach(e=>e.style.display = m==='canje'?'':'none');
+  ticketRecalc();
+}
+function ticketCond(){
+  const c = document.getElementById('tk-cond').value;
+  const pesos = c!=='a_cuenta_kg';
+  document.querySelectorAll('.tk-pesos').forEach(e=>e.style.display = pesos?'':'none');
+  document.querySelectorAll('.tk-contado').forEach(e=>e.style.display = c==='contado'?'':'none');
+  document.querySelectorAll('.tk-acuenta').forEach(e=>e.style.display = c==='a_cuenta_kg'?'':'none');
+  ticketMetodo(); ticketRecalc();
+}
+function ticketMetodo(){
+  const m = (document.getElementById('tk-met')||{}).value;
+  const show=(cls,on)=>document.querySelectorAll(cls).forEach(e=>e.style.display=on?'':'none');
+  show('.tk-met-efectivo', m==='efectivo'); show('.tk-met-banco', m==='transferencia'); show('.tk-met-cheque', m==='cheque');
+}
+function ticketRecalc(fromNeto){
+  const v=(id)=>Number((document.getElementById(id)||{}).value)||0;
+  const bruto=v('tk-bruto'), tara=v('tk-tara');
+  const netoEl=document.getElementById('tk-neto');
+  let neto = v('tk-neto');
+  if(!fromNeto && bruto>0 && tara>=0){ neto = Math.round((bruto-tara)*100)/100; if(netoEl) netoEl.value = neto; }
+  const merma=v('tk-merma');
+  const netoFinal = Math.round((neto - neto*merma/100)*100)/100;
+  const nf=document.getElementById('tk-netofinal'); if(nf) nf.textContent = netoFinal.toLocaleString('es-AR');
+  const cotiz=v('tk-cotiz'), desc=v('tk-desc');
+  const montoEl=document.getElementById('tk-monto');
+  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round(((netoFinal/1000)*cotiz - desc)*100)/100; }
+}
+async function ticketSave(){
+  const g=(id)=>(document.getElementById(id)||{}).value;
+  const gn=(id)=>Number(g(id))||0;
+  const modo=g('tk-modo');
+  const prodSel=document.getElementById('tk-prod');
+  const prodOpt=prodSel&&prodSel.selectedOptions[0];
+  const canjeSel=document.getElementById('tk-canjeprod');
+  const canjeOpt=canjeSel&&canjeSel.selectedOptions[0];
+  const contSel=document.getElementById('tk-contacto');
+  const contId=contSel.value||null;
+  const contNombre = contId ? (contSel.selectedOptions[0]?.textContent||null) : (g('tk-contacto-libre').trim()||null);
+  const contactoTipo = modo==='ingreso'?'proveedor':(modo==='egreso'?'cliente':((state.cache.proveedores||[]).some(p=>p.id===contId)?'proveedor':'cliente'));
+  const neto=gn('tk-neto'), merma=gn('tk-merma');
+  const netoFinal=Math.round((neto-neto*merma/100)*100)/100;
+  const cond=g('tk-cond');
+  // calidad
+  const calidad={}; document.querySelectorAll('[data-cal]').forEach(el=>{ const val=Number(el.value); if(el.value!==''&&isFinite(val)) calidad[el.getAttribute('data-cal')]=val; });
+  const montoEl=document.getElementById('tk-monto');
+  const payload={
+    modo, fecha: g('tk-fecha'), nroTicket: g('tk-nro').trim()||null, nroTicketRetiro: g('tk-nro2').trim()||null,
+    contactoTipo, contactoId: contId, contactoNombre: contNombre,
+    productoId: prodSel.value||null, productoNombre: prodSel.value ? (prodOpt?.dataset.nombre||null) : (g('tk-prod-libre').trim()||null),
+    productoUnidad: prodOpt?.dataset.unidad||null, productoCategoria: modo==='egreso'?'otros':'granos',
+    depositoId: g('tk-dep')||null, chofer: g('tk-chofer').trim()||null, patente: g('tk-patente').trim()||null,
+    kgBruto: gn('tk-bruto')||null, kgTara: gn('tk-tara')||null, kgNeto: neto||null, kgNetoFinal: netoFinal,
+    mermaPct: merma||null, humedad: calidad.humedad!=null?calidad.humedad:null, calidad: Object.keys(calidad).length?calidad:null,
+    condicionPago: cond, cotizacion: gn('tk-cotiz')||null, descuento: gn('tk-desc')||null,
+    montoPesos: (cond!=='a_cuenta_kg' && montoEl) ? (Number(montoEl.value)||0) : null,
+    metodoPago: cond==='contado'?g('tk-met'):null, caja: g('tk-caja')||null, bancoCuentaId: g('tk-banco')||null,
+    chequeNro: g('tk-chqnro')||null, chequeFechaPago: g('tk-chqfec')||null,
+    observaciones: g('tk-obs').trim()||null,
+  };
+  if(modo==='canje'){ payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null; payload.canjePorc=gn('tk-canjeporc')||null; payload.canjeKg=gn('tk-canjekg')||null; payload.canjeDepositoId=g('tk-dep')||null; }
+  if(modo!=='canje' && !(netoFinal>0)) return toast('Cargá el neto (kg) de la pesada.','warn');
+  if(!payload.productoId && !payload.productoNombre && modo!=='canje') return toast('Elegí o escribí el producto.','warn');
+  if(cond==='a_cuenta_kg' && modo!=='canje' && !contId) return toast('Para dejar el saldo "a cuenta en kg" elegí un cliente/proveedor de la lista (la cuenta corriente necesita un contacto registrado).','warn');
+  if(cond==='contado' && payload.metodoPago==='transferencia' && !payload.bancoCuentaId) return toast('Elegí la cuenta bancaria de la transferencia.','warn');
+  try{
+    await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
+    toast('Ticket guardado','success'); closeModal();
+    delete state.cache.stockMap;
+    state._tickets = (await api('/api/tickets')).data||[]; _ticketRender();
+  }catch(e){ toast(e.message,'error'); }
+}
+async function ticketDel(id){
+  if(!confirm('¿Borrar este ticket? Se revierten el stock y la cuenta corriente que generó.')) return;
+  try{ await api('/api/tickets/'+id,{method:'DELETE'}); toast('Ticket borrado','success'); delete state.cache.stockMap; state._tickets=(await api('/api/tickets')).data||[]; _ticketRender(); }
+  catch(e){ toast(e.message,'error'); }
+}
+function ticketVer(id){
+  const t=(state._tickets||[]).find(x=>x.id===id); if(!t) return;
+  const row=(l,v)=>v==null||v===''?'':`<tr><td class="px-2 py-1 text-slate-500">${l}</td><td class="px-2 py-1 font-medium">${v}</td></tr>`;
+  const cal = (t.calidad&&typeof t.calidad==='object') ? Object.entries(t.calidad).map(([k,v])=>`${k}: ${v}%`).join(' · ') : '';
+  const condTxt={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'}[t.condicionPago]||t.condicionPago;
+  const body=`<table class="min-w-full text-sm"><tbody>
+    ${row('Tipo',(TK_MODOS[t.modo]||{}).lbl||t.modo)}
+    ${row('Fecha', t.fecha?new Date(t.fecha).toLocaleDateString('es-AR'):'')}
+    ${row('N° Ticket', (t.nroTicket||'')+(t.nroTicketRetiro?' / '+t.nroTicketRetiro:''))}
+    ${row('Cliente/Proveedor', t.contactoNombre||'')}
+    ${row('Producto', t.productoNombre||'')}
+    ${row('Canje entrega', t.modo==='canje'?`${t.canjeProductoNombre||''} · ${t.canjeKg||0} kg · ${t.canjePorc||0}%`:'')}
+    ${row('Chofer / Patente', [t.chofer,t.patente].filter(Boolean).join(' · '))}
+    ${row('Bruto / Tara / Neto', `${t.kgBruto||0} / ${t.kgTara||0} / ${t.kgNeto||0} kg`)}
+    ${row('Merma', t.mermaPct?`${t.mermaPct}% (${t.mermaKg||0} kg)`:'')}
+    ${row('Neto final', `${(Number(t.kgNetoFinal||0)).toLocaleString('es-AR')} kg`)}
+    ${row('Calidad', cal)}
+    ${row('Condición', condTxt)}
+    ${row('Cotización', t.cotizacion?fmt$(t.cotizacion)+'/tn':'')}
+    ${row('Descuento', t.descuento?fmt$(t.descuento):'')}
+    ${row('Monto', t.montoPesos?fmt$(t.montoPesos):'')}
+    ${row('Método', t.metodoPago||'')}
+    ${row('Observaciones', t.observaciones||'')}
+  </tbody></table>`;
+  openModal({ title:`Ticket ${t.nroTicket||''}`, size:'max-w-lg', body, footer:`<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>` });
 }
 pages.canjeGrano = async function(){
   setHeader('Canje (grano)','Cuenta corriente flexible del canje: entra grano, retira producto, liquidá en pesos o ajustá — todo en un solo lugar. La operación completa (entra y sale junto) está como opción.');

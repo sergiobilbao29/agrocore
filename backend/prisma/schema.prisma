@@ -154,6 +154,7 @@ model Company {
   recuentosCaravana  RecuentoCaravana[]
   secados            SecadoPartida[]
   resumenesTarjeta   ResumenTarjeta[]
+  tickets            Ticket[]
 
 }
 
@@ -3692,4 +3693,72 @@ model GranoCtaMov {
   @@index([companyId])
   @@index([proveedorId])
   @@index([fecha])
+}
+
+// ============================================================
+// CARGA DE TICKET (planta) — pantalla unificada de Comercial.
+// Un ticket registra en UNA sola carga: Ingreso de insumos/granos, Egreso de
+// productos o Canje, con pesada (bruto/tara/neto), calidad de granos, condicion
+// de pago (a cuenta en kg / contado / 15 / 30), metodo de pago, y genera los
+// efectos: movimiento(s) de stock, cuenta corriente (en kg o en $) y cobro/pago.
+// ============================================================
+model Ticket {
+  id             String   @id @default(cuid())
+  companyId      String
+  fecha          DateTime
+  modo           String   // 'ingreso' | 'egreso' | 'canje'
+  nroTicket      String?  // N° de ticket/comprobante (entrada; en canje = entrega)
+  nroTicketRetiro String? // 2do N° de ticket (canje: retiro), si entrega y retira
+  // Contacto
+  contactoTipo   String?  // 'cliente' | 'proveedor'
+  contactoId     String?
+  contactoNombre String?
+  // Producto principal (lo que ingresa o egresa)
+  productoId     String?
+  productoNombre String?
+  depositoId     String?
+  // Datos del camion
+  chofer         String?
+  patente        String?
+  // Pesada
+  kgBruto        Float?
+  kgTara         Float?
+  kgNeto         Float?   // neto pesado (bruto - tara)
+  kgNetoFinal    Float?   // neto despues de merma (lo que mueve stock / cuenta)
+  pesadas        Json?    // detalle multi-pesada [{bruto,tara,neto}]
+  // Calidad de granos
+  humedad        Float?   // % humedad
+  mermaPct       Float?   // % merma aplicado
+  mermaKg        Float?   // kg de merma
+  calidad        Json?    // {matExtrana, tierra, granosDanados, granosNegros, granosVerdes, amohosados, olor, ...} en %
+  // Canje
+  canjeProductoId String? // producto que entrega la planta en el canje (expeller, aceite...)
+  canjeProductoNombre String?
+  canjePorc      Float?   // % / paridad del canje
+  canjeKg        Float?   // kg del producto entregado en canje
+  canjeDepositoId String?
+  // Condicion de pago y valorizacion
+  condicionPago  String   @default("a_cuenta_kg") // 'a_cuenta_kg' | 'contado' | '15' | '30'
+  granoMoneda    String?  // codigo de grano para el saldo en kg (ej 'SOJA','MANI')
+  cotizacion     Float?   // precio del dia ($/kg o $/tn segun unidad)
+  descuento      Float?   // descuento aplicado ($)
+  montoPesos     Float?   // monto en $ (contado / a plazo)
+  // Pago contado
+  metodoPago     String?  // 'efectivo' | 'cheque' | 'transferencia'
+  caja           String?  // caja de efectivo
+  bancoCuentaId  String?  // cuenta bancaria (transferencia)
+  chequeId       String?  // cheque generado
+  // Vinculos / estado
+  referencia     String?  // TICKET-<id> (para revertir movimientos/ctacte)
+  observaciones  String?
+  estado         String   @default("activo") // 'activo' | 'anulado'
+  userId         String?
+  createdAt      DateTime @default(now())
+
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([companyId, fecha])
+  @@index([companyId, modo])
+  @@index([contactoTipo, contactoId])
 }

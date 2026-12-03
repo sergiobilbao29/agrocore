@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.495.14';
+const AGROCORE_VERSION = '2.496.0';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13122,6 +13122,151 @@ app.post('/api/canjes/:id/entregar', requireCompany, requirePermission('stock:cr
         observaciones: 'Canje: entrega (parcial)' + (c.contactoNombre ? ' · ' + c.contactoNombre : ''), userId: req.user?.id || null,
       } });
       await tx.canje.update({ where: { id: c.id }, data: { entregadoCant: _round2(Number(c.entregadoCant || 0) + cant) } });
+    });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// ============================================================
+// CARGA DE TICKET (planta) — pantalla unificada de Comercial.
+// Registra en UNA carga: Ingreso de insumos/granos, Egreso de productos o Canje,
+// con pesada, calidad, condicion de pago y metodo de pago; y genera los efectos:
+// movimiento(s) de stock, cuenta corriente (en kg o en $) y cobro/pago.
+// ============================================================
+function _ticketGranoCod(nombre) {
+  const n = String(nombre || '').toUpperCase();
+  if (/SOJA/.test(n)) return 'SOJA';
+  if (/MA[IÍ]Z|MAIZ/.test(n)) return 'MAIZ';
+  if (/TRIGO/.test(n)) return 'TRIGO';
+  if (/SORGO/.test(n)) return 'SORGO';
+  if (/GIRASOL/.test(n)) return 'GIRASOL';
+  if (/MAN[IÍ]|MANI/.test(n)) return 'MANI';
+  return 'SOJA';
+}
+app.get('/api/tickets', requireCompany, async (req, res, next) => {
+  try {
+    const where = { companyId: req.companyId };
+    if (req.query.modo) where.modo = String(req.query.modo);
+    if (req.query.desde || req.query.hasta) {
+      where.fecha = {};
+      if (req.query.desde) where.fecha.gte = new Date(String(req.query.desde));
+      if (req.query.hasta) where.fecha.lte = new Date(String(req.query.hasta) + 'T23:59:59');
+    }
+    const data = await prisma.ticket.findMany({ where, orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }], take: 500 });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.post('/api/tickets', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const d = req.body || {};
+    const modo = ['ingreso', 'egreso', 'canje'].includes(d.modo) ? d.modo : 'ingreso';
+    const fecha = d.fecha ? new Date(d.fecha) : new Date();
+    const contactoTipo = d.contactoTipo || (modo === 'ingreso' ? 'proveedor' : 'cliente');
+    // Nombre del contacto (para mostrar sin join)
+    let contactoNombre = d.contactoNombre || null;
+    if (!contactoNombre && d.contactoId) {
+      try {
+        const c = contactoTipo === 'proveedor'
+          ? await prisma.proveedor.findFirst({ where: { id: d.contactoId, companyId: req.companyId } })
+          : await prisma.cliente.findFirst({ where: { id: d.contactoId, companyId: req.companyId } });
+        contactoNombre = c?.razonSocial || null;
+      } catch (_) {}
+    }
+    // Pesada y merma → neto final (lo que mueve stock y cuenta)
+    const kgNeto = Number(d.kgNeto) || 0;
+    const mermaPct = Number(d.mermaPct) || 0;
+    const mermaKg = d.mermaKg != null ? (Number(d.mermaKg) || 0) : _round2(kgNeto * mermaPct / 100);
+    const kgNetoFinal = d.kgNetoFinal != null ? (Number(d.kgNetoFinal) || 0) : _round2(kgNeto - mermaKg);
+    if (modo !== 'canje' && !(kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
+    // Condición de pago y valorización
+    const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
+    const cotizacion = Number(d.cotizacion) || 0;
+    const descuento = Number(d.descuento) || 0;
+    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion - descuento);
+    const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
+    const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
+    // Canje
+    const canjeKg = Number(d.canjeKg) || 0;
+
+    const ticket = await prisma.$transaction(async (tx) => {
+      // 1) Producto principal (crea en catálogo si vino por nombre)
+      const productoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.productoId, productoNombre: d.productoNombre, productoUnidad: d.productoUnidad, productoCategoria: d.productoCategoria || 'granos' });
+      let canjeProductoId = null;
+      if (modo === 'canje' && (d.canjeProductoId || d.canjeProductoNombre)) {
+        canjeProductoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.canjeProductoId, productoNombre: d.canjeProductoNombre, productoUnidad: d.canjeProductoUnidad, productoCategoria: 'otros' });
+      }
+      // 2) Registro del ticket
+      const t = await tx.ticket.create({ data: {
+        companyId: req.companyId, fecha, modo,
+        nroTicket: d.nroTicket || null, nroTicketRetiro: d.nroTicketRetiro || null,
+        contactoTipo, contactoId: d.contactoId || null, contactoNombre,
+        productoId: productoId || null, productoNombre: d.productoNombre || null, depositoId: d.depositoId || null,
+        chofer: d.chofer || null, patente: d.patente || null,
+        kgBruto: d.kgBruto != null ? Number(d.kgBruto) : null, kgTara: d.kgTara != null ? Number(d.kgTara) : null,
+        kgNeto: kgNeto || null, kgNetoFinal, pesadas: Array.isArray(d.pesadas) ? d.pesadas : undefined,
+        humedad: d.humedad != null ? Number(d.humedad) : null, mermaPct: mermaPct || null, mermaKg: mermaKg || null,
+        calidad: (d.calidad && typeof d.calidad === 'object') ? d.calidad : undefined,
+        canjeProductoId, canjeProductoNombre: d.canjeProductoNombre || null, canjePorc: d.canjePorc != null ? Number(d.canjePorc) : null,
+        canjeKg: canjeKg || null, canjeDepositoId: d.canjeDepositoId || null,
+        condicionPago, granoMoneda, cotizacion: cotizacion || null, descuento: descuento || null, montoPesos: montoPesos || null,
+        metodoPago, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null,
+        observaciones: d.observaciones || null, userId: req.user?.id || null,
+      } });
+      const ref = 'TICKET-' + t.id;
+      const nom = contactoNombre ? (' · ' + contactoNombre) : '';
+      // 3) Movimientos de stock
+      if (productoId) {
+        if (modo === 'ingreso' || modo === 'canje') {
+          await tx.movimiento.create({ data: { companyId: req.companyId, productoId, fecha, tipo: 'ingreso', motivo: modo === 'canje' ? 'canje' : 'compra', cantidad: kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket ' + modo + nom, userId: req.user?.id || null } });
+        }
+        if (modo === 'egreso') {
+          await tx.movimiento.create({ data: { companyId: req.companyId, productoId, fecha, tipo: 'egreso', motivo: 'venta', cantidad: kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket egreso' + nom, userId: req.user?.id || null } });
+        }
+      }
+      // Canje: además de recibir el grano, la planta ENTREGA un producto (expeller/aceite)
+      if (modo === 'canje' && canjeProductoId && canjeKg > 0) {
+        await tx.movimiento.create({ data: { companyId: req.companyId, productoId: canjeProductoId, fecha, tipo: 'egreso', motivo: 'canje', cantidad: canjeKg, depositoId: d.canjeDepositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket canje: entrega' + nom, userId: req.user?.id || null } });
+      }
+      // 4) Cuenta corriente / cobro-pago (el canje se salda en producto; no genera cta cte)
+      if (modo !== 'canje') {
+        const synthFactura = { id: t.id, fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: montoPesos };
+        if (condicionPago === 'a_cuenta_kg') {
+          // Saldo EN KILOS de grano (moneda = código de grano). Sin vencimiento (cuenta abierta).
+          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: { ...synthFactura, moneda: granoMoneda, cotizacion: cotizacion || null, total: kgNetoFinal }, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: null });
+        } else if (condicionPago === '15' || condicionPago === '30') {
+          // A plazo en pesos: deuda con vencimiento (aparece en Agenda / Flujo de fondos).
+          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: synthFactura, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: Number(condicionPago) });
+        } else if (condicionPago === 'contado' && montoPesos > 0) {
+          // Pagado en el momento: entra/sale plata según sea egreso (venta) o ingreso (compra).
+          const entra = modo === 'egreso';
+          const concepto = 'Ticket ' + modo + (d.nroTicket ? ' N° ' + d.nroTicket : '') + nom;
+          if (metodoPago === 'efectivo') {
+            await tx.efectivo.create({ data: { companyId: req.companyId, fecha, tipo: entra ? 'ingreso' : 'egreso', concepto, monto: montoPesos, caja: d.caja || null, clasificacion: 'empresa', referencia: ref } });
+          } else if (metodoPago === 'cheque') {
+            const chq = await tx.cheque.create({ data: { companyId: req.companyId, tipo: entra ? 'terceros' : 'propio', formato: 'fisico', nroCheque: String(d.chequeNro || 's/n'), fechaEmision: fecha, fechaPago: d.chequeFechaPago ? new Date(d.chequeFechaPago) : fecha, monto: montoPesos, estado: 'en_cartera', enPoderDe: d.caja || null, librador: !entra ? (contactoNombre || null) : null, endosante: entra ? (contactoNombre || null) : null, observaciones: concepto } });
+            await tx.ticket.update({ where: { id: t.id }, data: { chequeId: chq.id } });
+          } else if (metodoPago === 'transferencia' && d.bancoCuentaId) {
+            await tx.bancoMovimiento.create({ data: { companyId: req.companyId, cuentaId: d.bancoCuentaId, fecha, tipo: entra ? 'transferencia_in' : 'transferencia_out', concepto, monto: montoPesos, contraparte: contactoNombre || null, referencia: ref } });
+          }
+        }
+      }
+      return t;
+    });
+    res.status(201).json({ ok: true, data: ticket });
+  } catch (e) { next(e); }
+});
+app.delete('/api/tickets/:id', requireCompany, requirePermission('stock:delete'), async (req, res, next) => {
+  try {
+    const t = await prisma.ticket.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!t) return res.status(404).json({ ok: false, error: 'Ticket no encontrado' });
+    const ref = 'TICKET-' + t.id;
+    await prisma.$transaction(async (tx) => {
+      await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
+      await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
+      await tx.efectivo.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
+      await tx.bancoMovimiento.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
+      if (t.chequeId) { try { await tx.cheque.delete({ where: { id: t.chequeId } }); } catch (_) {} }
+      await tx.ticket.delete({ where: { id: t.id } });
     });
     res.json({ ok: true });
   } catch (e) { next(e); }
