@@ -3139,6 +3139,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
+      titulo:'↩️ v2.496.3 — Anular una Nota de Crédito ahora ofrece una Nota de Débito',
+      desc:'Al anular un comprobante con CAE real, el sistema ofrece el comprobante <b>correcto para revertirlo</b>: una <b>Factura</b> se anula con <b>Nota de Crédito</b>; una <b>Nota de Crédito</b> se anula con <b>Nota de Débito</b> (que vuelve a sumar lo que la NC había descontado); y una <b>Nota de Débito</b> con Nota de Crédito. Antes, anular una NC ofrecía por error otra NC.' },
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
       titulo:'🧾 v2.496.2 — Factura, NC y ND pueden tener el mismo número (numeración independiente)',
       desc:'Al importar de ARCA (Mis Comprobantes) o al cargar comprobantes, daba error <b>“Unique constraint… (tipo, puntoVenta, numero)”</b> cuando una <b>Nota de Crédito</b> tenía el mismo número que una <b>Factura</b> ya cargada (p. ej. Factura C 0003-00000008 y NC C 0003-00000008). En ARCA cada tipo lleva su <b>propia numeración</b>, así que ahora la base lo permite: la clave única incluye la <b>clase</b> (Factura / NC / ND). Con esto, la importación de las NC/ND desde el Excel de ARCA entra sin chocar contra las facturas.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
@@ -17769,7 +17772,7 @@ async function factVer(id) {
                <button class="btn btn-primary" onclick="factEmail()">✉️ Email</button>
                ${!arcaReal && f.estado!=='anulada' && (can('ventas:update')||can('finanzas:update')) && !f.pagada ? `<button class="btn btn-secondary" onclick="closeModal(); factEditar('${esc(f.id)}')">✏️ Editar</button>` : ''}
                ${!arcaReal && f.cae ? `<button class="btn btn-secondary text-blue-700" onclick='factVerificarArca(${JSON.stringify(f.id)})'>🔍 Verificar en ARCA</button>` : ''}
-               ${arcaReal && esFactura && f.estado!=='anulada' && (can('ventas:update')||can('finanzas:update')) ? `<button class="btn btn-secondary text-amber-700" onclick='factNotaCredito(${JSON.stringify(f.id)})'>↩️ Anular con Nota de Crédito</button>` : ''}
+               ${arcaReal && f.estado!=='anulada' && (can('ventas:update')||can('finanzas:update')) ? `<button class="btn btn-secondary text-amber-700" onclick='factNotaCredito(${JSON.stringify(f.id)})'>↩️ Anular con ${f.clase==='nota_credito'?'Nota de Débito':'Nota de Crédito'}</button>` : ''}
                ${!arcaReal && sinCae && (can('ventas:delete')||can('ventas:update')) ? `<button class="btn btn-secondary text-red-600" onclick='factEliminar(${JSON.stringify(f.id)})'>🗑️ Eliminar</button>` : ''}`
     });
   } catch (e) { toast(e.message,'error'); }
@@ -18059,7 +18062,11 @@ async function factAnular(id) {
   try {
     const r = await api('/api/facturas/'+id); const f = r.data;
     if (f && f.arcaReal) {
-      if (confirm('Esta factura tiene CAE real de ARCA: no se puede anular ni eliminar.\n\n¿Querés emitir una Nota de Crédito para anularla?')) { closeModal(); return factNotaCredito(id); }
+      // La reversión depende del tipo: Factura → Nota de Crédito; Nota de Crédito → Nota de
+      // Débito; Nota de Débito → Nota de Crédito (cada una revierte a la otra ante ARCA).
+      const revTxt = f.clase==='nota_credito' ? 'Nota de Débito' : 'Nota de Crédito';
+      const origTxt = f.clase==='nota_credito' ? 'Nota de Crédito' : (f.clase==='nota_debito' ? 'Nota de Débito' : 'factura');
+      if (confirm('Esta '+origTxt+' tiene CAE real de ARCA: no se puede anular ni eliminar.\n\n¿Querés emitir una '+revTxt+' para anularla?')) { closeModal(); return factNotaCredito(id); }
       return;
     }
   } catch (e) {}
@@ -18082,10 +18089,15 @@ async function factNotaCredito(id) {
   try {
     const r = await api('/api/facturas/'+id); const f = r.data;
     if (!f) return;
-    if (!confirm('Vas a emitir una NOTA DE CRÉDITO para anular la '+_factClaseTxt(f)+' '+_factNroFmt(f)+'.\n\nLa NC se emite a ARCA (si la empresa tiene ARCA configurado) y revierte lo facturado (reingresa stock y baja lo que el cliente debe). ¿Continuar?')) return;
+    // Factura → Nota de Crédito (reingresa stock y baja la deuda).
+    // Nota de Crédito → Nota de Débito (vuelve a sumar la deuda: anula la NC).
+    // Nota de Débito → Nota de Crédito.
+    const revClase = f.clase==='nota_credito' ? 'nota_debito' : 'nota_credito';
+    const revTxt   = f.clase==='nota_credito' ? 'NOTA DE DÉBITO' : 'NOTA DE CRÉDITO';
+    if (!confirm('Vas a emitir una '+revTxt+' para anular la '+_factClaseTxt(f)+' '+_factNroFmt(f)+'.\n\nSe emite a ARCA (si la empresa tiene ARCA configurado) y revierte el comprobante. ¿Continuar?')) return;
     closeModal();
     await factForm({
-      clase:'nota_credito', tipo:f.tipo, anulaFacturaId:f.id,
+      clase:revClase, tipo:f.tipo, anulaFacturaId:f.id,
       clienteId:f.clienteId, moneda:f.moneda, cotizacion:f.cotizacion,
       condicionVenta:f.condicionVenta, depositoId:f.depositoId,
       observaciones:'Anula '+_factClaseTxt(f)+' '+_factNroFmt(f)+(f.cae?' (CAE '+f.cae+')':''),
