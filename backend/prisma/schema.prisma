@@ -765,6 +765,11 @@ model Cliente {
   // Vínculo cliente↔proveedor: cuando la misma persona/empresa es cliente Y proveedor,
   // ambas fichas comparten el mismo vinculoId (UUID). Permite verlas juntas y compensar.
   vinculoId       String?
+  // CRM de AgroCore (solo en la empresa de software): datos de la INSTANCIA del cliente
+  // y accesos, para abrir su sistema, ver su versión y actualizarlo remotamente.
+  instanciaUrl    String?   // ej https://peiretti.agrocore.ar
+  accesoUsuario   String?   // usuario (superadmin) de la instancia del cliente
+  accesoPassword  String?   // contraseña (se guarda para poder entrar/actualizar; enmascarada en pantalla)
   activo          Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt

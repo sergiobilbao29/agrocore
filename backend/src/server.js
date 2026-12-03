@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.497.5';
+const AGROCORE_VERSION = '2.498.0';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -5126,6 +5126,9 @@ const clienteSchema = z.object({
   provincia: z.string().nullable().optional(),
   pais: z.string().nullable().optional(),
   observaciones: z.string().nullable().optional(),
+  instanciaUrl: z.string().nullable().optional(),
+  accesoUsuario: z.string().nullable().optional(),
+  accesoPassword: z.string().nullable().optional(),
   activo: z.boolean().optional(),
 });
 mountCrud({
@@ -24880,6 +24883,49 @@ app.post('/api/admin/licencia', authMiddleware, async (req, res) => {
   res.json({ ok: true, data: _estadoLicencia() });
 });
 
+// ============================================================
+// CRM AgroCore — gestión remota de instancias de clientes (solo Super Admin).
+// Reutiliza los endpoints públicos/propios de cada instancia: no requiere instalar
+// nada nuevo en el server del cliente.
+// ============================================================
+async function _fetchClienteJson(url, opts, ms = 20000) {
+  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctrl.signal });
+    const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (_) {}
+    return { status: r.status, ok: r.ok, json: j, text: t };
+  } finally { clearTimeout(to); }
+}
+// Versión EN VIVO de la instancia del cliente (consulta su /api/system/version público).
+app.get('/api/admin/cliente/:id/version', authMiddleware, async (req, res, next) => {
+  try {
+    if (!req.user.superAdmin) return res.status(403).json({ ok: false, error: 'Solo el Super Admin' });
+    const c = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { instanciaUrl: true } });
+    if (!c || !c.instanciaUrl) return res.status(400).json({ ok: false, error: 'Falta la URL de la instancia del cliente.' });
+    const base = String(c.instanciaUrl).replace(/\/+$/, '');
+    const r = await _fetchClienteJson(base + '/api/system/version', { method: 'GET' }, 15000);
+    if (!r.ok || !r.json) return res.status(502).json({ ok: false, error: 'No respondió la instancia (' + (r.status || 'sin respuesta') + ').' });
+    const ver = r.json.version || r.json.AGROCORE_VERSION || null;
+    res.json({ ok: true, data: { version: ver, build: r.json.build || null, ultima: AGROCORE_VERSION, atrasada: !!(ver && ver !== AGROCORE_VERSION) } });
+  } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo consultar: ' + e.message }); }
+});
+// Actualizar REMOTAMENTE la instancia del cliente: se loguea con los accesos guardados
+// y dispara el actualizador propio de esa instancia (/api/admin/instalar-actualizacion).
+app.post('/api/admin/cliente/:id/actualizar', authMiddleware, async (req, res, next) => {
+  try {
+    if (!req.user.superAdmin) return res.status(403).json({ ok: false, error: 'Solo el Super Admin' });
+    const c = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { instanciaUrl: true, accesoUsuario: true, accesoPassword: true, razonSocial: true } });
+    if (!c || !c.instanciaUrl) return res.status(400).json({ ok: false, error: 'Falta la URL de la instancia.' });
+    if (!c.accesoUsuario || !c.accesoPassword) return res.status(400).json({ ok: false, error: 'Faltan el usuario y la contraseña de acceso del cliente.' });
+    const base = String(c.instanciaUrl).replace(/\/+$/, '');
+    const lg = await _fetchClienteJson(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: c.accesoUsuario, password: c.accesoPassword }) }, 20000);
+    if (!lg.ok || !lg.json || !lg.json.token) return res.status(502).json({ ok: false, error: 'No pude entrar al sistema del cliente (revisá usuario/contraseña). ' + ((lg.json && lg.json.error) || '') });
+    if (!lg.json.user || !lg.json.user.superAdmin) return res.status(403).json({ ok: false, error: 'El usuario de acceso guardado no es Super Admin en la instancia del cliente: no puede actualizar.' });
+    const up = await _fetchClienteJson(base + '/api/admin/instalar-actualizacion', { method: 'POST', headers: { 'Authorization': 'Bearer ' + lg.json.token } }, 30000);
+    if (!up.ok) return res.status(502).json({ ok: false, error: 'La instancia rechazó la actualización: ' + ((up.json && up.json.error) || up.status) });
+    res.json({ ok: true, mensaje: (up.json && up.json.mensaje) || ('Actualización lanzada en ' + (c.razonSocial || 'el cliente') + '.') });
+  } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo actualizar: ' + e.message }); }
+});
 app.post('/api/admin/instalar-actualizacion', authMiddleware, async (req, res, next) => {
   try {
     if (!req.user.superAdmin) return res.status(403).json({ ok: false, error: 'Solo el Super Admin puede instalar actualizaciones' });
