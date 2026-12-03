@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.497.4';
+const AGROCORE_VERSION = '2.497.5';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13185,7 +13185,8 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
     const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
     const cotizacion = Number(d.cotizacion) || 0;
     const descuento = Number(d.descuento) || 0;
-    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion - descuento);
+    // Cotización y descuento son por TONELADA: monto = (kg/1000) * (cotiz - descuento).
+    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2((kgNetoFinal / 1000) * (cotizacion - descuento));
     const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
     const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
     // Canje
@@ -13289,7 +13290,8 @@ async function _iaAnalizarTicketFoto(buffer, mime, ia) {
   if (!cfg.apiKey) return null;
   const sys = [
     'Leé este COMPROBANTE INTERNO MANUSCRITO de una planta aceitera/agrícola argentina (ticket de balanza). Respondé SOLO un JSON con esta forma:',
-    '{ "cliente": "...", "fecha": "AAAA-MM-DD", "chofer": "...", "patente": "...", "bruto": num, "tara": num, "neto": num, "modo": "ingreso|egreso|canje", "productos": ["..."], "observaciones": "..." }',
+    '{ "numero": "...", "cliente": "...", "fecha": "AAAA-MM-DD", "chofer": "...", "patente": "...", "bruto": num, "tara": num, "neto": num, "modo": "ingreso|egreso|canje", "productos": ["..."], "observaciones": "..." }',
+    'El "numero" es el N° del comprobante, impreso arriba a la derecha (rótulo "N°", ej "0300"): devolvelo tal cual, con los ceros.',
     'El nombre va escrito a mano en "Cliente:". La fecha suele venir DD/MM/AA: convertila a AAAA-MM-DD (año "26" = 2026).',
     'Bruto, Tara y Neto son KILOS escritos un dígito por casilla: leé de izquierda a derecha, uní los dígitos e ignorá las casillas vacías (ej. casillas 1 7 8 0 = 1780). Normalmente Neto = Bruto - Tara; si el Neto escrito no coincide, devolvé igual lo que está escrito en Neto.',
     'Hay casillas tildadas (X o tilde) al lado de etiquetas como Retira, Expeller, Aceite, Soja, Entrega, etc. Poné en "productos" SOLO las etiquetas que están marcadas.',
@@ -13333,6 +13335,7 @@ app.post('/api/admin/parse-ticket-foto', requireCompany, requirePermission('stoc
     };
     const _n = (v) => { const x = Number(String(v==null?'':v).replace(/[^\d.-]/g,'')); return isFinite(x) ? x : null; };
     const out = {
+      numero: d.numero != null && String(d.numero).trim() ? String(d.numero).trim() : null,
       cliente: d.cliente || null, fecha: _fechaISO(d.fecha), chofer: d.chofer || null, patente: d.patente || null,
       bruto: _n(d.bruto), tara: _n(d.tara), neto: _n(d.neto),
       modo: ['ingreso','egreso','canje'].includes(String(d.modo)) ? d.modo : null,

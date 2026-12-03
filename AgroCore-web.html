@@ -3140,6 +3140,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
+      titulo:'🧮 v2.497.5 — Carga de ticket: monto bien calculado + número y producto desde la foto',
+      desc:'Tres ajustes en la Carga de ticket: (1) <b>El monto ya se calcula bien</b>: la <b>cotización</b> y el <b>descuento</b> son <b>por tonelada</b>, así que el monto = <b>toneladas × (cotización − descuento)</b> (ej. 0,340 tn × (580.000 − 18.240) = 190.998). Antes restaba el descuento como pesos fijos al final y daba de menos. (2) Al <b>importar por foto</b> ahora también lee el <b>N° de ticket</b>. (3) Y <b>preselecciona el producto</b> según lo marcado en el comprobante (Soja, Expeller, Aceite…). <i>Recordá: es manuscrito, revisá siempre los números y el nombre.</i>' },
     { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
       titulo:'📷 v2.497.4 — Carga de ticket: importar desde una foto del comprobante',
       desc:'En <b>Nuevo ticket</b> ahora podés <b>“📷 Sacar foto”</b> (abre la cámara del celular) o <b>“🖼️ Elegir archivo”</b> (una foto que ya tengas) del <b>comprobante interno</b> (el de balanza, aunque esté manuscrito), y la IA autocompleta <b>cliente, fecha, chofer, patente, bruto/tara/neto</b>, el <b>tipo</b> (ingreso/egreso/canje según lo marcado) y las <b>observaciones</b>. <b>Importante:</b> al ser manuscrito puede equivocarse en algún número o nombre, así que <b>revisá los datos</b> antes de guardar. Requiere tener activada la IA (Configuración → 🤖 Asistente IA).' },
@@ -32985,7 +32988,7 @@ function ticketForm(pre){
           </select>
         </div>
         <div class="tk-pesos" style="display:none"><label class="label text-xs">Cotización ($/tn)</label><input id="tk-cotiz" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
-        <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento ($)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento ($/tn)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
       </div>
       <div class="tk-contado grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2" style="display:none">
         <div><label class="label text-xs">Método</label>
@@ -33038,9 +33041,17 @@ async function ticketImportarFoto(input){
     const d = j.data;
     if(d.modo) ticketModo(d.modo);
     const sv=(id,v)=>{ const el=document.getElementById(id); if(el&&v!=null&&v!=='') el.value=v; };
+    sv('tk-nro', d.numero);
     if(d.fecha) sv('tk-fecha', d.fecha);
     sv('tk-chofer', d.chofer); sv('tk-patente', d.patente);
     sv('tk-bruto', d.bruto); sv('tk-tara', d.tara); sv('tk-neto', d.neto);
+    // Producto: intentar preseleccionar según lo marcado (Soja, Expeller, Aceite…).
+    if(d.productos && d.productos.length){
+      const prodSel=document.getElementById('tk-prod');
+      if(prodSel){ for(const nombre of d.productos){ const t=String(nombre).trim().toLowerCase();
+        const hit=[...prodSel.options].find(o=>{ const x=(o.dataset.nombre||o.textContent).trim().toLowerCase(); return o.value && (x.includes(t)||t.includes(x)); });
+        if(hit){ prodSel.value=hit.value; break; } } }
+    }
     // Contacto: intentar matchear por nombre en la lista; si no, dejarlo como texto libre.
     if(d.cliente){
       const sel=document.getElementById('tk-contacto'); let ok=false;
@@ -33102,7 +33113,8 @@ function ticketRecalc(fromNeto){
   const nf=document.getElementById('tk-netofinal'); if(nf) nf.textContent = netoFinal.toLocaleString('es-AR');
   const cotiz=v('tk-cotiz'), desc=v('tk-desc');
   const montoEl=document.getElementById('tk-monto');
-  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round(((netoFinal/1000)*cotiz - desc)*100)/100; }
+  // Cotización y descuento son por TONELADA: precio neto $/tn = (cotiz - desc); monto = tn * neto $/tn.
+  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round(((netoFinal/1000)*(cotiz - desc))*100)/100; }
 }
 async function ticketSave(){
   const g=(id)=>(document.getElementById(id)||{}).value;
