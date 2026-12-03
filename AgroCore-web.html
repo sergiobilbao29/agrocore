@@ -3140,9 +3140,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
+      titulo:'↩️ v2.498.1 — Panel de Instancias: ABM completo y volver al hub',
+      desc:'En <b>Instancias / Accesos</b> podés <b>agregar, editar y eliminar</b> clientes y <b>ver la versión de todos</b> de una. Además, al tocar <b>volver (‹)</b> desde Instancias/Accesos y Abonos, ahora regresás al hub <b>Comercial / AgroCore</b> (antes saltaba a la sección anterior).' },
     { tag:'Nuevo', color:'bg-indigo-100 text-indigo-800 border-indigo-300', fecha:'03/12/2026',
-      titulo:'🖥️ v2.498.0 — CRM de AgroCore: instancias de clientes (accesos, abrir, versión y actualizar)',
-      desc:'En <b>Comercial / AgroCore → Instancias / Accesos</b> (Super Admin) ahora podés gestionar cada cliente desde un solo lugar: guardás la <b>URL de su instancia</b> y los <b>datos de acceso</b> (usuario y contraseña, enmascarada), <b>abrís su sistema</b> con un clic, <b>consultás su versión en vivo</b> (te marca si está atrasada respecto de la última) y la <b>actualizás remotamente</b> (el sistema entra con esos accesos y dispara el actualizador del cliente). <i>Para actualizar, el usuario guardado debe ser Super Admin en la instancia del cliente, y su licencia estar al día.</i>' },
+      titulo:'🖥️ v2.498.0 — CRM de AgroCore: instancias de clientes (accesos, versión, backup y actualizar)',
+      desc:'En <b>Comercial / AgroCore → Instancias / Accesos</b> (Super Admin) gestionás cada cliente desde un solo lugar: guardás la <b>URL de su instancia</b> y los <b>datos de acceso</b> (usuario y contraseña enmascarada), <b>abrís su sistema</b> con un clic, ves su <b>versión en vivo</b> (marca si está atrasada), hacés un <b>backup</b> de su base <b>descargado a tu PC</b> y lo <b>actualizás remotamente</b>. Podés <b>agregar, editar y eliminar</b> instancias desde el mismo panel. Arriba hay acciones masivas: <b>🔄 Ver versión de todos</b>, <b>💾 Backup de TODOS a mi PC</b> (uno por cliente) y <b>⬆️ Actualizar los que pagan el abono</b> (solo clientes con abono activo). Cada cliente muestra si tiene <b>💳 abono</b>. <i>Para actualizar/backupear, el usuario guardado debe ser Super Admin en la instancia del cliente (y la licencia al día para actualizar).</i>' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'03/12/2026',
       titulo:'🧮 v2.497.5 — Carga de ticket: monto bien calculado + número y producto desde la foto',
       desc:'Tres ajustes en la Carga de ticket: (1) <b>El monto ya se calcula bien</b>: la <b>cotización</b> y el <b>descuento</b> son <b>por tonelada</b>, así que el monto = <b>toneladas × (cotización − descuento)</b> (ej. 0,340 tn × (580.000 − 18.240) = 190.998). Antes restaba el descuento como pesos fijos al final y daba de menos. (2) Al <b>importar por foto</b> ahora también lee el <b>N° de ticket</b>. (3) Y <b>preselecciona el producto</b> según lo marcado en el comprobante (Soja, Expeller, Aceite…). <i>Recordá: es manuscrito, revisá siempre los números y el nombre.</i>' },
@@ -11788,8 +11791,8 @@ pages.comercial = async function() {
       ${card('📊','Tablero vendedores','Resumen de ventas y comisiones por vendedor','empTableroVendedores()')}
       ${card('🤝','Vendedores / Partners','ABM de la red de vendedores y partners','empVendedores()')}
       ${card('📇','Leads / Prospectos','Prospectos del trial y seguimiento comercial','empTrialLeads()')}
-      ${card('💳','Abonos / Clientes','Suscripciones mensuales y cobranza','pages.abonos()')}
-      ${state.user?.superAdmin?card('🖥️','Instancias / Accesos','Datos de acceso, abrir el sistema, ver y actualizar la versión de cada cliente','pages.instancias()'):''}
+      ${card('💳','Abonos / Clientes','Suscripciones mensuales y cobranza','go("abonos")')}
+      ${state.user?.superAdmin?card('🖥️','Instancias / Accesos','Datos de acceso, abrir el sistema, ver y actualizar la versión de cada cliente','go("instancias")'):''}
     </div>`;
 };
 
@@ -11799,9 +11802,11 @@ pages.instancias = async function(){
   setHeader('Instancias / Accesos de clientes','Accesos, versión y actualización remota de cada instancia');
   if(!state.user?.superAdmin){ $('#page-body').innerHTML = `<div class="stub-card">Solo el Super Admin puede ver este panel.</div>`; return; }
   $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
-  let rows=[];
+  let rows=[], subs=[];
   try{ rows=(await api('/api/clientes')).data||[]; }catch(e){ return toast(e.message,'error'); }
+  try{ subs=(await api('/api/suscripciones')).data||[]; }catch{}
   state._instClientes = rows;
+  state._instPaga = new Set((subs||[]).filter(s=>s.activo!==false).map(s=>s.clienteId));
   _instRender();
 };
 function _instRender(){
@@ -11812,10 +11817,11 @@ function _instRender(){
     const id = esc(c.id);
     return `<div class="kpi" data-inst="${id}">
       <div class="flex items-center justify-between gap-2 mb-2">
-        <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')}</div>
+        <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')} ${(state._instPaga&&state._instPaga.has(c.id))?'<span class="badge badge-green text-[10px]">💳 abono</span>':'<span class="badge badge-gray text-[10px]">sin abono</span>'}</div>
         <div class="text-xs" id="inst-ver-${id}">${c.instanciaUrl?'<span class="text-slate-400">versión: —</span>':'<span class="text-slate-300">sin instancia</span>'}</div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
+        <div class="sm:col-span-3"><label class="label text-xs">Nombre del cliente</label><input class="input text-sm" data-f="razonSocial" value="${esc(c.razonSocial||'')}" placeholder="Razón social / nombre"/></div>
         <div class="sm:col-span-3"><label class="label text-xs">URL de la instancia</label><input class="input text-sm" data-f="instanciaUrl" value="${esc(c.instanciaUrl||'')}" placeholder="https://cliente.agrocore.ar"/></div>
         <div><label class="label text-xs">Usuario</label><input class="input text-sm" data-f="accesoUsuario" value="${esc(c.accesoUsuario||'')}" placeholder="usuario / email"/></div>
         <div><label class="label text-xs">Contraseña</label>
@@ -11827,7 +11833,9 @@ function _instRender(){
       <div class="flex flex-wrap gap-2">
         <button class="btn btn-ghost text-xs text-blue-700" onclick="instAbrir('${id}')">🔗 Abrir sistema</button>
         <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Ver versión</button>
+        <button class="btn btn-ghost text-xs text-emerald-700" onclick="instBackup('${id}')">💾 Backup</button>
         <button class="btn btn-secondary text-xs text-amber-700" onclick="instActualizar('${id}')">⬆️ Actualizar</button>
+        <button class="btn btn-ghost text-xs text-red-600" onclick="instEliminar('${id}')" title="Eliminar cliente">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -11835,6 +11843,12 @@ function _instRender(){
     <div class="mb-3 flex items-center justify-between flex-wrap gap-2">
       <div class="text-sm text-slate-500">${vis.length} cliente${vis.length===1?'':'s'}. La última versión publicada es <b>v${esc(state.systemVersion||AGRO_VER_FALLBACK())}</b>.</div>
       <input class="input text-sm" style="max-width:260px" placeholder="🔎 Buscar cliente / URL" value="${esc(state._instFiltro||'')}" onchange="state._instFiltro=this.value;_instRender()"/>
+    </div>
+    <div class="mb-3 flex flex-wrap gap-2">
+      <button class="btn btn-primary text-sm" onclick="instNueva()">➕ Nueva instancia</button>
+      <button class="btn btn-secondary text-sm" onclick="instVersionTodos()">🔄 Ver versión de todos</button>
+      <button class="btn btn-secondary text-sm text-emerald-700" onclick="instBackupTodos()">💾 Backup de TODOS a mi PC</button>
+      <button class="btn btn-secondary text-sm text-amber-700" onclick="instActualizarPagando()">⬆️ Actualizar los que pagan el abono</button>
     </div>
     <div class="kpi mb-3 text-xs text-amber-800 bg-amber-50 border-amber-200">⚠️ La contraseña se guarda para poder abrir y actualizar la instancia. Visible solo para el Super Admin. Para <b>actualizar</b>, el usuario guardado debe ser <b>Super Admin</b> en la instancia del cliente.</div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${cards||'<div class="stub-card">No hay clientes cargados.</div>'}</div>`;
@@ -11845,9 +11859,46 @@ async function instGuardar(id){
   const card=_instCard(id); if(!card) return;
   const c=(state._instClientes||[]).find(x=>x.id===id); if(!c) return;
   const g=(f)=>{ const el=card.querySelector(`[data-f="${f}"]`); return el?el.value.trim():''; };
-  const body={ razonSocial:c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null };
+  const body={ razonSocial:g('razonSocial')||c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null };
+  if(!body.razonSocial) return toast('El nombre no puede quedar vacío.','warn');
   try{ await api('/api/clientes/'+id,{method:'PUT',body:JSON.stringify(body)}); Object.assign(c,body); toast('Guardado','success'); }
   catch(e){ toast(e.message,'error'); }
+}
+// Agregar una nueva instancia/cliente (crea el Cliente en la empresa de AgroCore).
+function instNueva(){
+  openModal({ title:'Nueva instancia / cliente', size:'max-w-lg',
+    body:`<div class="space-y-2">
+      <div><label class="label">Nombre del cliente *</label><input id="instn-nom" class="input" placeholder="Razón social / nombre"/></div>
+      <div><label class="label">URL de la instancia</label><input id="instn-url" class="input" placeholder="https://cliente.agrocore.ar"/></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="label">Usuario</label><input id="instn-user" class="input" placeholder="usuario / email"/></div>
+        <div><label class="label">Contraseña</label><input id="instn-pass" class="input" type="text" placeholder="contraseña"/></div>
+      </div>
+      <div class="text-[11px] text-slate-400">Se crea como cliente de AgroCore. Después podés cargarle el abono en “Abonos / Clientes”.</div>
+    </div>`,
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="instNuevaSave()">Crear</button>` });
+}
+async function instNuevaSave(){
+  const v=(id)=>(document.getElementById(id)||{}).value||'';
+  const razonSocial=v('instn-nom').trim();
+  if(!razonSocial) return toast('Poné el nombre del cliente.','warn');
+  const body={ razonSocial, instanciaUrl:v('instn-url').trim()||null, accesoUsuario:v('instn-user').trim()||null, accesoPassword:v('instn-pass').trim()||null };
+  try{ await api('/api/clientes',{method:'POST',body:JSON.stringify(body)}); toast('Instancia creada','success'); closeModal(); pages.instancias(); }
+  catch(e){ toast(e.message,'error'); }
+}
+async function instEliminar(id){
+  const c=(state._instClientes||[]).find(x=>x.id===id);
+  if(!confirm('¿Eliminar al cliente "'+((c&&c.razonSocial)||'')+'" del CRM?\n\n(Si tiene facturas o movimientos de cuenta, el sistema no lo borra por seguridad.)')) return;
+  try{ await api('/api/clientes/'+id,{method:'DELETE'}); toast('Cliente eliminado','success'); state._instClientes=(state._instClientes||[]).filter(x=>x.id!==id); _instRender(); }
+  catch(e){ toast(e.message,'error'); }
+}
+// Consulta la versión de TODAS las instancias cargadas (en secuencia).
+async function instVersionTodos(){
+  const list=(state._instClientes||[]).filter(c=>c.instanciaUrl);
+  if(!list.length) return toast('No hay instancias con URL cargada.','warn');
+  toast('Consultando versión de '+list.length+' instancia(s)…','info');
+  for(const c of list){ try{ await instVersion(c.id); }catch(_){} }
+  toast('Listo','success');
 }
 function instAbrir(id){
   const c=(state._instClientes||[]).find(x=>x.id===id); const card=_instCard(id);
@@ -11865,12 +11916,48 @@ async function instVersion(id){
       : '<span class="text-red-600">sin dato</span>'; }
   }catch(e){ if(el) el.innerHTML=`<span class="text-red-600" title="${esc(e.message)}">no responde</span>`; }
 }
+async function _instDoActualizar(id){ return api('/api/admin/cliente/'+id+'/actualizar',{method:'POST'}); }
 async function instActualizar(id){
   const c=(state._instClientes||[]).find(x=>x.id===id);
   if(!confirm('Vas a ACTUALIZAR remotamente la instancia de '+((c&&c.razonSocial)||'este cliente')+'.\n\nSe reinicia el sistema del cliente en 30-90 segundos. ¿Continuar?')) return;
   toast('Lanzando actualización…','info');
-  try{ const r=await api('/api/admin/cliente/'+id+'/actualizar',{method:'POST'}); toast(r.mensaje||'Actualización lanzada','success'); setTimeout(()=>instVersion(id), 5000); }
+  try{ const r=await _instDoActualizar(id); toast(r.mensaje||'Actualización lanzada','success'); setTimeout(()=>instVersion(id), 5000); }
   catch(e){ toast(e.message,'error'); }
+}
+// Descarga el backup (dump SQL) de la instancia del cliente a la PC del Super Admin.
+async function instBackup(id){
+  const c=(state._instClientes||[]).find(x=>x.id===id);
+  if(!c||!c.instanciaUrl){ toast('Cargá la URL de la instancia.','warn'); return false; }
+  toast('Generando backup de '+(c.razonSocial||'')+'…','info');
+  try{
+    const r=await fetch(API_BASE+'/api/admin/cliente/'+id+'/backup',{ headers:{ 'Authorization':'Bearer '+state.token, 'X-Company-Id':state.companyId } });
+    if(!r.ok){ let m='Error '+r.status; try{ m=(await r.json()).error||m; }catch{} throw new Error(m); }
+    const blob=await r.blob();
+    const cd=r.headers.get('Content-Disposition')||'';
+    const fn=(cd.match(/filename="?([^"]+)"?/)||[])[1] || ('backup-'+(c.razonSocial||'cliente')+'.sql');
+    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),4000);
+    toast('Backup descargado: '+fn,'success'); return true;
+  }catch(e){ toast('Backup '+(c.razonSocial||'')+': '+e.message,'error'); return false; }
+}
+// Backup de TODAS las instancias cargadas (una descarga por cliente, en secuencia).
+async function instBackupTodos(){
+  const list=(state._instClientes||[]).filter(c=>c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
+  if(!list.length) return toast('No hay clientes con URL y accesos cargados.','warn');
+  if(!confirm('Vas a descargar el backup de '+list.length+' cliente(s) a tu PC (uno por uno). Puede tardar. ¿Seguir?')) return;
+  let ok=0;
+  for(const c of list){ const r=await instBackup(c.id); if(r) ok++; }
+  toast('Backups terminados: '+ok+'/'+list.length,'success');
+}
+// Actualiza remotamente TODOS los clientes que pagan el abono (suscripción activa) y tienen accesos.
+async function instActualizarPagando(){
+  const paga=state._instPaga||new Set();
+  const list=(state._instClientes||[]).filter(c=>paga.has(c.id) && c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
+  if(!list.length) return toast('No hay clientes con abono activo y accesos cargados.','warn');
+  if(!confirm('Vas a ACTUALIZAR remotamente '+list.length+' cliente(s) con abono activo.\n\nCada uno reinicia su sistema en 30-90 segundos. ¿Continuar?')) return;
+  let ok=0;
+  for(const c of list){ try{ await _instDoActualizar(c.id); ok++; toast('✓ '+(c.razonSocial||''),'info'); }catch(e){ toast('✗ '+(c.razonSocial||'')+': '+e.message,'error'); } }
+  toast('Actualización lanzada en '+ok+'/'+list.length+' clientes.','success');
+  setTimeout(()=>{ try{ pages.instancias(); }catch(_){} }, 8000);
 }
 
 pages.empresas = async function() {

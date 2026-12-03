@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.498.0';
+const AGROCORE_VERSION = '2.498.1';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24925,6 +24925,31 @@ app.post('/api/admin/cliente/:id/actualizar', authMiddleware, async (req, res, n
     if (!up.ok) return res.status(502).json({ ok: false, error: 'La instancia rechazó la actualización: ' + ((up.json && up.json.error) || up.status) });
     res.json({ ok: true, mensaje: (up.json && up.json.mensaje) || ('Actualización lanzada en ' + (c.razonSocial || 'el cliente') + '.') });
   } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo actualizar: ' + e.message }); }
+});
+// Backup de la instancia del cliente, descargado a la PC del Super Admin (proxy del
+// /api/admin/backup del cliente: login + bajar el dump SQL y reenviarlo como adjunto).
+app.get('/api/admin/cliente/:id/backup', authMiddleware, async (req, res, next) => {
+  try {
+    if (!req.user.superAdmin) return res.status(403).json({ ok: false, error: 'Solo el Super Admin' });
+    const c = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { instanciaUrl: true, accesoUsuario: true, accesoPassword: true, razonSocial: true } });
+    if (!c || !c.instanciaUrl) return res.status(400).json({ ok: false, error: 'Falta la URL de la instancia.' });
+    if (!c.accesoUsuario || !c.accesoPassword) return res.status(400).json({ ok: false, error: 'Faltan el usuario y la contraseña de acceso del cliente.' });
+    const base = String(c.instanciaUrl).replace(/\/+$/, '');
+    const lg = await _fetchClienteJson(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: c.accesoUsuario, password: c.accesoPassword }) }, 20000);
+    if (!lg.ok || !lg.json || !lg.json.token) return res.status(502).json({ ok: false, error: 'No pude entrar al sistema del cliente (revisá usuario/contraseña).' });
+    const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 120000);
+    let br;
+    try { br = await fetch(base + '/api/admin/backup', { headers: { 'Authorization': 'Bearer ' + lg.json.token }, signal: ctrl.signal }); }
+    finally { clearTimeout(to); }
+    if (!br.ok) { let msg = ''; try { msg = (await br.json()).error; } catch (_) {} return res.status(502).json({ ok: false, error: 'El backup del cliente falló: ' + (msg || br.status) }); }
+    const buf = Buffer.from(await br.arrayBuffer());
+    const safe = String(c.razonSocial || 'cliente').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40) || 'cliente';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="backup-${safe}-${stamp}.sql"`);
+    res.setHeader('Content-Length', String(buf.length));
+    res.end(buf);
+  } catch (e) { if (!res.headersSent) res.status(502).json({ ok: false, error: 'No se pudo generar el backup: ' + e.message }); }
 });
 app.post('/api/admin/instalar-actualizacion', authMiddleware, async (req, res, next) => {
   try {
