@@ -3140,6 +3140,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'04/12/2026',
+      titulo:'📁 v2.498.5 — Backups: ahora sí guardan en tu carpeta (y crean la subcarpeta)',
+      desc:'Arreglado: los backups se iban a <b>Descargas</b> aunque eligieras carpeta, y no creaban la subcarpeta del cliente. El problema era que el permiso de la carpeta se perdía al bajar el archivo del servidor. Ahora el permiso se resuelve <b>antes</b> de generar el backup y la carpeta queda <b>recordada en memoria</b>, así se guarda en la carpeta elegida y crea la <b>subcarpeta de cada cliente</b> si no existe. Funciona en Chrome/Edge/Opera.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'04/12/2026',
       titulo:'📋 v2.498.4 — Ver versión de todos: lista resumen con botón actualizar',
       desc:'En <b>Instancias / Accesos</b>, al tocar <b>🔄 Ver versión de todos</b> ahora además aparece una <b>lista resumen</b> con cada cliente, su <b>versión</b> y si está <b>al día / atrasada / no responde</b>. Desde ahí <b>actualizás directo</b>: un botón <b>⬆️ Actualizar</b> en cada fila atrasada, y uno arriba para <b>actualizar todas las atrasadas</b> de una.' },
@@ -11816,17 +11819,27 @@ pages.instancias = async function(){
   try{ subs=(await api('/api/suscripciones')).data||[]; }catch{}
   state._instClientes = rows;
   state._instPaga = new Set((subs||[]).filter(s=>s.activo!==false).map(s=>s.clienteId));
-  try{ const h=await _bkDirGet(); state._bkDirName = h?h.name:null; }catch{ state._bkDirName=null; }
+  try{ const h=await _bkDirGet(); state._bkDir=h||null; state._bkDirName = h?h.name:null; }catch{ state._bkDir=null; state._bkDirName=null; }
   _instRender();
 };
 // ---- Carpeta de backups elegida por el usuario (File System Access API) ----
 function _bkIdb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('agrocore-fs',1); r.onupgradeneeded=()=>{ try{r.result.createObjectStore('h');}catch(_){} }; r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
 async function _bkDirGet(){ try{ const db=await _bkIdb(); return await new Promise((res)=>{ const rq=db.transaction('h','readonly').objectStore('h').get('backupDir'); rq.onsuccess=()=>res(rq.result||null); rq.onerror=()=>res(null); }); }catch{ return null; } }
 async function _bkDirSet(h){ try{ const db=await _bkIdb(); db.transaction('h','readwrite').objectStore('h').put(h,'backupDir'); }catch{} }
-async function _bkDirReady(ask){ let h=await _bkDirGet(); if(!h) return null; try{ let p=await h.queryPermission({mode:'readwrite'}); if(p!=='granted' && ask){ p=await h.requestPermission({mode:'readwrite'}); } return p==='granted'?h:null; }catch{ return null; } }
+async function _bkDirReady(ask){
+  // Preferir el handle EN MEMORIA (no pierde el permiso); si no, el guardado en IndexedDB.
+  let h = state._bkDir || await _bkDirGet(); if(!h) return null;
+  try{
+    let p = await h.queryPermission({mode:'readwrite'});
+    if(p!=='granted' && ask){ p = await h.requestPermission({mode:'readwrite'}); }
+    if(p!=='granted') return null;
+    state._bkDir = h; // cachear ya con permiso
+    return h;
+  }catch{ return null; }
+}
 async function instElegirCarpeta(){
   if(!window.showDirectoryPicker){ toast('Tu navegador no permite elegir carpeta (usá Chrome o Edge). Por ahora los backups van a Descargas.','warn'); return; }
-  try{ const h=await window.showDirectoryPicker({mode:'readwrite',id:'agrocore-backups'}); await _bkDirSet(h); state._bkDirName=h.name; toast('Carpeta de backups: '+h.name,'success'); _instRender(); }
+  try{ const h=await window.showDirectoryPicker({mode:'readwrite',id:'agrocore-backups'}); try{ await h.requestPermission({mode:'readwrite'}); }catch(_){} state._bkDir=h; await _bkDirSet(h); state._bkDirName=h.name; toast('Carpeta de backups: '+h.name,'success'); _instRender(); }
   catch(e){ /* el usuario canceló */ }
 }
 function _instRender(){
@@ -11997,6 +12010,9 @@ async function instActualizar(id){
 async function instBackup(id){
   const c=(state._instClientes||[]).find(x=>x.id===id);
   if(!c||!c.instanciaUrl){ toast('Cargá la URL de la instancia.','warn'); return false; }
+  // IMPORTANTE: resolver la carpeta (y el permiso) AHORA, antes de bajar el backup del server.
+  // Si se hace después del fetch, el navegador ya perdió el "gesto" del clic y manda a Descargas.
+  let dir=null; try{ dir=await _bkDirReady(true); }catch(_){}
   toast('Generando backup de '+(c.razonSocial||'')+'…','info');
   try{
     const r=await fetch(API_BASE+'/api/admin/cliente/'+id+'/backup',{ headers:{ 'Authorization':'Bearer '+state.token, 'X-Company-Id':state.companyId } });
@@ -12004,8 +12020,7 @@ async function instBackup(id){
     const blob=await r.blob();
     const cd=r.headers.get('Content-Disposition')||'';
     const fn=(cd.match(/filename="?([^"]+)"?/)||[])[1] || ('backup-'+(c.razonSocial||'cliente')+'.sql');
-    // Si elegiste una carpeta (Chrome/Edge), lo guarda ahí en una SUBCARPETA por cliente.
-    const dir=await _bkDirReady(true);
+    // Si elegiste una carpeta (Chrome/Edge/Opera), lo guarda ahí en una SUBCARPETA por cliente.
     if(dir){
       try{
         const safe=(c.razonSocial||'cliente').replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,40)||'cliente';
@@ -12013,7 +12028,7 @@ async function instBackup(id){
         const fh=await sub.getFileHandle(fn,{create:true});
         const w=await fh.createWritable(); await w.write(blob); await w.close();
         toast('Backup guardado en '+dir.name+'\\'+safe+'\\'+fn,'success'); return true;
-      }catch(e){ /* si falla el guardado directo, cae a la descarga normal */ }
+      }catch(e){ toast('No pude escribir en la carpeta ('+(e.message||e.name)+'), lo bajo a Descargas.','warn'); }
     }
     const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),4000);
     toast('Backup descargado: '+fn,'success'); return true;
