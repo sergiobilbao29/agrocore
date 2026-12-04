@@ -3140,6 +3140,15 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'04/12/2026',
+      titulo:'📋 v2.498.4 — Ver versión de todos: lista resumen con botón actualizar',
+      desc:'En <b>Instancias / Accesos</b>, al tocar <b>🔄 Ver versión de todos</b> ahora además aparece una <b>lista resumen</b> con cada cliente, su <b>versión</b> y si está <b>al día / atrasada / no responde</b>. Desde ahí <b>actualizás directo</b>: un botón <b>⬆️ Actualizar</b> en cada fila atrasada, y uno arriba para <b>actualizar todas las atrasadas</b> de una.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'04/12/2026',
+      titulo:'📁 v2.498.3 — Backups de instancias: carpeta fija con subcarpeta por cliente',
+      desc:'En <b>Instancias / Accesos</b> ahora podés elegir <b>una vez</b> tu carpeta de backups (botón <b>📁 Carpeta</b>, ej. <code>Documentos/AgroCore</code>) y los backups se guardan <b>ahí automáticamente</b>, en una <b>subcarpeta por cliente</b> que se crea sola (ya no caen en Descargas). Funciona en <b>Chrome/Edge</b>; en otros navegadores sigue descargando a Descargas. La carpeta queda recordada para la próxima.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'04/12/2026',
+      titulo:'🎁 v2.498.2 — Instancias: solo clientes reales + beneficio "usa gratis"',
+      desc:'El panel <b>Instancias / Accesos</b> ahora muestra <b>solo las instancias reales de AgroCore</b> (las que pagan abono, las de beneficio gratis o las que tienen URL cargada): los clientes ocasionales (una venta suelta, sin abono ni sistema) <b>ya no aparecen</b>. Además, cada cliente tiene una opción <b>“🎁 Usa el sistema gratis (beneficio)”</b> para los que no pagan abono pero igual se actualizan (ej. un <b>vendedor</b>). El botón masivo pasa a ser <b>“Actualizar abonados + beneficio”</b> e incluye a esos.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'03/12/2026',
       titulo:'↩️ v2.498.1 — Panel de Instancias: ABM completo y volver al hub',
       desc:'En <b>Instancias / Accesos</b> podés <b>agregar, editar y eliminar</b> clientes y <b>ver la versión de todos</b> de una. Además, al tocar <b>volver (‹)</b> desde Instancias/Accesos y Abonos, ahora regresás al hub <b>Comercial / AgroCore</b> (antes saltaba a la sección anterior).' },
@@ -11807,17 +11816,35 @@ pages.instancias = async function(){
   try{ subs=(await api('/api/suscripciones')).data||[]; }catch{}
   state._instClientes = rows;
   state._instPaga = new Set((subs||[]).filter(s=>s.activo!==false).map(s=>s.clienteId));
+  try{ const h=await _bkDirGet(); state._bkDirName = h?h.name:null; }catch{ state._bkDirName=null; }
   _instRender();
 };
+// ---- Carpeta de backups elegida por el usuario (File System Access API) ----
+function _bkIdb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('agrocore-fs',1); r.onupgradeneeded=()=>{ try{r.result.createObjectStore('h');}catch(_){} }; r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function _bkDirGet(){ try{ const db=await _bkIdb(); return await new Promise((res)=>{ const rq=db.transaction('h','readonly').objectStore('h').get('backupDir'); rq.onsuccess=()=>res(rq.result||null); rq.onerror=()=>res(null); }); }catch{ return null; } }
+async function _bkDirSet(h){ try{ const db=await _bkIdb(); db.transaction('h','readwrite').objectStore('h').put(h,'backupDir'); }catch{} }
+async function _bkDirReady(ask){ let h=await _bkDirGet(); if(!h) return null; try{ let p=await h.queryPermission({mode:'readwrite'}); if(p!=='granted' && ask){ p=await h.requestPermission({mode:'readwrite'}); } return p==='granted'?h:null; }catch{ return null; } }
+async function instElegirCarpeta(){
+  if(!window.showDirectoryPicker){ toast('Tu navegador no permite elegir carpeta (usá Chrome o Edge). Por ahora los backups van a Descargas.','warn'); return; }
+  try{ const h=await window.showDirectoryPicker({mode:'readwrite',id:'agrocore-backups'}); await _bkDirSet(h); state._bkDirName=h.name; toast('Carpeta de backups: '+h.name,'success'); _instRender(); }
+  catch(e){ /* el usuario canceló */ }
+}
 function _instRender(){
-  const rows = (state._instClientes||[]).slice().sort((a,b)=>(a.razonSocial||'').localeCompare(b.razonSocial||''));
+  const paga = state._instPaga||new Set();
+  // Solo las INSTANCIAS reales de AgroCore: abono activo, beneficio gratis, o URL cargada.
+  // Los clientes ocasionales (venta suelta, sin abono/instancia) no aparecen acá.
+  const insts = (state._instClientes||[]).filter(c=> paga.has(c.id) || c.instanciaGratis || c.instanciaUrl);
+  const rows = insts.slice().sort((a,b)=>(a.razonSocial||'').localeCompare(b.razonSocial||''));
   const q = (state._instFiltro||'').toLowerCase();
   const vis = q ? rows.filter(c=>((c.razonSocial||'')+' '+(c.instanciaUrl||'')).toLowerCase().includes(q)) : rows;
   const cards = vis.map(c=>{
     const id = esc(c.id);
+    const badge = paga.has(c.id) ? '<span class="badge badge-green text-[10px]">💳 abono</span>'
+      : c.instanciaGratis ? '<span class="badge badge-blue text-[10px]">🎁 gratis</span>'
+      : '<span class="badge badge-gray text-[10px]">🖥️ instancia</span>';
     return `<div class="kpi" data-inst="${id}">
       <div class="flex items-center justify-between gap-2 mb-2">
-        <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')} ${(state._instPaga&&state._instPaga.has(c.id))?'<span class="badge badge-green text-[10px]">💳 abono</span>':'<span class="badge badge-gray text-[10px]">sin abono</span>'}</div>
+        <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')} ${badge}</div>
         <div class="text-xs" id="inst-ver-${id}">${c.instanciaUrl?'<span class="text-slate-400">versión: —</span>':'<span class="text-slate-300">sin instancia</span>'}</div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
@@ -11830,6 +11857,7 @@ function _instRender(){
         </div>
         <div class="flex items-end"><button class="btn btn-secondary text-xs w-full" onclick="instGuardar('${id}')">💾 Guardar</button></div>
       </div>
+      <label class="text-xs flex items-center gap-1 mb-2 text-slate-600"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Usa el sistema gratis (beneficio, ej. vendedor): no paga abono pero <b>se actualiza igual</b></label>
       <div class="flex flex-wrap gap-2">
         <button class="btn btn-ghost text-xs text-blue-700" onclick="instAbrir('${id}')">🔗 Abrir sistema</button>
         <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Ver versión</button>
@@ -11848,10 +11876,35 @@ function _instRender(){
       <button class="btn btn-primary text-sm" onclick="instNueva()">➕ Nueva instancia</button>
       <button class="btn btn-secondary text-sm" onclick="instVersionTodos()">🔄 Ver versión de todos</button>
       <button class="btn btn-secondary text-sm text-emerald-700" onclick="instBackupTodos()">💾 Backup de TODOS a mi PC</button>
-      <button class="btn btn-secondary text-sm text-amber-700" onclick="instActualizarPagando()">⬆️ Actualizar los que pagan el abono</button>
+      <button class="btn btn-secondary text-sm text-amber-700" onclick="instActualizarPagando()">⬆️ Actualizar abonados + beneficio</button>
+      <button class="btn btn-ghost text-sm" onclick="instElegirCarpeta()" title="Elegí una vez tu carpeta (ej. Documentos/AgroCore); se crea una subcarpeta por cliente">📁 Carpeta: ${esc(state._bkDirName||'elegir…')}</button>
     </div>
+    <div id="inst-resumen" class="mb-3"></div>
     <div class="kpi mb-3 text-xs text-amber-800 bg-amber-50 border-amber-200">⚠️ La contraseña se guarda para poder abrir y actualizar la instancia. Visible solo para el Super Admin. Para <b>actualizar</b>, el usuario guardado debe ser <b>Super Admin</b> en la instancia del cliente.</div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${cards||'<div class="stub-card">No hay clientes cargados.</div>'}</div>`;
+  _instRenderResumen();
+}
+function _instRenderResumen(){
+  const cont=document.getElementById('inst-resumen'); if(!cont) return;
+  const res=state._instVersiones||[];
+  if(!res.length){ cont.innerHTML=''; return; }
+  const atrasadas=res.filter(r=>r.atrasada);
+  cont.innerHTML = `<div class="kpi p-0 overflow-hidden">
+    <div class="px-3 py-2 bg-slate-50 border-b flex items-center justify-between flex-wrap gap-2">
+      <div class="font-semibold text-slate-700 text-sm">📋 Versiones de ${res.length} instancia(s) · última <b>v${esc(state.systemVersion||'')}</b></div>
+      ${atrasadas.length?`<button class="btn btn-secondary text-xs text-amber-700" onclick="instActualizarAtrasadas()">⬆️ Actualizar las ${atrasadas.length} atrasadas</button>`:'<span class="text-xs text-emerald-700 font-semibold">✓ Todas al día</span>'}
+    </div>
+    <div class="overflow-x-auto"><table class="min-w-full text-sm"><thead class="bg-slate-50 text-slate-500"><tr>
+      <th class="text-left px-3 py-1">Cliente</th><th class="text-left px-3 py-1">Versión</th><th class="text-left px-3 py-1">Estado</th><th class="px-3 py-1"></th>
+    </tr></thead><tbody class="divide-y divide-slate-100">
+      ${res.map(r=>`<tr>
+        <td class="px-3 py-1.5 font-medium text-slate-700">${esc(r.nombre||'')}</td>
+        <td class="px-3 py-1.5">${r.version?('v'+esc(r.version)):'<span class="text-red-600">—</span>'}</td>
+        <td class="px-3 py-1.5">${r.error?'<span class="text-red-600 text-xs">no responde</span>':(r.atrasada?'<span class="badge badge-amber text-[10px]">atrasada</span>':'<span class="badge badge-green text-[10px]">al día</span>')}</td>
+        <td class="px-3 py-1.5 text-right">${r.atrasada?`<button class="btn btn-ghost text-xs text-amber-700" onclick="instActualizar('${esc(r.id)}')">⬆️ Actualizar</button>`:''}</td>
+      </tr>`).join('')}
+    </tbody></table></div>
+  </div>`;
 }
 function _instCard(id){ return document.querySelector(`[data-inst="${id}"]`); }
 function AGRO_VER_FALLBACK(){ return (state.systemVersion||'—'); }
@@ -11859,9 +11912,10 @@ async function instGuardar(id){
   const card=_instCard(id); if(!card) return;
   const c=(state._instClientes||[]).find(x=>x.id===id); if(!c) return;
   const g=(f)=>{ const el=card.querySelector(`[data-f="${f}"]`); return el?el.value.trim():''; };
-  const body={ razonSocial:g('razonSocial')||c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null };
+  const chk=card.querySelector('[data-f="instanciaGratis"]');
+  const body={ razonSocial:g('razonSocial')||c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null, instanciaGratis: !!(chk&&chk.checked) };
   if(!body.razonSocial) return toast('El nombre no puede quedar vacío.','warn');
-  try{ await api('/api/clientes/'+id,{method:'PUT',body:JSON.stringify(body)}); Object.assign(c,body); toast('Guardado','success'); }
+  try{ await api('/api/clientes/'+id,{method:'PUT',body:JSON.stringify(body)}); Object.assign(c,body); toast('Guardado','success'); _instRender(); }
   catch(e){ toast(e.message,'error'); }
 }
 // Agregar una nueva instancia/cliente (crea el Cliente en la empresa de AgroCore).
@@ -11897,8 +11951,22 @@ async function instVersionTodos(){
   const list=(state._instClientes||[]).filter(c=>c.instanciaUrl);
   if(!list.length) return toast('No hay instancias con URL cargada.','warn');
   toast('Consultando versión de '+list.length+' instancia(s)…','info');
-  for(const c of list){ try{ await instVersion(c.id); }catch(_){} }
+  const res=[];
+  for(const c of list){ const d=await instVersion(c.id); res.push({ id:c.id, nombre:c.razonSocial, version:d.version||null, atrasada:!!d.atrasada, error:d.error||null }); }
+  state._instVersiones=res;
+  _instRenderResumen();
   toast('Listo','success');
+}
+// Actualiza todas las instancias que figuran ATRASADAS en el resumen (con accesos cargados).
+async function instActualizarAtrasadas(){
+  const atras=(state._instVersiones||[]).filter(r=>r.atrasada);
+  const list=atras.map(r=>(state._instClientes||[]).find(c=>c.id===r.id)).filter(c=>c&&c.instanciaUrl&&c.accesoUsuario&&c.accesoPassword);
+  if(!list.length) return toast('No hay instancias atrasadas con accesos (usuario/contraseña) cargados.','warn');
+  if(!confirm('Vas a ACTUALIZAR '+list.length+' instancia(s) atrasada(s).\n\nCada una reinicia su sistema en 30-90 segundos. ¿Continuar?')) return;
+  let ok=0;
+  for(const c of list){ try{ await _instDoActualizar(c.id); ok++; toast('✓ '+(c.razonSocial||''),'info'); }catch(e){ toast('✗ '+(c.razonSocial||'')+': '+e.message,'error'); } }
+  toast('Actualización lanzada en '+ok+'/'+list.length+'. Vuelvo a consultar en unos segundos…','success');
+  setTimeout(()=>instVersionTodos(), 10000);
 }
 function instAbrir(id){
   const c=(state._instClientes||[]).find(x=>x.id===id); const card=_instCard(id);
@@ -11914,7 +11982,8 @@ async function instVersion(id){
     if(el){ el.innerHTML = d.version
       ? `v${esc(d.version)} ${d.atrasada?`<span class="badge badge-amber text-[10px]">atrasada (última v${esc(d.ultima)})</span>`:`<span class="badge badge-green text-[10px]">al día</span>`}`
       : '<span class="text-red-600">sin dato</span>'; }
-  }catch(e){ if(el) el.innerHTML=`<span class="text-red-600" title="${esc(e.message)}">no responde</span>`; }
+    return d;
+  }catch(e){ if(el) el.innerHTML=`<span class="text-red-600" title="${esc(e.message)}">no responde</span>`; return { error:e.message }; }
 }
 async function _instDoActualizar(id){ return api('/api/admin/cliente/'+id+'/actualizar',{method:'POST'}); }
 async function instActualizar(id){
@@ -11935,6 +12004,17 @@ async function instBackup(id){
     const blob=await r.blob();
     const cd=r.headers.get('Content-Disposition')||'';
     const fn=(cd.match(/filename="?([^"]+)"?/)||[])[1] || ('backup-'+(c.razonSocial||'cliente')+'.sql');
+    // Si elegiste una carpeta (Chrome/Edge), lo guarda ahí en una SUBCARPETA por cliente.
+    const dir=await _bkDirReady(true);
+    if(dir){
+      try{
+        const safe=(c.razonSocial||'cliente').replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,40)||'cliente';
+        const sub=await dir.getDirectoryHandle(safe,{create:true});
+        const fh=await sub.getFileHandle(fn,{create:true});
+        const w=await fh.createWritable(); await w.write(blob); await w.close();
+        toast('Backup guardado en '+dir.name+'\\'+safe+'\\'+fn,'success'); return true;
+      }catch(e){ /* si falla el guardado directo, cae a la descarga normal */ }
+    }
     const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),4000);
     toast('Backup descargado: '+fn,'success'); return true;
   }catch(e){ toast('Backup '+(c.razonSocial||'')+': '+e.message,'error'); return false; }
@@ -11951,9 +12031,10 @@ async function instBackupTodos(){
 // Actualiza remotamente TODOS los clientes que pagan el abono (suscripción activa) y tienen accesos.
 async function instActualizarPagando(){
   const paga=state._instPaga||new Set();
-  const list=(state._instClientes||[]).filter(c=>paga.has(c.id) && c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
-  if(!list.length) return toast('No hay clientes con abono activo y accesos cargados.','warn');
-  if(!confirm('Vas a ACTUALIZAR remotamente '+list.length+' cliente(s) con abono activo.\n\nCada uno reinicia su sistema en 30-90 segundos. ¿Continuar?')) return;
+  // Abono activo O beneficio gratis (ej. vendedor). Deben tener URL + accesos cargados.
+  const list=(state._instClientes||[]).filter(c=>(paga.has(c.id)||c.instanciaGratis) && c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
+  if(!list.length) return toast('No hay clientes con abono o beneficio y accesos cargados.','warn');
+  if(!confirm('Vas a ACTUALIZAR remotamente '+list.length+' cliente(s) (abono activo + beneficio gratis).\n\nCada uno reinicia su sistema en 30-90 segundos. ¿Continuar?')) return;
   let ok=0;
   for(const c of list){ try{ await _instDoActualizar(c.id); ok++; toast('✓ '+(c.razonSocial||''),'info'); }catch(e){ toast('✗ '+(c.razonSocial||'')+': '+e.message,'error'); } }
   toast('Actualización lanzada en '+ok+'/'+list.length+' clientes.','success');

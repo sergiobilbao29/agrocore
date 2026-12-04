@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.498.1';
+const AGROCORE_VERSION = '2.498.4';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -5129,6 +5129,7 @@ const clienteSchema = z.object({
   instanciaUrl: z.string().nullable().optional(),
   accesoUsuario: z.string().nullable().optional(),
   accesoPassword: z.string().nullable().optional(),
+  instanciaGratis: z.boolean().optional(),
   activo: z.boolean().optional(),
 });
 mountCrud({

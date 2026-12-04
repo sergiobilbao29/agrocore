@@ -770,6 +770,7 @@ model Cliente {
   instanciaUrl    String?   // ej https://peiretti.agrocore.ar
   accesoUsuario   String?   // usuario (superadmin) de la instancia del cliente
   accesoPassword  String?   // contraseña (se guarda para poder entrar/actualizar; enmascarada en pantalla)
+  instanciaGratis Boolean  @default(false) // usa el sistema GRATIS (beneficio, ej vendedor): no paga abono pero se actualiza igual
   activo          Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
