@@ -771,6 +771,11 @@ model Cliente {
   accesoUsuario   String?   // usuario (superadmin) de la instancia del cliente
   accesoPassword  String?   // contraseña (se guarda para poder entrar/actualizar; enmascarada en pantalla)
   instanciaGratis Boolean  @default(false) // usa el sistema GRATIS (beneficio, ej vendedor): no paga abono pero se actualiza igual
+  // Infraestructura del servidor donde corre la instancia del cliente.
+  tipoServidor    String?   // 'fisico' | 'nube' (AWS). vacio = sin definir
+  awsCuenta       String?   // Account ID / alias de la cuenta AWS
+  awsUsuario      String?   // usuario IAM / de consola AWS
+  awsClave        String?   // clave de consola AWS (enmascarada en pantalla; solo Super Admin)
   activo          Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt

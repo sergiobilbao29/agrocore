@@ -3140,6 +3140,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'05/12/2026',
+      titulo:'🏭 v2.499.0 — Molienda muestra el stock disponible + servidor/AWS en Instancias',
+      desc:'Dos mejoras. (1) <b>Molienda</b>: al elegir el <b>producto (materia prima)</b> ahora se ve al lado el <b>stock disponible</b> de cada uno, así no hace falta entrar a Stock antes de moler. (2) <b>Instancias / Accesos</b> (CRM de AgroCore): en cada cliente se puede indicar si el servidor es <b>físico</b> o en la <b>nube (AWS)</b> y guardar los datos de <b>cuenta, usuario y clave de AWS</b> (enmascarada); aparece un botón <b>“☁️ Consola AWS”</b> para abrir la consola rápido y verificar la instancia.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'05/12/2026',
       titulo:'🎫 v2.498.6 — Carga de ticket: aparecen todos los productos + fecha correcta',
       desc:'Dos arreglos en Carga de ticket: (1) en <b>“Producto que ingresa”</b> ahora aparecen <b>todos los productos del catálogo</b> para elegir (antes la soja y otros granos no figuraban en la lista aunque estaban cargados). (2) La <b>fecha</b> ya no se guarda con el <b>día anterior</b>: se registra y se muestra el día correcto.' },
@@ -11874,11 +11877,32 @@ function _instRender(){
         <div class="flex items-end"><button class="btn btn-secondary text-xs w-full" onclick="instGuardar('${id}')">💾 Guardar</button></div>
       </div>
       <label class="text-xs flex items-center gap-1 mb-2 text-slate-600"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Usa el sistema gratis (beneficio, ej. vendedor): no paga abono pero <b>se actualiza igual</b></label>
+      <div class="rounded-lg bg-slate-50 border border-slate-200 p-2 mb-2">
+        <div class="flex items-center gap-2 mb-2">
+          <label class="label text-xs mb-0">Servidor</label>
+          <select class="input text-sm" style="max-width:180px" data-f="tipoServidor" onchange="const b=this.closest('[data-inst]').querySelector('[data-aws]'); b.style.display=this.value==='nube'?'':'none'">
+            <option value="" ${!c.tipoServidor?'selected':''}>— sin definir —</option>
+            <option value="fisico" ${c.tipoServidor==='fisico'?'selected':''}>🖥️ Físico (on-premise)</option>
+            <option value="nube" ${c.tipoServidor==='nube'?'selected':''}>☁️ Nube (AWS)</option>
+          </select>
+        </div>
+        <div data-aws style="display:${c.tipoServidor==='nube'?'':'none'}">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div><label class="label text-xs">Cuenta AWS (ID / alias)</label><input class="input text-sm" data-f="awsCuenta" value="${esc(c.awsCuenta||'')}" placeholder="123456789012 / alias"/></div>
+            <div><label class="label text-xs">Usuario AWS</label><input class="input text-sm" data-f="awsUsuario" value="${esc(c.awsUsuario||'')}" placeholder="usuario IAM / consola"/></div>
+            <div><label class="label text-xs">Clave AWS</label>
+              <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="awsClave" value="${esc(c.awsClave||'')}" placeholder="••••••"/>
+              <button class="btn btn-ghost text-xs" title="Ver/ocultar" onclick="const i=this.previousElementSibling; i.type=i.type==='password'?'text':'password'">👁️</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="flex flex-wrap gap-2">
         <button class="btn btn-ghost text-xs text-blue-700" onclick="instAbrir('${id}')">🔗 Abrir sistema</button>
         <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Ver versión</button>
         <button class="btn btn-ghost text-xs text-emerald-700" onclick="instBackup('${id}')">💾 Backup</button>
         <button class="btn btn-secondary text-xs text-amber-700" onclick="instActualizar('${id}')">⬆️ Actualizar</button>
+        ${c.tipoServidor==='nube'?`<button class="btn btn-ghost text-xs text-orange-600" onclick="instConsolaAws('${id}')">☁️ Consola AWS</button>`:''}
         <button class="btn btn-ghost text-xs text-red-600" onclick="instEliminar('${id}')" title="Eliminar cliente">🗑️</button>
       </div>
     </div>`;
@@ -11929,7 +11953,7 @@ async function instGuardar(id){
   const c=(state._instClientes||[]).find(x=>x.id===id); if(!c) return;
   const g=(f)=>{ const el=card.querySelector(`[data-f="${f}"]`); return el?el.value.trim():''; };
   const chk=card.querySelector('[data-f="instanciaGratis"]');
-  const body={ razonSocial:g('razonSocial')||c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null, instanciaGratis: !!(chk&&chk.checked) };
+  const body={ razonSocial:g('razonSocial')||c.razonSocial, instanciaUrl:g('instanciaUrl')||null, accesoUsuario:g('accesoUsuario')||null, accesoPassword:g('accesoPassword')||null, instanciaGratis: !!(chk&&chk.checked), tipoServidor:g('tipoServidor')||null, awsCuenta:g('awsCuenta')||null, awsUsuario:g('awsUsuario')||null, awsClave:g('awsClave')||null };
   if(!body.razonSocial) return toast('El nombre no puede quedar vacío.','warn');
   try{ await api('/api/clientes/'+id,{method:'PUT',body:JSON.stringify(body)}); Object.assign(c,body); toast('Guardado','success'); _instRender(); }
   catch(e){ toast(e.message,'error'); }
@@ -11989,6 +12013,20 @@ function instAbrir(id){
   const url=(card&&card.querySelector('[data-f="instanciaUrl"]').value.trim())||(c&&c.instanciaUrl)||'';
   if(!url) return toast('Cargá la URL de la instancia.','warn');
   window.open(/^https?:\/\//.test(url)?url:('https://'+url),'_blank','noopener');
+}
+// Abre la consola de AWS para el cliente. Si la cuenta es un alias (sin dígitos),
+// usa la URL de login IAM del alias; si no, la consola general. El usuario/clave
+// quedan a mano en la ficha (no se envían por URL por seguridad).
+function instConsolaAws(id){
+  const c=(state._instClientes||[]).find(x=>x.id===id); const card=_instCard(id);
+  const cuenta=((card&&card.querySelector('[data-f="awsCuenta"]')||{}).value||(c&&c.awsCuenta)||'').trim();
+  const alias=cuenta.replace(/^\s+|\s+$/g,'');
+  let url='https://console.aws.amazon.com/';
+  if(alias && /^[a-z0-9][a-z0-9-]{0,62}$/.test(alias) && !/^\d+$/.test(alias)){ url='https://'+alias+'.signin.aws.amazon.com/console'; }
+  else if(/^\d{12}$/.test(alias)){ url='https://'+alias+'.signin.aws.amazon.com/console'; }
+  const usr=((card&&card.querySelector('[data-f="awsUsuario"]')||{}).value||(c&&c.awsUsuario)||'').trim();
+  window.open(url,'_blank','noopener');
+  if(usr) toast('Usuario AWS: '+usr+' (la clave está en la ficha 👁️)','info',6000);
 }
 async function instVersion(id){
   const el=document.getElementById('inst-ver-'+id); if(el) el.innerHTML='<span class="text-slate-400">consultando…</span>';
@@ -33070,6 +33108,8 @@ pages.molienda = async function() {
     state._molPartes = p.data || [];
     state.cache.productos = prod.data || state.cache.productos || [];
     state.cache.depositos = dep.data || state.cache.depositos || [];
+    // Stock disponible por producto (para mostrarlo en el parte de molienda sin ir a Stock).
+    try { const st=await api('/api/stock-actual'); state._molStock={}; (st.data||[]).forEach(p=>{ if(p&&p.id) state._molStock[p.id]=Number(p.existencia||0); }); } catch { state._molStock={}; }
     if (state.usaCentrosCosto && !state.cache.centrosCosto) { try { state.cache.centrosCosto = (await api('/api/centros-costo')).data || []; } catch { state.cache.centrosCosto = []; } }
     try { state._molCanjes = (await api('/api/canjes')).data || []; } catch { state._molCanjes = []; }
     try { state._molParidades = (await api('/api/canje-paridades')).data || []; } catch { state._molParidades = []; }
@@ -33515,7 +33555,12 @@ function molTabPartes() {
 //      + productos obtenidos reales + merma de secado aparte + jornada ----
 function _mpProdOpts(selId) {
   const prods = (state.cache.productos||[]).filter(p=>p.activo!==false).slice().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
-  return `<option value="">— elegir —</option>`+prods.map(p=>`<option value="${esc(p.id)}" ${p.id===selId?'selected':''}>${esc(p.nombre)}</option>`).join('');
+  const stk = state._molStock||{};
+  return `<option value="">— elegir —</option>`+prods.map(p=>{
+    const s = stk[p.id];
+    const disp = (s!=null) ? ` · disp: ${(Number(s)||0).toLocaleString('es-AR')} ${esc(p.unidad||'kg')}` : '';
+    return `<option value="${esc(p.id)}" ${p.id===selId?'selected':''}>${esc(p.nombre)}${disp}</option>`;
+  }).join('');
 }
 function _molDepOpts(selId) {
   const deps = (state.cache.depositos||[]).filter(d=>d.activo!==false);
