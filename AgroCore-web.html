@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'05/12/2026',
+      titulo:'🔁 v2.499.1 — Canje más claro: lo que ingresa y lo que egresa, con la paridad en el ingreso',
+      desc:'Rediseñamos el <b>Canje</b> de la Carga de ticket para que se cargue igual que un ingreso y un egreso, todo junto en un solo ticket: arriba la <b>pesada del grano que ingresa</b> (lo que entrega el cliente) y abajo el <b>producto que egresa</b> (lo que retira). La <b>paridad va en el ingreso</b> (kg de producto por cada 100 kg de grano): según cuánto entrega el cliente, el sistema <b>calcula solo los kg que puede retirar</b> (se puede ajustar a mano). El egreso tiene su propio <b>depósito de salida</b>. <br><b>¿Dónde veo el historial?</b> Todo lo que entra y sale queda en <b>Stock y depósitos → Movimientos de stock</b> (buscá por <b>TICKET-</b> o por producto); y en la <b>Ficha</b> del cliente/proveedor ves sus movimientos. La pantalla <b>Carga de ticket</b> también lista todos los tickets cargados.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'05/12/2026',
       titulo:'🏭 v2.499.0 — Molienda muestra el stock disponible + servidor/AWS en Instancias',
       desc:'Dos mejoras. (1) <b>Molienda</b>: al elegir el <b>producto (materia prima)</b> ahora se ve al lado el <b>stock disponible</b> de cada uno, así no hace falta entrar a Stock antes de moler. (2) <b>Instancias / Accesos</b> (CRM de AgroCore): en cada cliente se puede indicar si el servidor es <b>físico</b> o en la <b>nube (AWS)</b> y guardar los datos de <b>cuenta, usuario y clave de AWS</b> (enmascarada); aparece un botón <b>“☁️ Consola AWS”</b> para abrir la consola rápido y verificar la instancia.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'05/12/2026',
@@ -33268,7 +33271,7 @@ function ticketForm(pre){
       <div></div>
     </div>
     <div class="kpi mb-3" style="border-left:4px solid #0f766e">
-      <div class="font-semibold text-slate-800 mb-2">⚖️ Pesada</div>
+      <div class="font-semibold text-slate-800 mb-2" id="tk-lbl-pesada">⚖️ Pesada</div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div><label class="label text-xs">Bruto (kg)</label><input id="tk-bruto" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
         <div><label class="label text-xs">Tara (kg)</label><input id="tk-tara" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
@@ -33276,17 +33279,22 @@ function ticketForm(pre){
         <div><label class="label text-xs">Merma (%)</label><input id="tk-merma" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
       </div>
       <div class="text-sm text-slate-600 mt-2">Neto final (después de merma): <b id="tk-netofinal">0</b> kg</div>
+      <div class="tk-canje grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2" style="display:none">
+        <div><label class="label text-xs">Paridad (kg producto por cada 100 kg de grano)</label><input id="tk-canjeporc" type="number" step="0.01" class="input" placeholder="ej. 80" oninput="ticketRecalc()"/></div>
+        <div class="flex items-end text-xs text-violet-700">Según lo que ingresa el cliente se calcula lo que puede retirar.</div>
+      </div>
     </div>
     <details class="kpi mb-3"><summary class="font-semibold text-slate-800 cursor-pointer">🌾 Calidad de granos (opcional)</summary>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">${calidadInputs}</div>
     </details>
     <div class="tk-canje-box kpi mb-3" style="display:none;border-left:4px solid #6d28d9">
-      <div class="font-semibold text-slate-800 mb-2">🔁 Canje — producto que entrega la planta</div>
+      <div class="font-semibold text-slate-800 mb-2">📦 Egreso — producto que entrega la planta</div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="sm:col-span-2"><label class="label text-xs">Producto a entregar</label><select id="tk-canjeprod" class="input">${_ticketProdOpts(null)}</select></div>
-        <div><label class="label text-xs">% / Paridad</label><input id="tk-canjeporc" type="number" step="0.01" class="input" placeholder="%"/></div>
-        <div><label class="label text-xs">Kg a entregar</label><input id="tk-canjekg" type="number" step="0.01" class="input"/></div>
+        <div><label class="label text-xs">Depósito (salida)</label><select id="tk-canjedep" class="input">${depOpts}</select></div>
+        <div><label class="label text-xs">Kg a entregar</label><input id="tk-canjekg" type="number" step="0.01" class="input" oninput="this.dataset.manual='1'"/></div>
       </div>
+      <div class="text-xs text-slate-500 mt-2">El <b>kg a entregar</b> se calcula solo con la paridad y lo que ingresó (podés ajustarlo a mano).</div>
     </div>
     <div class="kpi mb-2" style="border-left:4px solid #047857">
       <div class="font-semibold text-slate-800 mb-2">💳 Condición de pago</div>
@@ -33394,6 +33402,7 @@ function ticketModo(m){
   document.getElementById('tk-lbl-cont').textContent = lblC;
   document.getElementById('tk-lbl-prod').textContent = lblP;
   document.getElementById('tk-lbl-nro').textContent = m==='canje' ? 'N° Ticket entrega' : 'N° Ticket';
+  const lblPes=document.getElementById('tk-lbl-pesada'); if(lblPes) lblPes.textContent = m==='canje' ? '⚖️ Ingreso — pesada del grano que recibe' : '⚖️ Pesada';
   // Producto principal: granos/insumos para ingreso, productos para egreso, granos para canje
   const prodSel = document.getElementById('tk-prod');
   // Mostrar TODOS los productos activos del catálogo (no filtrar por categoría: la soja,
@@ -33428,6 +33437,12 @@ function ticketRecalc(fromNeto){
   const montoEl=document.getElementById('tk-monto');
   // Cotización y descuento son por TONELADA: precio neto $/tn = (cotiz - desc); monto = tn * neto $/tn.
   if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round(((netoFinal/1000)*(cotiz - desc))*100)/100; }
+  // Canje: lo que el cliente puede retirar (kg a entregar) se calcula desde el grano que
+  // ingresa (neto final) y la paridad (kg de producto por cada 100 kg de grano).
+  if((document.getElementById('tk-modo')||{}).value==='canje'){
+    const par=v('tk-canjeporc'); const kgEl=document.getElementById('tk-canjekg');
+    if(kgEl && kgEl.dataset.manual!=='1'){ kgEl.value = par>0 ? Math.round((netoFinal*par/100)*100)/100 : ''; }
+  }
 }
 async function ticketSave(){
   const g=(id)=>(document.getElementById(id)||{}).value;
@@ -33461,7 +33476,7 @@ async function ticketSave(){
     chequeNro: g('tk-chqnro')||null, chequeFechaPago: g('tk-chqfec')||null,
     observaciones: g('tk-obs').trim()||null,
   };
-  if(modo==='canje'){ payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null; payload.canjePorc=gn('tk-canjeporc')||null; payload.canjeKg=gn('tk-canjekg')||null; payload.canjeDepositoId=g('tk-dep')||null; }
+  if(modo==='canje'){ payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null; payload.canjePorc=gn('tk-canjeporc')||null; payload.canjeKg=gn('tk-canjekg')||null; payload.canjeDepositoId=g('tk-canjedep')||g('tk-dep')||null; }
   if(modo!=='canje' && !(netoFinal>0)) return toast('Cargá el neto (kg) de la pesada.','warn');
   if(!payload.productoId && !payload.productoNombre && modo!=='canje') return toast('Elegí o escribí el producto.','warn');
   if(cond==='a_cuenta_kg' && modo!=='canje' && !contId) return toast('Para dejar el saldo "a cuenta en kg" elegí un cliente/proveedor de la lista (la cuenta corriente necesita un contacto registrado).','warn');
