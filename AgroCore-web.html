@@ -3140,6 +3140,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'05/12/2026',
+      titulo:'🎫 v2.498.6 — Carga de ticket: aparecen todos los productos + fecha correcta',
+      desc:'Dos arreglos en Carga de ticket: (1) en <b>“Producto que ingresa”</b> ahora aparecen <b>todos los productos del catálogo</b> para elegir (antes la soja y otros granos no figuraban en la lista aunque estaban cargados). (2) La <b>fecha</b> ya no se guarda con el <b>día anterior</b>: se registra y se muestra el día correcto.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'04/12/2026',
       titulo:'📁 v2.498.5 — Backups: ahora sí guardan en tu carpeta (y crean la subcarpeta)',
       desc:'Arreglado: los backups se iban a <b>Descargas</b> aunque eligieras carpeta, y no creaban la subcarpeta del cliente. El problema era que el permiso de la carpeta se perdía al bajar el archivo del servidor. Ahora el permiso se resuelve <b>antes</b> de generar el backup y la carpeta queda <b>recordada en memoria</b>, así se guarda en la carpeta elegida y crea la <b>subcarpeta de cada cliente</b> si no existe. Funciona en Chrome/Edge/Opera.' },
@@ -22817,7 +22820,7 @@ async function fichaComercialVer(){
   const ticketsBox = _tks.length ? `<div class="kpi mb-3">
       <div class="text-xs font-semibold text-slate-500 mb-1">🎫 Tickets de este contacto (${_tks.length})</div>
       <div class="overflow-x-auto" style="max-height:260px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N°</th><th>Producto</th><th class="text-right">Neto (kg)</th><th>Condición</th></tr></thead><tbody>${_tks.map(t=>`<tr>
-        <td class="whitespace-nowrap">${fmtFecha(t.fecha)}</td><td>${_TKM[t.modo]||t.modo}</td><td>${esc(t.nroTicket||'—')}</td>
+        <td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${_TKM[t.modo]||t.modo}</td><td>${esc(t.nroTicket||'—')}</td>
         <td>${esc(t.productoNombre||'—')}${t.modo==='canje'&&t.canjeProductoNombre?` → ${esc(t.canjeProductoNombre)}`:''}</td>
         <td class="text-right">${_kg(t.kgNetoFinal)}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}</td></tr>`).join('')}</tbody></table></div>
     </div>` : '';
@@ -33108,6 +33111,8 @@ const TK_CALIDAD = [
   ['amohosados','GR amohosados'], ['olorObj','Olor/Com. obj.'],
 ];
 const TK_MODOS = { ingreso:{lbl:'Ingreso (insumos/granos)',ico:'📥',col:'#047857'}, egreso:{lbl:'Egreso (productos)',ico:'📤',col:'#b45309'}, canje:{lbl:'Canje',ico:'🔁',col:'#6d28d9'} };
+// Fecha "solo dia" sin corrimiento de zona horaria: lee la parte YYYY-MM-DD guardada.
+function _tkFecha(x){ if(!x) return '—'; const m=String(x).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})/); return m?`${m[3]}/${m[2]}/${m[1]}`:String(x); }
 pages.cargaTicket = async function(){
   setHeader('Carga de ticket','Ingreso, egreso y canje de la planta — en una sola carga');
   if(!can('stock:read') || !state.usaProduccionIndustrial){ $('#page-body').innerHTML = stubPage('cargaTicket','Carga de ticket'); return; }
@@ -33143,7 +33148,7 @@ function _ticketRender(){
         </tr></thead>
         <tbody class="divide-y divide-slate-200">
           ${rows.map(r=>`<tr class="hover:bg-slate-50">
-            <td class="px-3 py-2 whitespace-nowrap">${r.fecha?new Date(r.fecha).toLocaleDateString('es-AR'):'—'}</td>
+            <td class="px-3 py-2 whitespace-nowrap">${_tkFecha(r.fecha)}</td>
             <td class="px-3 py-2">${badge(r.modo)}</td>
             <td class="px-3 py-2">${esc(r.nroTicket||'—')}${r.nroTicketRetiro?` / ${esc(r.nroTicketRetiro)}`:''}</td>
             <td class="px-3 py-2">${esc(r.contactoNombre||'—')}</td>
@@ -33351,8 +33356,9 @@ function ticketModo(m){
   document.getElementById('tk-lbl-nro').textContent = m==='canje' ? 'N° Ticket entrega' : 'N° Ticket';
   // Producto principal: granos/insumos para ingreso, productos para egreso, granos para canje
   const prodSel = document.getElementById('tk-prod');
-  const cats = m==='egreso' ? null : ['granos','insumos','otros'];
-  prodSel.innerHTML = `<option value="">Elegir…</option>`+_ticketProdOpts(cats);
+  // Mostrar TODOS los productos activos del catálogo (no filtrar por categoría: la soja,
+  // los granos, etc. pueden tener cualquier categoría y antes no aparecían para elegir).
+  prodSel.innerHTML = `<option value="">Elegir…</option>`+_ticketProdOpts(null);
   document.querySelectorAll('.tk-canje,.tk-canje-box').forEach(e=>e.style.display = m==='canje'?'':'none');
   ticketRecalc();
 }
@@ -33442,7 +33448,7 @@ function ticketVer(id){
   const condTxt={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'}[t.condicionPago]||t.condicionPago;
   const body=`<table class="min-w-full text-sm"><tbody>
     ${row('Tipo',(TK_MODOS[t.modo]||{}).lbl||t.modo)}
-    ${row('Fecha', t.fecha?new Date(t.fecha).toLocaleDateString('es-AR'):'')}
+    ${row('Fecha', t.fecha?_tkFecha(t.fecha):'')}
     ${row('N° Ticket', (t.nroTicket||'')+(t.nroTicketRetiro?' / '+t.nroTicketRetiro:''))}
     ${row('Cliente/Proveedor', t.contactoNombre||'')}
     ${row('Producto', t.productoNombre||'')}

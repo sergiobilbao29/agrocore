@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.498.5';
+const AGROCORE_VERSION = '2.498.6';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13167,7 +13167,9 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
   try {
     const d = req.body || {};
     const modo = ['ingreso', 'egreso', 'canje'].includes(d.modo) ? d.modo : 'ingreso';
-    const fecha = d.fecha ? new Date(d.fecha) : new Date();
+    // Fecha "solo dia" al MEDIODIA (convencion del sistema): evita que al mostrarla en
+    // hora local (UTC-3) sobre una medianoche UTC retroceda un dia.
+    const fecha = d.fecha ? new Date(String(d.fecha).slice(0, 10) + 'T12:00:00') : new Date();
     const contactoTipo = d.contactoTipo || (modo === 'ingreso' ? 'proveedor' : 'cliente');
     // Nombre del contacto (para mostrar sin join)
     let contactoNombre = d.contactoNombre || null;
