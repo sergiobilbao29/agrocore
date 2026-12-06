@@ -1101,6 +1101,7 @@ const MODULES = [
   // Fábrica (usaProduccionIndustrial): molienda/canje/granos + ficha 360 del contacto.
   { id:'fabricaCuentas',label:'Cuentas de Fábrica', icon:'🧮', perm:'stock:read',  section:'Fábrica' },
   { id:'canjeGrano',    label:'Canje (grano)',        icon:'🔁', perm:'stock:read',      section:'Fábrica' },
+  { id:'resumenKg',     label:'Resumen de kilos',     icon:'📊', perm:'stock:read',      section:'Fábrica', soloFabrica:true },
 
   // ===== PRODUCCIÓN — herramientas compartidas (campos, campañas, insumos, labores, servicios) =====
   { id:'campos',        label:'Campos y lotes',       icon:'🗺️', perm:'produccion:read', section:'Producción' },
@@ -3140,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'05/12/2026',
+      titulo:'📊 v2.499.2 — Resumen de kilos: histórico total, por mes y por producto',
+      desc:'Nueva pantalla en <b>Fábrica → Resumen de kilos</b> con el <b>histórico total</b> (desde la primera carga hasta hoy): <b>grano ingresado</b>, <b>grano molido</b>, <b>producido</b> y <b>vendido</b>, más el <b>grano y producto disponible</b> (lo que debería haber a la fecha). Tiene un <b>filtro de fecha</b> (desde/hasta, por defecto el último mes) para ver los totales del período, un <b>gráfico mensual</b> de la evolución (ingresado / producido / vendido) y una <b>tabla por producto</b> (ingresado, producido, vendido, egresado y disponible), así ves de un vistazo cuánto entró, cuánto se fabricó, cuánto se vendió y cuánto queda. <br><b>Todo unificado en kilos</b> (para cargar siempre igual): en el <b>Canje</b> la paridad se carga como <b>%</b> (el % del grano ingresado que el cliente puede retirar), y en las <b>compras/ventas</b> de la Carga de ticket el <b>precio va en $/kg</b> y el <b>descuento en %</b> (monto = kg × precio × (1 − descuento%)). Solo en empresas de Fábrica.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'05/12/2026',
       titulo:'🔁 v2.499.1 — Canje más claro: lo que ingresa y lo que egresa, con la paridad en el ingreso',
       desc:'Rediseñamos el <b>Canje</b> de la Carga de ticket para que se cargue igual que un ingreso y un egreso, todo junto en un solo ticket: arriba la <b>pesada del grano que ingresa</b> (lo que entrega el cliente) y abajo el <b>producto que egresa</b> (lo que retira). La <b>paridad va en el ingreso</b> (kg de producto por cada 100 kg de grano): según cuánto entrega el cliente, el sistema <b>calcula solo los kg que puede retirar</b> (se puede ajustar a mano). El egreso tiene su propio <b>depósito de salida</b>. <br><b>¿Dónde veo el historial?</b> Todo lo que entra y sale queda en <b>Stock y depósitos → Movimientos de stock</b> (buscá por <b>TICKET-</b> o por producto); y en la <b>Ficha</b> del cliente/proveedor ves sus movimientos. La pantalla <b>Carga de ticket</b> también lista todos los tickets cargados.' },
@@ -33156,6 +33160,102 @@ const TK_CALIDAD = [
 const TK_MODOS = { ingreso:{lbl:'Ingreso (insumos/granos)',ico:'📥',col:'#047857'}, egreso:{lbl:'Egreso (productos)',ico:'📤',col:'#b45309'}, canje:{lbl:'Canje',ico:'🔁',col:'#6d28d9'} };
 // Fecha "solo dia" sin corrimiento de zona horaria: lee la parte YYYY-MM-DD guardada.
 function _tkFecha(x){ if(!x) return '—'; const m=String(x).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})/); return m?`${m[3]}/${m[2]}/${m[1]}`:String(x); }
+// Formatea kilos con separador de miles es-AR.
+function _kg(n){ return (Number(n)||0).toLocaleString('es-AR',{maximumFractionDigits:0})+' kg'; }
+function _mesLbl(ym){ const m=String(ym).match(/^(\d{4})-(\d{2})$/); if(!m) return ym; const MM=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']; return MM[Number(m[2])-1]+' '+m[1]; }
+// 📊 Resumen de kilos: histórico total + del período, mensual y por producto.
+pages.resumenKg = async function(){
+  const body = $('#page-body');
+  // Filtro: por defecto el último mes (últimos ~30 días). Editable.
+  if(!state._resumenKgFiltro){
+    const hoy=new Date(); const d0=new Date(hoy.getTime()-30*86400000);
+    state._resumenKgFiltro = { desde: d0.toISOString().slice(0,10), hasta: hoy.toISOString().slice(0,10) };
+  }
+  const f = state._resumenKgFiltro;
+  body.innerHTML = `<div class="text-slate-500 text-sm py-8 text-center">Cargando resumen…</div>`;
+  let d;
+  try{ const r = await api(`/api/fabrica/resumen-kg?desde=${encodeURIComponent(f.desde)}&hasta=${encodeURIComponent(f.hasta)}`); d = r.data||{}; }
+  catch(e){ body.innerHTML = `<div class="text-red-600 py-6">${esc(e.message)}</div>`; return; }
+  const H=d.totalesHistorico||{}, P=d.totalesPeriodo||{}, DISP=d.disponible||{};
+  const card=(ico,lbl,val,cls)=>`<div class="kpi"><div class="text-xs text-slate-500">${ico} ${lbl}</div><div class="text-2xl font-bold ${cls||'text-slate-800'}">${_kg(val)}</div></div>`;
+  const meses=(d.porMes||[]);
+  const prods=(d.porProducto||[]);
+  const filas = prods.length ? prods.map(p=>`<tr class="border-b">
+      <td class="px-3 py-2">${esc(p.nombre)}</td>
+      <td class="px-3 py-2"><span class="badge ${p.rol==='Materia prima'?'badge-amber':(p.rol==='Producto final'?'badge-green':'badge-gray')} text-[10px]">${esc(p.rol)}</span></td>
+      <td class="px-3 py-2 text-right">${_kg(p.ingresado)}</td>
+      <td class="px-3 py-2 text-right">${_kg(p.producido)}</td>
+      <td class="px-3 py-2 text-right">${_kg(p.vendido)}</td>
+      <td class="px-3 py-2 text-right">${_kg(p.egresado)}</td>
+      <td class="px-3 py-2 text-right font-semibold ${p.disponible<0?'text-red-600':'text-slate-800'}">${_kg(p.disponible)}</td>
+    </tr>`).join('') : `<tr><td colspan="7" class="text-center text-slate-400 py-6">Todavía no hay movimientos cargados.</td></tr>`;
+  body.innerHTML = `
+    <div class="flex items-end justify-between flex-wrap gap-3 mb-3">
+      <div>
+        <div class="text-lg font-semibold text-slate-800">📊 Resumen de kilos</div>
+        <div class="text-xs text-slate-500">Histórico total (desde la primera carga) y del período elegido. Los números salen de los movimientos de stock.</div>
+      </div>
+      <div class="flex items-end gap-2">
+        <div><label class="label text-xs">Desde</label><input id="rk-desde" type="date" class="input text-sm" value="${esc(f.desde)}"/></div>
+        <div><label class="label text-xs">Hasta</label><input id="rk-hasta" type="date" class="input text-sm" value="${esc(f.hasta)}"/></div>
+        <button class="btn btn-primary text-sm" onclick="state._resumenKgFiltro={desde:document.getElementById('rk-desde').value,hasta:document.getElementById('rk-hasta').value};pages.resumenKg()">Aplicar</button>
+      </div>
+    </div>
+
+    <div class="text-sm font-semibold text-slate-700 mb-1">🗓️ Total histórico</div>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+      ${card('📥','Grano ingresado',H.granoIngresado,'text-emerald-700')}
+      ${card('⚙️','Grano molido',H.molido,'text-amber-700')}
+      ${card('🏭','Producido',H.producido,'text-violet-700')}
+      ${card('📤','Vendido',H.vendido,'text-blue-700')}
+      ${card('🌾','Grano disponible',DISP.granoKg,'text-slate-800')}
+      ${card('📦','Producto disponible',DISP.productoKg,'text-slate-800')}
+    </div>
+
+    <div class="text-sm font-semibold text-slate-700 mb-1">📅 En el período (${_tkFecha(f.desde)} a ${_tkFecha(f.hasta)})</div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+      ${card('📥','Grano ingresado',P.granoIngresado,'text-emerald-700')}
+      ${card('⚙️','Grano molido',P.molido,'text-amber-700')}
+      ${card('🏭','Producido',P.producido,'text-violet-700')}
+      ${card('📤','Vendido',P.vendido,'text-blue-700')}
+    </div>
+
+    <div class="kpi mb-4">
+      <div class="font-semibold text-slate-800 mb-2">📈 Evolución mensual (histórico)</div>
+      <div style="position:relative;height:300px">${meses.length?'<canvas id="chart-rk"></canvas>':'<div class="text-slate-400 text-sm text-center pt-20">Sin datos para graficar</div>'}</div>
+    </div>
+
+    <div class="kpi">
+      <div class="font-semibold text-slate-800 mb-2">📋 Por producto (histórico)</div>
+      <div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr class="text-left text-slate-500 border-b">
+          <th class="px-3 py-2">Producto</th><th class="px-3 py-2">Rol</th>
+          <th class="px-3 py-2 text-right">Ingresado</th><th class="px-3 py-2 text-right">Producido</th>
+          <th class="px-3 py-2 text-right">Vendido</th><th class="px-3 py-2 text-right">Egresado</th>
+          <th class="px-3 py-2 text-right">Disponible</th>
+        </tr></thead>
+        <tbody>${filas}</tbody>
+      </table></div>
+      <div class="text-[11px] text-slate-400 mt-2">“Disponible” = lo que entró menos lo que salió (lo que debería haber a la fecha). Para granos es materia prima; para productos, lo fabricado y no vendido.</div>
+    </div>`;
+  // Gráfico mensual
+  if(window.Chart && meses.length){
+    try{ if(typeof destroyCharts==='function') destroyCharts(); }catch(_){}
+    const ctx=document.getElementById('chart-rk'); if(ctx){
+      state.charts = state.charts||{};
+      state.charts.rk = new Chart(ctx.getContext('2d'), {
+        type:'bar',
+        data:{ labels: meses.map(m=>_mesLbl(m.mes)), datasets:[
+          { label:'Grano ingresado', backgroundColor:'#059669', data: meses.map(m=>m.granoIngresado) },
+          { label:'Producido', backgroundColor:'#7c3aed', data: meses.map(m=>m.producido) },
+          { label:'Vendido', backgroundColor:'#2563eb', data: meses.map(m=>m.vendido) },
+        ]},
+        options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' } },
+          scales:{ y:{ beginAtZero:true, ticks:{ callback:v=>Number(v).toLocaleString('es-AR')+' kg' } } } }
+      });
+    }
+  }
+};
 pages.cargaTicket = async function(){
   setHeader('Carga de ticket','Ingreso, egreso y canje de la planta — en una sola carga');
   if(!can('stock:read') || !state.usaProduccionIndustrial){ $('#page-body').innerHTML = stubPage('cargaTicket','Carga de ticket'); return; }
@@ -33280,8 +33380,8 @@ function ticketForm(pre){
       </div>
       <div class="text-sm text-slate-600 mt-2">Neto final (después de merma): <b id="tk-netofinal">0</b> kg</div>
       <div class="tk-canje grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2" style="display:none">
-        <div><label class="label text-xs">Paridad (kg producto por cada 100 kg de grano)</label><input id="tk-canjeporc" type="number" step="0.01" class="input" placeholder="ej. 80" oninput="ticketRecalc()"/></div>
-        <div class="flex items-end text-xs text-violet-700">Según lo que ingresa el cliente se calcula lo que puede retirar.</div>
+        <div><label class="label text-xs">Paridad (%)</label><input id="tk-canjeporc" type="number" step="0.01" class="input" placeholder="ej. 80" oninput="ticketRecalc()"/></div>
+        <div class="flex items-end text-xs text-violet-700">Es el % del grano ingresado que el cliente puede retirar en producto (ej. 80% de 10.000 kg = 8.000 kg).</div>
       </div>
     </div>
     <details class="kpi mb-3"><summary class="font-semibold text-slate-800 cursor-pointer">🌾 Calidad de granos (opcional)</summary>
@@ -33307,8 +33407,8 @@ function ticketForm(pre){
             <option value="30">30 días</option>
           </select>
         </div>
-        <div class="tk-pesos" style="display:none"><label class="label text-xs">Cotización ($/tn)</label><input id="tk-cotiz" type="number" step="0.01" class="input" oninput="ticketRecalc()"/></div>
-        <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento ($/tn)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">Precio ($/kg)</label><input id="tk-cotiz" type="number" step="0.0001" class="input" oninput="ticketRecalc()"/></div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento (%)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
       </div>
       <div class="tk-contado grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2" style="display:none">
         <div><label class="label text-xs">Método</label>
@@ -33435,8 +33535,8 @@ function ticketRecalc(fromNeto){
   const nf=document.getElementById('tk-netofinal'); if(nf) nf.textContent = netoFinal.toLocaleString('es-AR');
   const cotiz=v('tk-cotiz'), desc=v('tk-desc');
   const montoEl=document.getElementById('tk-monto');
-  // Cotización y descuento son por TONELADA: precio neto $/tn = (cotiz - desc); monto = tn * neto $/tn.
-  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round(((netoFinal/1000)*(cotiz - desc))*100)/100; }
+  // Precio en $/KG y descuento en %: precio neto $/kg = precio*(1 - desc%/100); monto = neto final (kg) * precio neto.
+  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round((netoFinal * cotiz * (1 - desc/100))*100)/100; }
   // Canje: lo que el cliente puede retirar (kg a entregar) se calcula desde el grano que
   // ingresa (neto final) y la paridad (kg de producto por cada 100 kg de grano).
   if((document.getElementById('tk-modo')||{}).value==='canje'){
@@ -33514,8 +33614,8 @@ function ticketVer(id){
     ${row('Neto final', `${(Number(t.kgNetoFinal||0)).toLocaleString('es-AR')} kg`)}
     ${row('Calidad', cal)}
     ${row('Condición', condTxt)}
-    ${row('Cotización', t.cotizacion?fmt$(t.cotizacion)+'/tn':'')}
-    ${row('Descuento', t.descuento?fmt$(t.descuento):'')}
+    ${row('Precio', t.cotizacion?fmt$(t.cotizacion)+'/kg':'')}
+    ${row('Descuento', t.descuento?`${t.descuento}%`:'')}
     ${row('Monto', t.montoPesos?fmt$(t.montoPesos):'')}
     ${row('Método', t.metodoPago||'')}
     ${row('Observaciones', t.observaciones||'')}

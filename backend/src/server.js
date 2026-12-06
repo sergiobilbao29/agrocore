@@ -106,7 +106,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.1';
+const AGROCORE_VERSION = '2.499.2';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13154,6 +13154,78 @@ function _ticketGranoCod(nombre) {
   if (/MAN[IÍ]|MANI/.test(n)) return 'MANI';
   return 'SOJA';
 }
+// Resumen / tablero de kilos de fabrica: totales historicos (desde la primera carga)
+// y del periodo (filtro desde/hasta), con desglose mensual y por producto. Arma los
+// numeros desde los movimientos de stock (la fuente real de lo que entra y sale).
+//   - Grano ingresado: ingresos de materia prima (tickets ingreso/canje, compras), sin molienda.
+//   - Molido (grano consumido): egresos con motivo 'molienda'.
+//   - Producido: ingresos con motivo 'molienda' (coproductos).
+//   - Vendido: egresos de producto final (ventas, canje entregado), sin molienda.
+//   - Disponible: existencia actual (ingresos - egresos) por producto, grano vs producto.
+app.get('/api/fabrica/resumen-kg', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const prods = await prisma.producto.findMany({ where: { companyId: req.companyId }, select: { id: true, nombre: true, rolFabrica: true, seConsumeEnProduccion: true, seObtieneEnProduccion: true } });
+    const pmap = {};
+    prods.forEach(p => { pmap[p.id] = {
+      nombre: p.nombre || '(sin nombre)',
+      mp: p.seConsumeEnProduccion === true || p.rolFabrica === 'materia_prima',
+      pf: p.seObtieneEnProduccion === true || p.rolFabrica === 'producto_final',
+    }; });
+    const movs = await prisma.movimiento.findMany({ where: { companyId: req.companyId }, select: { tipo: true, motivo: true, cantidad: true, fecha: true, productoId: true } });
+    const desde = req.query.desde ? new Date(String(req.query.desde) + 'T00:00:00') : null;
+    const hasta = req.query.hasta ? new Date(String(req.query.hasta) + 'T23:59:59') : null;
+    const blank = () => ({ granoIngresado: 0, molido: 0, producido: 0, vendido: 0 });
+    const hist = blank(), per = blank();
+    const porMes = {}; // 'YYYY-MM' -> {granoIngresado, producido, vendido}
+    const porProd = {}; // productoId -> {nombre, rol, ingresado, egresado, producido, vendido, disponible}
+    let dispGrano = 0, dispProducto = 0;
+    for (const m of movs) {
+      const kg = Number(m.cantidad) || 0; if (!kg) continue;
+      const p = pmap[m.productoId] || { nombre: '(otro)', mp: false, pf: false };
+      const esMol = (m.motivo || '').toLowerCase() === 'molienda';
+      const ing = m.tipo === 'ingreso', egr = m.tipo === 'egreso';
+      // Clasificacion de la metrica
+      let metric = null;
+      if (ing && !esMol && p.mp) metric = 'granoIngresado';
+      else if (egr && esMol) metric = 'molido';
+      else if (ing && esMol) metric = 'producido';
+      else if (egr && !esMol && p.pf) metric = 'vendido';
+      // Disponible (todos los movimientos, por rol)
+      if (ing) { if (p.mp) dispGrano += kg; if (p.pf) dispProducto += kg; }
+      if (egr) { if (p.mp) dispGrano -= kg; if (p.pf) dispProducto -= kg; }
+      // Por producto (historico)
+      const pp = porProd[m.productoId] || (porProd[m.productoId] = { nombre: p.nombre, rol: p.mp ? 'Materia prima' : (p.pf ? 'Producto final' : 'Otro'), ingresado: 0, egresado: 0, producido: 0, vendido: 0, disponible: 0 });
+      if (ing) pp.ingresado += kg; if (egr) pp.egresado += kg;
+      if (metric === 'producido') pp.producido += kg;
+      if (metric === 'vendido') pp.vendido += kg;
+      pp.disponible += ing ? kg : -kg;
+      if (metric) {
+        hist[metric] += kg;
+        const f = m.fecha ? new Date(m.fecha) : null;
+        const inPer = f && (!desde || f >= desde) && (!hasta || f <= hasta);
+        if (inPer) per[metric] += kg;
+        if (f && (metric === 'granoIngresado' || metric === 'producido' || metric === 'vendido')) {
+          const mk = f.getUTCFullYear() + '-' + String(f.getUTCMonth() + 1).padStart(2, '0');
+          const mm = porMes[mk] || (porMes[mk] = { mes: mk, granoIngresado: 0, producido: 0, vendido: 0 });
+          mm[metric] += kg;
+        }
+      }
+    }
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    for (const k in hist) hist[k] = r2(hist[k]);
+    for (const k in per) per[k] = r2(per[k]);
+    const mesesArr = Object.values(porMes).sort((a, b) => a.mes.localeCompare(b.mes)).map(x => ({ mes: x.mes, granoIngresado: r2(x.granoIngresado), producido: r2(x.producido), vendido: r2(x.vendido) }));
+    const prodArr = Object.values(porProd).map(x => ({ nombre: x.nombre, rol: x.rol, ingresado: r2(x.ingresado), egresado: r2(x.egresado), producido: r2(x.producido), vendido: r2(x.vendido), disponible: r2(x.disponible) })).sort((a, b) => b.ingresado - a.ingresado || (a.nombre || '').localeCompare(b.nombre || ''));
+    res.json({ ok: true, data: {
+      periodo: { desde: req.query.desde || null, hasta: req.query.hasta || null },
+      totalesHistorico: hist,
+      totalesPeriodo: per,
+      porMes: mesesArr,
+      porProducto: prodArr,
+      disponible: { granoKg: r2(dispGrano), productoKg: r2(dispProducto) },
+    } });
+  } catch (e) { next(e); }
+});
 app.get('/api/tickets', requireCompany, async (req, res, next) => {
   try {
     const where = { companyId: req.companyId };
@@ -13196,7 +13268,8 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
     const cotizacion = Number(d.cotizacion) || 0;
     const descuento = Number(d.descuento) || 0;
     // Cotización y descuento son por TONELADA: monto = (kg/1000) * (cotiz - descuento).
-    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2((kgNetoFinal / 1000) * (cotizacion - descuento));
+    // Precio en $/KG y descuento en %: monto = neto final (kg) * precio * (1 - desc%/100).
+    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion * (1 - descuento / 100));
     const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
     const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
     // Canje
