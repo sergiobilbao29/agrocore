@@ -1094,6 +1094,7 @@ model Cheque {
   enPoderDe     String?    // físicos: en poder de quién está (caja oficina, Luciano, Lucas, Flor...)
   cuentaBancoId String?    // cuenta bancaria donde se deposito/acredito (recordada al depositar)
   estado        String     @default("en_cartera") // en_cartera, depositado, cobrado, endosado, rechazado, transferido
+  etiquetaDeuda String?    // clasificación manual: 'normal' | 'deuda_compartida' | 'deuda_vieja' (para filtrar)
   observaciones String?
   // Transferencia de cheque entre empresas del mismo grupo economico (sin deuda intercompany).
   transferRef       String?  // ref compartida entre el cheque origen y su copia en la otra empresa

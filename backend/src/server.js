@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.5';
+const AGROCORE_VERSION = '2.499.6';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -8363,6 +8363,7 @@ mountCrud({
     fechaEndoso: zFecha.nullable().optional(),
     enPoderDe: z.string().nullable().optional(),
     estado: z.string().optional(),
+    etiquetaDeuda: z.string().nullable().optional(),  // 'normal' | 'deuda_compartida' | 'deuda_vieja'
     observaciones: z.string().nullable().optional(),
   }),
   orderBy: { fechaPago: 'asc' },
@@ -13303,8 +13304,8 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
       } });
       const ref = 'TICKET-' + t.id;
       const nom = contactoNombre ? (' · ' + contactoNombre) : '';
-      // 3) Movimientos de stock
-      if (productoId) {
+      // 3) Movimientos de stock. "Ya estaba en stock" (carga histórica): no mover stock.
+      if (productoId && !d.yaEnStock) {
         if (modo === 'ingreso' || modo === 'canje') {
           await tx.movimiento.create({ data: { companyId: req.companyId, productoId, fecha, tipo: 'ingreso', motivo: modo === 'canje' ? 'canje' : 'compra', cantidad: kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket ' + modo + nom, userId: req.user?.id || null } });
         }
@@ -13313,7 +13314,7 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
         }
       }
       // Canje: además de recibir el grano, la planta ENTREGA un producto (expeller/aceite)
-      if (modo === 'canje' && canjeProductoId && canjeKg > 0) {
+      if (modo === 'canje' && canjeProductoId && canjeKg > 0 && !d.yaEnStock) {
         await tx.movimiento.create({ data: { companyId: req.companyId, productoId: canjeProductoId, fecha, tipo: 'egreso', motivo: 'canje', cantidad: canjeKg, depositoId: d.canjeDepositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket canje: entrega' + nom, userId: req.user?.id || null } });
       }
       // NOTA (criterio de Victoria): el canje se lleva SIEMPRE en kilos de PRODUCTO
@@ -13323,8 +13324,9 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
       // a partir de los propios tickets de canje (grano entregado × paridad − retirado).
       // La cuenta en SOJA queda reservada para los proveedores que SOLO entregan grano
       // (ingreso a cuenta en kg), que se maneja por su cuenta de grano / cta cte, aparte.
-      // 4) Cuenta corriente / cobro-pago (el canje se salda en producto; no genera cta cte)
-      if (modo !== 'canje') {
+      // 4) Cuenta corriente / cobro-pago (el canje se salda en producto; no genera cta cte).
+      // "Ya estaba pago" (carga histórica): no generar deuda ni cobro (ya se registró antes).
+      if (modo !== 'canje' && !d.yaPagado) {
         const synthFactura = { id: t.id, fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: montoPesos };
         if (condicionPago === 'a_cuenta_kg') {
           // Saldo EN KILOS de grano (moneda = código de grano). Sin vencimiento (cuenta abierta).
@@ -27151,7 +27153,9 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
         ctaCteId: z.string().min(1),
         importeAplicado: z.number().positive(),
       })).optional().default([]),
-      metodo: z.enum(['efectivo', 'cheque', 'transferencia', 'intercompany', 'cereal', 'producto', 'externo', 'tarjeta']),
+      // 'ajuste' = saldar la deuda SIN movimiento de caja/banco/cheque (ya se pagó por otro
+      // lado, ej. una factura/ticket viejo cuyo pago ya se registró o se llevó en Excel).
+      metodo: z.enum(['efectivo', 'cheque', 'transferencia', 'intercompany', 'cereal', 'producto', 'externo', 'tarjeta', 'ajuste']),
       monto: z.number().nonnegative(),   // 0 = solo vinculación (NC cubre todo, sin plata)
       fecha: zFecha,
       cajaOrigen: z.string().nullable().optional(),
@@ -27485,6 +27489,10 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
             observaciones: `Pago en especie a ${prov.razonSocial}: ${cant} x ${prodEsp.nombre}${d.observaciones ? ' · ' + d.observaciones : ''}`,
             userId: req.user?.id || null,
           }});
+        } else if (m === 'ajuste') {
+          // Ya pagado por otro lado: no se crea ningún movimiento de caja/banco/cheque.
+          // La deuda ya se canceló arriba (contra-asiento "Pago de..." en la cta cte).
+          return;
         } else { throw new Error('Método no soportado en pago dividido: ' + m); }
       };
       if (d.monto > 0.01) {
@@ -27624,7 +27632,7 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
 // Con varios medios (d.pagos) junta los distintos: ej. "efectivo + cheque".
 function _medioResumenDe(d) {
   const legs = (Array.isArray(d.pagos) && d.pagos.length) ? d.pagos : [{ metodo: d.metodo }];
-  const norm = (m) => (m === 'cheque_nuevo' ? 'cheque' : (m || 'efectivo'));
+  const norm = (m) => (m === 'cheque_nuevo' ? 'cheque' : (m === 'ajuste' ? 'ajuste (ya pagado)' : (m || 'efectivo')));
   const distintos = [...new Set(legs.map(l => norm(l.metodo)))];
   return distintos.join(' + ');
 }
@@ -27644,7 +27652,9 @@ app.post('/api/cobros-clientes', requireCompany, requirePermission('finanzas:cre
         ctaCteId: z.string().min(1),
         importeAplicado: z.number().positive(),
       })).optional().default([]),
-      metodo: z.enum(['efectivo', 'cheque', 'transferencia', 'externo', 'tarjeta', 'intercompany']),
+      // 'ajuste' = saldar la deuda SIN movimiento de caja/banco/cheque (ya se cobró por otro
+      // lado, ej. un ticket viejo cuyo pago ya se registró, o una factura ya cobrada aparte).
+      metodo: z.enum(['efectivo', 'cheque', 'transferencia', 'externo', 'tarjeta', 'intercompany', 'ajuste']),
       monto: z.number().nonnegative(),   // 0 = solo vinculación (NC cubre todo)
       fecha: zFecha,
       cajaDestino: z.string().nullable().optional(),
@@ -27952,6 +27962,10 @@ app.post('/api/cobros-clientes', requireCompany, requirePermission('finanzas:cre
             observaciones: `Cobro en especie de ${cli.razonSocial}: ${cant} x ${prodEsp.nombre}${d.observaciones ? ' · ' + d.observaciones : ''}`,
             userId: req.user?.id || null,
           }});
+        } else if (m === 'ajuste') {
+          // Ya pagado por otro lado: no se crea ningún movimiento de caja/banco/cheque.
+          // La deuda ya se canceló arriba (contra-asiento "Cobro de..." en la cta cte).
+          return;
         } else { throw new Error('Método no soportado en cobro dividido: ' + m); }
       };
       if (d.monto > 0.01) {

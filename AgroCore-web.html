@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'07/12/2026',
+      titulo:'🕓 v2.499.6 — Tickets viejos sin duplicar + clasificación de cheques',
+      desc:'Dos cosas para la carga de cosas viejas y evitar duplicados. <b>(1) Carga histórica en el ticket:</b> al cargar un ticket viejo ahora podés tildar <b>“Ya estaba pago”</b> (no genera cobro ni deuda, porque el pago ya se registró antes) y/o <b>“Ya estaba en stock”</b> (no mueve stock). Así se pueden cargar tickets atrasados sin que se dupliquen los cheques ni el stock. <b>(2) Clasificación de cheques:</b> cada cheque se puede marcar como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b>, y la lista de Cheques tiene un <b>filtro</b> por esa clasificación (y una columna que se puede mostrar). Pensado para dejar de llevar ese control en Excel. <b>(3) “Ya pagado / Ajuste” en cobros y pagos:</b> tanto en <b>Cobrar de cliente</b> como en <b>Pagar a proveedor</b> hay un nuevo método <b>“✅ Ya pagado / Ajuste (no mueve caja ni banco)”</b> para <b>saldar una deuda ya cargada</b> (ej. un ticket viejo o una factura que ya se cobró/pagó por otro lado y se vinculó con sus cheques) <b>sin</b> generar un movimiento nuevo ni duplicar cheques. Tildás la/s factura/s o ticket/s, elegís ese método y la deuda deja de figurar como pendiente.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'07/12/2026',
       titulo:'🏦 v2.499.5 — Importar resumen bancario: Banco del Sol y Banco Nación',
       desc:'Dos arreglos al <b>importar el resumen del banco (PDF)</b>. <b>(1) Banco del Sol</b> (y otros bancos que usan formato con coma de miles y punto decimal, ej. 6,676,226.08): los importes salían mal (6.67, 30, etc.) y <b>todos en positivo</b>. Ahora se leen con el <b>valor correcto</b> y con el <b>signo correcto</b> (débito = negativo, crédito = positivo), deduciéndolo de la variación del saldo cuando el banco usa columnas Débito/Crédito separadas. <b>(2) Banco Nación:</b> algunos PDFs daban el error <i>“Illegal character”</i> y no se podían leer; ahora, si una página del PDF viene con un objeto dañado, se saltea esa página y se lee el resto igual. También se descartan las filas de encabezado (saldo inicial / al cierre) que antes se colaban como un movimiento.' },
@@ -20711,7 +20714,7 @@ pages.cheques = async function() {
   try { state.cache.chequeEstados = (await api('/api/cheque-estados')).data || []; } catch { state.cache.chequeEstados = state.cache.chequeEstados || []; }
 
   // Por defecto mostramos los cheques EN CARTERA y sin orden fijo (se ordena por columna).
-  state.chequeFilter = Object.assign({ estado:'en_cartera', sortCol:null, sortDir:'asc', tipo:'', formato:'', banco:'', cuenta:'', numero:'' }, state.chequeFilter||{});
+  state.chequeFilter = Object.assign({ estado:'en_cartera', sortCol:null, sortDir:'asc', tipo:'', formato:'', banco:'', cuenta:'', numero:'', etiqueta:'' }, state.chequeFilter||{});
   const total = rows.reduce((a,c)=>a+Number(c.monto||0),0);
   // Disponibles = cheques en cartera (recibidos, listos para usar)
   const enCartera = rows.filter(c => (c.estado||'').toLowerCase() === 'en_cartera');
@@ -20736,6 +20739,7 @@ pages.cheques = async function() {
     { key:'cuitTitular', label:'CUIT titular', sort:c=>(c.cuitTitular||''), render:c=>esc(c.cuitTitular||'—') },
     { key:'monto', label:'Monto', align:'text-right', sort:c=>Number(c.monto||0), render:c=>`<span class="font-bold">${fmt$(c.monto)}</span>` },
     { key:'estado', label:'Estado', sort:c=>(c.estado||'').toLowerCase(), render:c=>chequeBadge(c.estado) },
+    { key:'etiquetaDeuda', label:'Clasificación', defHidden:true, sort:c=>(c.etiquetaDeuda||''), render:c=> c.etiquetaDeuda==='deuda_compartida'?'<span class="badge badge-blue text-[10px]">Deuda compartida</span>':(c.etiquetaDeuda==='deuda_vieja'?'<span class="badge badge-amber text-[10px]">Deuda vieja</span>':'<span class="text-slate-400 text-xs">Normal</span>') },
     { key:'observaciones', label:'Observaciones', sort:c=>(c.observaciones||'').toLowerCase(), render:c=>`<span class="text-xs text-slate-500">${esc(c.observaciones||'—')}</span>` },
   ];
   state._colDefs = state._colDefs || {};
@@ -20750,6 +20754,7 @@ pages.cheques = async function() {
       if (f.banco  && (c.banco||'') !== f.banco) return false;
       if (f.cuenta && (c.cuenta||'') !== f.cuenta) return false;
       if (f.numero && !((c.nroCheque||'').toLowerCase().includes(f.numero.toLowerCase()))) return false;
+      if (f.etiqueta && ((c.etiquetaDeuda||'normal') !== f.etiqueta)) return false;
       return true;
     });
     const cols = colVisibles('cheques', chequeCols);
@@ -20831,6 +20836,15 @@ pages.cheques = async function() {
             ${cuentasUnicas.map(b=>`<option value="${esc(b)}" ${b===state.chequeFilter.cuenta?'selected':''}>${esc(b)}</option>`).join('')}
           </select>
         </div>
+        <div class="md:col-span-2">
+          <label class="label">Clasificación</label>
+          <select id="chq-fetiq" class="input">
+            <option value="">Todas</option>
+            <option value="normal" ${state.chequeFilter.etiqueta==='normal'?'selected':''}>Normal</option>
+            <option value="deuda_compartida" ${state.chequeFilter.etiqueta==='deuda_compartida'?'selected':''}>Deuda compartida</option>
+            <option value="deuda_vieja" ${state.chequeFilter.etiqueta==='deuda_vieja'?'selected':''}>Deuda vieja</option>
+          </select>
+        </div>
         <div class="md:col-span-3">
           <label class="label">Nº de cheque</label>
           <input id="chq-fnum" class="input" value="${esc(state.chequeFilter.numero||'')}" placeholder="Buscar Nº..."/>
@@ -20858,6 +20872,7 @@ pages.cheques = async function() {
   $('#chq-fbanco').onchange  = e => { state.chequeFilter.banco = e.target.value; render(); };
   $('#chq-fcuenta').onchange = e => { state.chequeFilter.cuenta = e.target.value; render(); };
   $('#chq-fnum').oninput     = e => { state.chequeFilter.numero = e.target.value; render(); };
+  $('#chq-fetiq') && ($('#chq-fetiq').onchange = e => { state.chequeFilter.etiqueta = e.target.value; render(); });
   render();
 };
 // Atajo: filtrar solo los cheques en cartera (disponibles para usar).
@@ -21203,6 +21218,14 @@ async function chqForm(id=null, prefill=null) {
           <input id="f-poder" class="input" list="f-poder-list" value="${esc(it.enPoderDe||'')}" placeholder="Caja oficina, Luciano, Lucas, Flor..."/>
           <datalist id="f-poder-list">${chqPoderOpciones().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
         </div>
+        <div><label class="label">Clasificación (para filtrar)</label>
+          <select id="f-etiq" class="input">
+            <option value="" ${!it.etiquetaDeuda||it.etiquetaDeuda==='normal'?'selected':''}>Normal</option>
+            <option value="deuda_compartida" ${it.etiquetaDeuda==='deuda_compartida'?'selected':''}>Deuda compartida</option>
+            <option value="deuda_vieja" ${it.etiquetaDeuda==='deuda_vieja'?'selected':''}>Deuda vieja</option>
+          </select>
+          <div class="text-[10px] text-slate-400 mt-1">Marcá si el cheque se recibió por deuda compartida o por deuda vieja; después podés filtrar por esto en la lista.</div>
+        </div>
         <div class="col-span-2"><label class="label">Observaciones</label><textarea id="f-obs" class="input" rows="2" placeholder="Ej: tener cuidado, confirmar fondos...">${esc(it.observaciones||'')}</textarea></div>
       </div>`,
     footer: `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
@@ -21242,6 +21265,7 @@ async function chqSave(id) {
     fechaRecepcion: $('#f-frec').value ? new Date($('#f-frec').value).toISOString() : null,
     fechaEndoso: $('#f-fendo')?.value ? new Date($('#f-fendo').value).toISOString() : null,
     enPoderDe: $('#f-poder').value.trim()||null,
+    etiquetaDeuda: $('#f-etiq')?.value || null,
     observaciones: $('#f-obs').value.trim()||null,
   };
   if (!data.nroCheque || !data.monto) return toast('Nº y monto requeridos','warn');
@@ -23859,6 +23883,7 @@ async function pagoCobroAbrir(modo /* 'pago' | 'cobro' */, opts = {}) {
             ${TARJETA_OPT}
             ${esPago ? `<option value="cereal">🌾 Entrega de cereal (canje)</option>` : ''}
             ${esPago ? `<option value="producto">📦 Pago con producto (en especie)</option>` : ''}
+            <option value="ajuste">✅ Ya ${esPago?'pagado':'pagado'} / Ajuste (no mueve caja ni banco)</option>
             ${(state.user?.companies || []).length > 1 ? `<option value="intercompany">🔄 Intercompany (recursos de otra firma)</option>` : ''}
           </select>
           <label class="flex items-center gap-1 text-[11px] text-slate-600 mt-1 cursor-pointer"><input id="pc-dividir" type="checkbox" onchange="pagoDividirToggle('${modo}')"/> ➕ ${esPago?'Pagar':'Cobrar'} con varios medios (dividir: efectivo + cheques + transferencia…)</label>
@@ -24418,7 +24443,9 @@ function pagoCobroMetodoCambio(modo) {
   const esPago = modo === 'pago';
   const metodo = document.getElementById('pc-metodo').value;
   const cont = document.getElementById('pc-metodo-detalle');
-  if (metodo === 'efectivo') {
+  if (metodo === 'ajuste') {
+    cont.innerHTML = `<div class="p-2 rounded bg-slate-50 border border-slate-200 text-xs text-slate-600">✅ <b>Ya pagado / Ajuste:</b> salda la deuda <b>sin</b> generar movimiento de caja, banco ni cheque. Usalo cuando la deuda ya se cobró por otro lado (ej. un ticket viejo cuyo pago ya se registró, o una factura ya cobrada aparte) y solo querés que deje de figurar como pendiente.</div>`;
+  } else if (metodo === 'efectivo') {
     const cajas = efectivoCajasReales();
     if (cajas.length) {
       cont.innerHTML = `<label class="label">${state.cajaPorTenedor ? 'Tenedor (quién tiene la plata)' : (esPago ? 'Caja de la que sale el efectivo' : 'Caja donde ingresa el efectivo')} *</label>
@@ -33428,6 +33455,14 @@ function ticketForm(pre){
       </div>
       <div class="text-xs text-slate-500 mt-2">El <b>kg a entregar</b> se calcula solo con la paridad y lo que ingresó (podés ajustarlo a mano).</div>
     </div>
+    <div class="kpi mb-2" style="border-left:4px solid #64748b">
+      <div class="text-xs font-semibold text-slate-500 mb-1">🕓 Carga histórica (opcional)</div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
+        <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" id="tk-yapago" onchange="ticketCond()"/> <b>Ya estaba pago</b> — no registrar cobro ni deuda (el pago ya se cargó antes)</label>
+        <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" id="tk-yastock"/> <b>Ya estaba en stock</b> — no mover stock (ya se contó en su momento)</label>
+      </div>
+      <div class="text-[11px] text-slate-400 mt-1">Usalas al cargar tickets viejos cuyo pago o stock ya se registraron, para que no se dupliquen.</div>
+    </div>
     <div class="kpi mb-2" style="border-left:4px solid #047857">
       <div class="font-semibold text-slate-800 mb-2">💳 Condición de pago</div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -33541,12 +33576,13 @@ function ticketModo(m){
 }
 function ticketCond(){
   const c = document.getElementById('tk-cond').value;
-  const pesos = c!=='a_cuenta_kg';
+  const yaPago = !!(document.getElementById('tk-yapago')||{}).checked;
+  const pesos = c!=='a_cuenta_kg' && !yaPago;
   document.querySelectorAll('.tk-pesos').forEach(e=>e.style.display = pesos?'':'none');
-  document.querySelectorAll('.tk-contado').forEach(e=>e.style.display = c==='contado'?'':'none');
-  document.querySelectorAll('.tk-acuenta').forEach(e=>e.style.display = c==='a_cuenta_kg'?'':'none');
+  document.querySelectorAll('.tk-contado').forEach(e=>e.style.display = (c==='contado'&&!yaPago)?'':'none');
+  document.querySelectorAll('.tk-acuenta').forEach(e=>e.style.display = (c==='a_cuenta_kg'&&!yaPago)?'':'none');
   // Al pasar a contado, aseguramos al menos una fila de pago (con el total precargado).
-  if(c==='contado'){ const cont=document.getElementById('tk-pagos'); if(cont && !cont.querySelector('.tk-pago')){ tkPagoAdd(true); } }
+  if(c==='contado'&&!yaPago){ const cont=document.getElementById('tk-pagos'); if(cont && !cont.querySelector('.tk-pago')){ tkPagoAdd(true); } }
   ticketRecalc();
 }
 // ===== Pago combinado del ticket (contado): varias filas de medios que suman el total. =====
@@ -33646,9 +33682,13 @@ async function ticketSave(){
     montoPesos: (cond!=='a_cuenta_kg' && montoEl) ? (Number(montoEl.value)||0) : null,
     observaciones: g('tk-obs').trim()||null,
   };
+  // Carga histórica: ya estaba pago (no genera cobro ni deuda) / ya estaba en stock (no mueve stock).
+  const yaPago = !!(document.getElementById('tk-yapago')||{}).checked;
+  const yaStock = !!(document.getElementById('tk-yastock')||{}).checked;
+  payload.yaPagado = yaPago; payload.yaEnStock = yaStock;
   // Medios de cobro/pago (contado): una o varias filas que suman el total (pago combinado).
   let pagos=[];
-  if(cond==='contado'){
+  if(cond==='contado' && !yaPago){
     document.querySelectorAll('#tk-pagos .tk-pago').forEach(row=>{
       const metodo=(row.querySelector('.tkp-met')||{}).value;
       const monto=Number((row.querySelector('.tkp-monto')||{}).value)||0;
