@@ -975,7 +975,7 @@ function empresaModulosOcultos(){
   if (!raw) return [];
   try { const a = JSON.parse(raw); return Array.isArray(a) ? a : []; } catch { return []; }
 }
-function empresaOcultaModulo(id){ if(id==='configuracion') return false; return empresaModulosOcultos().includes(id); }
+function empresaOcultaModulo(id){ if(id==='configuracion') return false; if(state.user?.superAdmin) return false; /* el Super Admin ve TODO el menú, sin importar los "Módulos visibles" de la empresa */ return empresaModulosOcultos().includes(id); }
 // Presets de actividad para ocultar/mostrar módulos por empresa.
 // "Ocultar animales (agrícola)" oculta las pantallas exclusivas de hacienda/haras.
 const _MOD_ANIMAL = ['hacienda','guiasHacienda','animales','rodeos','liquidacionesHacienda'];
@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'07/12/2026',
+      titulo:'🔑 v2.499.3 — El Super Admin ve todo el menú (sin importar los módulos ocultos de la empresa)',
+      desc:'Un usuario <b>Super Admin</b> ahora ve <b>todos los módulos del menú</b> aunque la empresa tenga algunos <b>ocultos</b> en “Módulos visibles de esta empresa”. Antes, ese ocultamiento también le aplicaba al Super Admin y por eso veía el menú recortado. (Las secciones que dependen de la <b>actividad de la empresa</b> —ej. Fábrica, Comercial— se siguen activando desde Configuración, como siempre.)' },
     { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'05/12/2026',
       titulo:'📊 v2.499.2 — Resumen de kilos: histórico total, por mes y por producto',
       desc:'Nueva pantalla en <b>Fábrica → Resumen de kilos</b> con el <b>histórico total</b> (desde la primera carga hasta hoy): <b>grano ingresado</b>, <b>grano molido</b>, <b>producido</b> y <b>vendido</b>, más el <b>grano y producto disponible</b> (lo que debería haber a la fecha). Tiene un <b>filtro de fecha</b> (desde/hasta, por defecto el último mes) para ver los totales del período, un <b>gráfico mensual</b> de la evolución (ingresado / producido / vendido) y una <b>tabla por producto</b> (ingresado, producido, vendido, egresado y disponible), así ves de un vistazo cuánto entró, cuánto se fabricó, cuánto se vendió y cuánto queda. <br><b>Todo unificado en kilos</b> (para cargar siempre igual): en el <b>Canje</b> la paridad se carga como <b>%</b> (el % del grano ingresado que el cliente puede retirar), y en las <b>compras/ventas</b> de la Carga de ticket el <b>precio va en $/kg</b> y el <b>descuento en %</b> (monto = kg × precio × (1 − descuento%)). Solo en empresas de Fábrica.' },
