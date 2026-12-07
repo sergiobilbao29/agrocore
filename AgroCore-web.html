@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'07/12/2026',
+      titulo:'🔁 v2.499.4 — Canje con saldo en la Ficha + cobro combinado en el ticket',
+      desc:'Dos cosas de la Carga de ticket. <b>(1) Canje con cuenta en la Ficha (en producto):</b> al guardar un ticket de canje, en la <b>Ficha del contacto</b> ahora aparece la <b>Cuenta de canje</b> con <b>grano entregado</b>, lo que <b>le corresponde</b> en producto (según la paridad), lo <b>retirado</b> y el <b>saldo por retirar</b> (si retira de más, queda en rojo = debe compensar con grano). Antes solo figuraba el grano entregado. El canje también alimenta las Cuentas de Fábrica. <b>(2) Cobro/pago combinado:</b> en un ticket de contado podés dividir el cobro en <b>varios medios</b> (ej. una parte en transferencia y otra en cheque, o efectivo + cheque); se controla que los medios sumen el total. Antes solo dejaba elegir un medio.' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'07/12/2026',
       titulo:'🔑 v2.499.3 — El Super Admin ve todo el menú (sin importar los módulos ocultos de la empresa)',
       desc:'Un usuario <b>Super Admin</b> ahora ve <b>todos los módulos del menú</b> aunque la empresa tenga algunos <b>ocultos</b> en “Módulos visibles de esta empresa”. Antes, ese ocultamiento también le aplicaba al Super Admin y por eso veía el menú recortado. (Las secciones que dependen de la <b>actividad de la empresa</b> —ej. Fábrica, Comercial— se siguen activando desde Configuración, como siempre.)' },
@@ -22865,6 +22868,28 @@ async function fichaComercialVer(){
   const b = g.clienteId, p = g.proveedorId, nom = JSON.stringify(g.nombre);
   const _TKM={ingreso:'📥 Ingreso',egreso:'📤 Egreso',canje:'🔁 Canje'};
   const _TKC={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'};
+  // Cuenta de canje EN EXPELLER (producto): se arma con los tickets de canje del contacto.
+  // Entregó grano (soja) → le corresponde expeller según la paridad; retiró expeller; el
+  // saldo es el expeller que le queda por retirar (negativo = retiró de más, debe grano).
+  const _cj = _tks.filter(t=>t.modo==='canje');
+  let canjeBox = '';
+  if(_cj.length){
+    const entregadoGrano = _cj.reduce((a,t)=>a+(Number(t.kgNetoFinal)||0),0);
+    const correspExp = _cj.reduce((a,t)=>a+((Number(t.kgNetoFinal)||0)*(Number(t.canjePorc)||0)/100),0);
+    const retiradoExp = _cj.reduce((a,t)=>a+(Number(t.canjeKg)||0),0);
+    const saldoExp = Math.round((correspExp - retiradoExp)*100)/100;
+    const prodNom = (_cj.find(t=>t.canjeProductoNombre)||{}).canjeProductoNombre || 'producto';
+    canjeBox = `<div class="kpi mb-3" style="border-left:4px solid #6d28d9">
+      <div class="text-xs font-semibold text-slate-500 mb-2">🔁 Cuenta de canje — en ${esc(prodNom)}</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+        <div><div class="text-[11px] text-slate-500">Grano entregado</div><div class="font-semibold text-slate-800">${_kg(entregadoGrano)}</div></div>
+        <div><div class="text-[11px] text-slate-500">Le corresponde</div><div class="font-semibold text-violet-700">${_kg(correspExp)}</div></div>
+        <div><div class="text-[11px] text-slate-500">Retiró</div><div class="font-semibold text-blue-700">${_kg(retiradoExp)}</div></div>
+        <div><div class="text-[11px] text-slate-500">${saldoExp>=0?'Por retirar':'Retiró de más'}</div><div class="font-bold ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(Math.abs(saldoExp))}</div></div>
+      </div>
+      <div class="text-[11px] text-slate-400 mt-2">${saldoExp>=0?`Le quedan <b>${_kg(saldoExp)}</b> de ${esc(prodNom)} por retirar.`:`Retiró <b>${_kg(Math.abs(saldoExp))}</b> de ${esc(prodNom)} de más (debe compensar con grano).`}</div>
+    </div>`;
+  }
   const ticketsBox = _tks.length ? `<div class="kpi mb-3">
       <div class="text-xs font-semibold text-slate-500 mb-1">🎫 Tickets de este contacto (${_tks.length})</div>
       <div class="overflow-x-auto" style="max-height:260px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N°</th><th>Producto</th><th class="text-right">Neto (kg)</th><th>Condición</th></tr></thead><tbody>${_tks.map(t=>`<tr>
@@ -22900,6 +22925,7 @@ async function fichaComercialVer(){
       <div class="overflow-x-auto" style="max-height:300px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Detalle</th><th class="text-right">Kg</th><th class="text-right">Saldo kg</th></tr></thead><tbody>${kgRows}</tbody></table></div>
       <div class="text-[11px] text-slate-400 mt-1"><b>+</b> = dejó grano (le debés kg), <b>−</b> = retiró producto.</div>
     </div>`:''}
+    ${canjeBox}
     ${ticketsBox}`;
 }
 
@@ -33413,23 +33439,19 @@ function ticketForm(pre){
         <div class="tk-pesos" style="display:none"><label class="label text-xs">Precio ($/kg)</label><input id="tk-cotiz" type="number" step="0.0001" class="input" oninput="ticketRecalc()"/></div>
         <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento (%)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
       </div>
-      <div class="tk-contado grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2" style="display:none">
-        <div><label class="label text-xs">Método</label>
-          <select id="tk-met" class="input" onchange="ticketMetodo()">
-            <option value="efectivo">Efectivo</option>
-            <option value="cheque">Cheque</option>
-            <option value="transferencia">Transferencia</option>
-          </select>
+      <div class="tk-contado mt-2" style="display:none">
+        <div class="flex items-center justify-between mb-1">
+          <label class="label text-xs mb-0">Medios de cobro / pago <span class="text-slate-400 font-normal">(podés combinar varios: ej. parte transferencia + parte cheque)</span></label>
+          <button type="button" class="btn btn-ghost text-xs" onclick="tkPagoAdd()">➕ Agregar medio</button>
         </div>
-        <div class="tk-met-efectivo"><label class="label text-xs">Caja</label><select id="tk-caja" class="input">${cajaOpts}</select></div>
-        <div class="tk-met-banco" style="display:none"><label class="label text-xs">Cuenta bancaria</label><select id="tk-banco" class="input">${bancoOpts}</select></div>
-        <div class="tk-met-cheque" style="display:none"><label class="label text-xs">N° Cheque</label><input id="tk-chqnro" class="input"/></div>
-        <div class="tk-met-cheque" style="display:none"><label class="label text-xs">Fecha de pago cheque</label><input id="tk-chqfec" type="date" class="input"/></div>
+        <div id="tk-pagos"></div>
+        <div class="text-xs mt-1" id="tk-pagos-resumen"></div>
       </div>
       <div class="tk-pesos text-sm text-slate-700 mt-2" style="display:none">Monto: <input id="tk-monto" type="number" step="0.01" class="input inline-block w-40 text-right" oninput="this.dataset.manual='1'"/> <span class="text-xs text-slate-400">(se calcula solo; podés ajustarlo)</span></div>
       <div class="tk-acuenta text-sm text-emerald-700 mt-2">El saldo queda <b>a cuenta en kilos</b> en la cuenta del contacto (se liquida o canjea después).</div>
     </div>
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
+  state._tkCajaOpts = cajaOpts; state._tkBancoOpts = bancoOpts; // para construir filas de pago combinado
   openModal({ title:'Nuevo ticket', size:'max-w-3xl', body,
     footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
   // Contacto preseleccionado (ej. abierto desde la Ficha Cliente/Proveedor).
@@ -33520,12 +33542,52 @@ function ticketCond(){
   document.querySelectorAll('.tk-pesos').forEach(e=>e.style.display = pesos?'':'none');
   document.querySelectorAll('.tk-contado').forEach(e=>e.style.display = c==='contado'?'':'none');
   document.querySelectorAll('.tk-acuenta').forEach(e=>e.style.display = c==='a_cuenta_kg'?'':'none');
-  ticketMetodo(); ticketRecalc();
+  // Al pasar a contado, aseguramos al menos una fila de pago (con el total precargado).
+  if(c==='contado'){ const cont=document.getElementById('tk-pagos'); if(cont && !cont.querySelector('.tk-pago')){ tkPagoAdd(true); } }
+  ticketRecalc();
 }
-function ticketMetodo(){
-  const m = (document.getElementById('tk-met')||{}).value;
-  const show=(cls,on)=>document.querySelectorAll(cls).forEach(e=>e.style.display=on?'':'none');
-  show('.tk-met-efectivo', m==='efectivo'); show('.tk-met-banco', m==='transferencia'); show('.tk-met-cheque', m==='cheque');
+// ===== Pago combinado del ticket (contado): varias filas de medios que suman el total. =====
+function _tkPagoRowHtml(){
+  return `<div class="tk-pago grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 items-end border-b border-slate-100 pb-2">
+    <div class="sm:col-span-3"><label class="label text-[11px]">Método</label>
+      <select class="input text-sm tkp-met" onchange="tkPagoMetodo(this)">
+        <option value="efectivo">Efectivo</option><option value="cheque">Cheque</option><option value="transferencia">Transferencia</option></select></div>
+    <div class="sm:col-span-2"><label class="label text-[11px]">Monto</label><input type="number" step="0.01" class="input text-sm tkp-monto" oninput="tkPagoResumen()"/></div>
+    <div class="sm:col-span-3 tkp-efectivo"><label class="label text-[11px]">Caja</label><select class="input text-sm tkp-caja">${state._tkCajaOpts||''}</select></div>
+    <div class="sm:col-span-3 tkp-banco" style="display:none"><label class="label text-[11px]">Cuenta bancaria</label><select class="input text-sm tkp-banco">${state._tkBancoOpts||''}</select></div>
+    <div class="sm:col-span-2 tkp-cheque" style="display:none"><label class="label text-[11px]">N° Cheque</label><input class="input text-sm tkp-chqnro"/></div>
+    <div class="sm:col-span-2 tkp-cheque" style="display:none"><label class="label text-[11px]">Pago cheque</label><input type="date" class="input text-sm tkp-chqfec"/></div>
+    <div class="sm:col-span-1 flex justify-end"><button type="button" class="btn btn-ghost text-xs text-red-600" onclick="tkPagoDel(this)" title="Quitar medio">🗑️</button></div>
+  </div>`;
+}
+function tkPagoAdd(prefill){
+  const cont=document.getElementById('tk-pagos'); if(!cont) return;
+  cont.insertAdjacentHTML('beforeend', _tkPagoRowHtml());
+  // Si es la primera fila, precargamos el total pendiente en su monto.
+  if(prefill){ const monto=Number((document.getElementById('tk-monto')||{}).value)||0; const inp=cont.querySelector('.tk-pago:last-child .tkp-monto'); if(inp && monto>0) inp.value=monto; }
+  else { // nuevas filas: proponer el resto que falta
+    const falta=_tkPagoFalta(); const inp=cont.querySelector('.tk-pago:last-child .tkp-monto'); if(inp && falta>0) inp.value=Math.round(falta*100)/100;
+  }
+  tkPagoResumen();
+}
+function tkPagoDel(btn){
+  const cont=document.getElementById('tk-pagos'); const row=btn.closest('.tk-pago');
+  if(cont && cont.querySelectorAll('.tk-pago').length<=1){ toast('Tiene que quedar al menos un medio.','warn'); return; }
+  if(row) row.remove(); tkPagoResumen();
+}
+function tkPagoMetodo(sel){
+  const row=sel.closest('.tk-pago'); const m=sel.value;
+  const show=(cls,on)=>row.querySelectorAll(cls).forEach(e=>e.style.display=on?'':'none');
+  show('.tkp-efectivo', m==='efectivo'); show('.tkp-banco', m==='transferencia'); show('.tkp-cheque', m==='cheque');
+}
+function _tkPagoSuma(){ let s=0; document.querySelectorAll('#tk-pagos .tkp-monto').forEach(i=>{ s+=Number(i.value)||0; }); return Math.round(s*100)/100; }
+function _tkPagoFalta(){ const total=Number((document.getElementById('tk-monto')||{}).value)||0; return Math.round((total-_tkPagoSuma())*100)/100; }
+function tkPagoResumen(){
+  const el=document.getElementById('tk-pagos-resumen'); if(!el) return;
+  const total=Number((document.getElementById('tk-monto')||{}).value)||0;
+  const suma=_tkPagoSuma(); const dif=Math.round((total-suma)*100)/100;
+  const ok=Math.abs(dif)<0.5;
+  el.innerHTML = `Suma de medios: <b>${fmt$(suma)}</b> / Total: <b>${fmt$(total)}</b> ${ok?'<span class="text-emerald-700">✓ coincide</span>':(dif>0?`<span class="text-amber-700">faltan ${fmt$(dif)}</span>`:`<span class="text-red-600">se pasó ${fmt$(-dif)}</span>`)}`;
 }
 function ticketRecalc(fromNeto){
   const v=(id)=>Number((document.getElementById(id)||{}).value)||0;
@@ -33546,6 +33608,10 @@ function ticketRecalc(fromNeto){
     const par=v('tk-canjeporc'); const kgEl=document.getElementById('tk-canjekg');
     if(kgEl && kgEl.dataset.manual!=='1'){ kgEl.value = par>0 ? Math.round((netoFinal*par/100)*100)/100 : ''; }
   }
+  // Pago combinado: si hay una sola fila de medio, la mantenemos sincronizada con el total.
+  const rows=document.querySelectorAll('#tk-pagos .tk-pago');
+  if(rows.length===1 && montoEl){ const inp=rows[0].querySelector('.tkp-monto'); if(inp) inp.value=Math.round((Number(montoEl.value)||0)*100)/100; }
+  if(typeof tkPagoResumen==='function') tkPagoResumen();
 }
 async function ticketSave(){
   const g=(id)=>(document.getElementById(id)||{}).value;
@@ -33575,15 +33641,42 @@ async function ticketSave(){
     mermaPct: merma||null, humedad: calidad.humedad!=null?calidad.humedad:null, calidad: Object.keys(calidad).length?calidad:null,
     condicionPago: cond, cotizacion: gn('tk-cotiz')||null, descuento: gn('tk-desc')||null,
     montoPesos: (cond!=='a_cuenta_kg' && montoEl) ? (Number(montoEl.value)||0) : null,
-    metodoPago: cond==='contado'?g('tk-met'):null, caja: g('tk-caja')||null, bancoCuentaId: g('tk-banco')||null,
-    chequeNro: g('tk-chqnro')||null, chequeFechaPago: g('tk-chqfec')||null,
     observaciones: g('tk-obs').trim()||null,
   };
+  // Medios de cobro/pago (contado): una o varias filas que suman el total (pago combinado).
+  let pagos=[];
+  if(cond==='contado'){
+    document.querySelectorAll('#tk-pagos .tk-pago').forEach(row=>{
+      const metodo=(row.querySelector('.tkp-met')||{}).value;
+      const monto=Number((row.querySelector('.tkp-monto')||{}).value)||0;
+      if(monto<=0) return;
+      const p={ metodo, monto };
+      if(metodo==='efectivo') p.caja=(row.querySelector('.tkp-caja')||{}).value||null;
+      else if(metodo==='transferencia') p.bancoCuentaId=(row.querySelector('.tkp-banco')||{}).value||null;
+      else if(metodo==='cheque'){ p.chequeNro=(row.querySelector('.tkp-chqnro')||{}).value||null; p.chequeFechaPago=(row.querySelector('.tkp-chqfec')||{}).value||null; }
+      pagos.push(p);
+    });
+    payload.pagos = pagos;
+    // Compatibilidad: si es un solo medio, también mandamos los campos sueltos de siempre.
+    if(pagos.length===1){ const p=pagos[0]; payload.metodoPago=p.metodo; payload.caja=p.caja||null; payload.bancoCuentaId=p.bancoCuentaId||null; payload.chequeNro=p.chequeNro||null; payload.chequeFechaPago=p.chequeFechaPago||null; }
+    else if(pagos.length>1){ payload.metodoPago='combinado'; }
+  }
   if(modo==='canje'){ payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null; payload.canjePorc=gn('tk-canjeporc')||null; payload.canjeKg=gn('tk-canjekg')||null; payload.canjeDepositoId=g('tk-canjedep')||g('tk-dep')||null; }
   if(modo!=='canje' && !(netoFinal>0)) return toast('Cargá el neto (kg) de la pesada.','warn');
   if(!payload.productoId && !payload.productoNombre && modo!=='canje') return toast('Elegí o escribí el producto.','warn');
   if(cond==='a_cuenta_kg' && modo!=='canje' && !contId) return toast('Para dejar el saldo "a cuenta en kg" elegí un cliente/proveedor de la lista (la cuenta corriente necesita un contacto registrado).','warn');
-  if(cond==='contado' && payload.metodoPago==='transferencia' && !payload.bancoCuentaId) return toast('Elegí la cuenta bancaria de la transferencia.','warn');
+  if(cond==='contado'){
+    const total=Number(montoEl?montoEl.value:0)||0;
+    if(total>0){
+      if(!pagos.length) return toast('Cargá al menos un medio de cobro/pago.','warn');
+      const suma=pagos.reduce((a,p)=>a+p.monto,0);
+      if(Math.abs(suma-total)>0.5) return toast(`Los medios suman ${fmt$(suma)} y el total es ${fmt$(total)}. Tienen que coincidir.`,'warn');
+      for(const p of pagos){
+        if(p.metodo==='transferencia' && !p.bancoCuentaId) return toast('Elegí la cuenta bancaria de la transferencia.','warn');
+        if(p.metodo==='cheque' && !p.chequeNro) return toast('Cargá el N° de cheque.','warn');
+      }
+    }
+  }
   try{
     await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
     toast('Ticket guardado','success'); closeModal();
