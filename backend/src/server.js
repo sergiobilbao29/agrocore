@@ -70,8 +70,10 @@ function _pdfPagerenderLayout(pageData) {
       .filter((l) => l.length)
       .join('\n');
   }).catch(() => {
-    // Fallback: render simple (comportamiento viejo) si el layout falla.
-    return pageData.getTextContent().then((tc) => tc.items.map((i) => i.str).join(' '));
+    // Fallback: render simple (comportamiento viejo) si el layout falla. Si ESE también
+    // falla (ej. una página con un objeto PDF corrupto: "Illegal character"), devolvemos
+    // vacío para esa página en vez de abortar TODO el PDF, así el resto se lee igual.
+    return pageData.getTextContent().then((tc) => tc.items.map((i) => i.str).join(' ')).catch(() => '');
   });
 }
 
@@ -106,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.4';
+const AGROCORE_VERSION = '2.499.5';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13314,24 +13316,13 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
       if (modo === 'canje' && canjeProductoId && canjeKg > 0) {
         await tx.movimiento.create({ data: { companyId: req.companyId, productoId: canjeProductoId, fecha, tipo: 'egreso', motivo: 'canje', cantidad: canjeKg, depositoId: d.canjeDepositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket canje: entrega' + nom, userId: req.user?.id || null } });
       }
-      // Canje: alimentar la CUENTA DE CANJE del contacto para llevar el saldo (entregó
-      // grano / retiró producto / saldo). generaStock=false porque el stock ya se movió
-      // arriba. El saldo se guarda en equivalente de grano (como la Cuenta canje); la
-      // Ficha lo muestra además en kg de producto (expeller) usando la paridad del ticket.
-      if (modo === 'canje' && d.contactoId) {
-        const paridad = Number(d.canjePorc) || 0; // % del grano que se retira en producto
-        // 1) Ingreso de grano (lo que el cliente entregó): suma a favor, en grano.
-        if (kgNetoFinal > 0) {
-          await tx.canjeCtaMov.create({ data: { companyId: req.companyId, fecha, contactoTipo, contactoId: d.contactoId, contactoNombre: contactoNombre || null, tipo: 'ingreso_grano', productoId: productoId || null, cantidad: kgNetoFinal, factor: 1, equivSoja: _round2(kgNetoFinal), depositoId: d.depositoId || null, generaStock: false, referencia: ref, observaciones: 'Ticket canje: ingreso de grano', userId: req.user?.id || null } });
-        }
-        // 2) Retiro de producto (expeller): descuenta el equivalente en grano. factor = kg
-        //    de grano por 1 kg de producto = 100/paridad (si hay paridad). Sin paridad no
-        //    se puede convertir: queda en 0 el equivalente (igual registra lo retirado).
-        if (canjeProductoId && canjeKg > 0) {
-          const factor = paridad > 0 ? _round2(100 / paridad) : 0;
-          await tx.canjeCtaMov.create({ data: { companyId: req.companyId, fecha, contactoTipo, contactoId: d.contactoId, contactoNombre: contactoNombre || null, tipo: 'retiro_producto', productoId: canjeProductoId, cantidad: canjeKg, factor, equivSoja: _round2(-canjeKg * factor), depositoId: d.canjeDepositoId || null, generaStock: false, referencia: ref, observaciones: 'Ticket canje: retiro de producto', userId: req.user?.id || null } });
-        }
-      }
+      // NOTA (criterio de Victoria): el canje se lleva SIEMPRE en kilos de PRODUCTO
+      // (expeller), NO en soja. Por eso el ticket de canje NO alimenta la "Cuenta canje"
+      // en grano (CanjeCtaMov, que es en equivalente soja): eso mostraría el canje en soja.
+      // El saldo del canje se calcula y se muestra en EXPELLER en la Ficha del contacto,
+      // a partir de los propios tickets de canje (grano entregado × paridad − retirado).
+      // La cuenta en SOJA queda reservada para los proveedores que SOLO entregan grano
+      // (ingreso a cuenta en kg), que se maneja por su cuenta de grano / cta cte, aparte.
       // 4) Cuenta corriente / cobro-pago (el canje se salda en producto; no genera cta cte)
       if (modo !== 'canje') {
         const synthFactura = { id: t.id, fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: montoPesos };
@@ -23816,7 +23807,24 @@ function _bancoTipoDesdeConcepto(concepto, signo) {
 // Parser determinístico del texto del PDF (sin IA). Pensado para resúmenes tipo
 // homebanking (Technisys y similares): fecha en 1 o 2 líneas + concepto + "$ -x,xx".
 function _parseResumenBancarioTexto(texto) {
-  const lines = String(texto || '').split(/\r?\n/).map(s => s.trim());
+  texto = String(texto || '');
+  // Normalización de formato numérico: algunos bancos (ej. Banco del Sol) usan formato
+  // "americano" 1,234,567.08 (coma de miles, punto decimal). Lo convertimos al formato
+  // argentino 1.234.567,08 para que todo el parser (que asume AR) funcione igual. Solo
+  // cuando hay números AGRUPADOS con coma de miles y NO hay números agrupados con punto
+  // de miles (que serían AR), para no romper los resúmenes argentinos.
+  const _usGrouped = /\d{1,3}(?:,\d{3})+\.\d{2}(?!\d)/.test(texto);
+  const _arGrouped = /\d{1,3}(?:\.\d{3})+,\d{2}(?!\d)/.test(texto);
+  const _formatoUS = _usGrouped && !_arGrouped;
+  if (_formatoUS) {
+    texto = texto.replace(/\d[\d,]*\.\d{2}(?!\d)/g, s => s.replace(/,/g, '\u0001').replace(/\./g, ',').replace(/\u0001/g, '.'));
+  }
+  // ¿El banco trae el SIGNO en el importe? (ej. Nación: "$ -4.533,54"). Si NO trae signo
+  // (bancos con columnas Débito/Crédito separadas, ej. Banco del Sol: todo positivo), más
+  // abajo deducimos el signo por la variación del saldo.
+  // Importante: mirar el signo SOLO en los importes (no en CBU/CUIT que tienen guiones).
+  const _sinSignoExplicito = !(/\$\s*[-−]\s*\d/.test(texto) || /[-−]\s*\$\s*\d/.test(texto) || /[-−]\d[\d.]*,\d{2}(?!\d)/.test(texto));
+  const lines = texto.split(/\r?\n/).map(s => s.trim());
   const movs = [];
   // Detección del formato numérico del banco:
   //  - Argentino:  1.234.567,89  (punto miles, coma decimal)   → _numAr
@@ -23925,6 +23933,35 @@ function _parseResumenBancarioTexto(texto) {
     if (lg) { ref = lg[1]; con = lg[2].trim(); }
     con = con.replace(/[-–]\s*$/, '').replace(/\s{2,}/g, ' ').trim();
     movs.push({ fecha: b.fecha, concepto: con || 'Movimiento', referencia: ref, importe: imp, saldo });
+  }
+  // Descartar filas que NO son movimientos: líneas de encabezado/resumen (saldo inicial,
+  // saldo al cierre, fecha de inicio/cierre) que quedan con un "concepto" sin letras
+  // (solo fechas/números/símbolos). Un movimiento real siempre tiene texto en el concepto.
+  for (let i = movs.length - 1; i >= 0; i--) { if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(movs[i].concepto || '')) movs.splice(i, 1); }
+  // Bancos SIN signo en el importe (columnas Débito/Crédito separadas, ej. Banco del Sol):
+  // deducimos el signo de cada movimiento por la VARIACIÓN del saldo. Probamos las dos
+  // direcciones posibles del archivo (viejo→nuevo o nuevo→viejo) y usamos la que mejor
+  // reproduce los importes. Si no hay saldos confiables, se deja como viene (crédito).
+  if (_sinSignoExplicito && movs.length >= 2) {
+    const S = movs.map(m => (m.saldo != null && isFinite(m.saldo)) ? m.saldo : null);
+    const I = movs.map(m => Math.abs(Number(m.importe) || 0));
+    const cerca = (a, b) => Math.abs(a - b) < 1;
+    let okFwd = 0, okBwd = 0;
+    for (let i = 1; i < movs.length; i++) if (S[i] != null && S[i-1] != null && cerca(Math.abs(S[i] - S[i-1]), I[i])) okFwd++;
+    for (let i = 0; i < movs.length - 1; i++) if (S[i] != null && S[i+1] != null && cerca(Math.abs(S[i] - S[i+1]), I[i])) okBwd++;
+    if (okFwd > 0 || okBwd > 0) {
+      // Saldo inicial (para firmar el primer/último movimiento de la cadena).
+      let saldoIni = null;
+      const mi = texto.match(/SALDO\s+INICIAL[\s\S]{0,80}?(-?\d[\d.]*,\d{2})(?!\d)/i);
+      if (mi) saldoIni = _numAr(mi[1]);
+      if (okFwd >= okBwd) {   // archivo viejo→nuevo: saldo[i] = saldo[i-1] + importe[i]
+        if (saldoIni != null && S[0] != null) { const d = Math.round((S[0] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[0])) movs[0].importe = d; }
+        for (let i = 1; i < movs.length; i++) { if (S[i] != null && S[i-1] != null) { const d = Math.round((S[i] - S[i-1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
+      } else {   // archivo nuevo→viejo: saldo[i] = saldo[i+1] + importe[i]
+        for (let i = 0; i < movs.length - 1; i++) { if (S[i] != null && S[i+1] != null) { const d = Math.round((S[i] - S[i+1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
+        if (saldoIni != null && S[movs.length-1] != null) { const d = Math.round((S[movs.length-1] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[movs.length-1])) movs[movs.length-1].importe = d; }
+      }
+    }
   }
   return movs;
 }
@@ -24490,7 +24527,13 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
     } else if (esPdf && !esXlsx) {
       let texto = '';
       try { const pdfParse = await getPdfParse(); texto = (await pdfParse(buffer)).text || ''; }
-      catch (e) { return res.status(400).json({ ok: false, error: 'No pude leer el PDF: ' + e.message }); }
+      catch (e) {
+        // El render por defecto falló (ej. "Illegal character" en una página con un objeto
+        // PDF raro, común en resúmenes del Banco Nación). Reintentamos con el render por
+        // layout, que lee página por página y tolera una página rota sin abortar todo.
+        try { const pdfParse = await getPdfParse(); texto = (await pdfParse(buffer, { pagerender: _pdfPagerenderLayout })).text || ''; }
+        catch (e2) { return res.status(400).json({ ok: false, error: 'No pude leer el PDF (' + e.message + '). Probá con el Excel/CSV del banco, o sacá una FOTO del resumen (se lee con IA).' }); }
+      }
       if (!texto || texto.trim().length < 20) return res.status(422).json({ ok: false, scanned: true, error: 'El PDF no tiene texto (parece escaneado o una foto). Descargá el resumen en PDF real, subí el Excel/CSV, o sacale una FOTO (se lee con IA).' });
       detectado = _extraerMetaResumen(texto);
       // Determinístico primero (exacto para el formato Technisys). IA como respaldo.
