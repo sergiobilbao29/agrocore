@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'07/12/2026',
+      titulo:'🏷️ v2.499.7 — Vista de Deudas con clasificación (vieja / compartida)',
+      desc:'Nueva solapa <b>“🏷️ Deudas (clasificación)”</b> en <b>Cuentas corrientes</b>: una lista con <b>todas las deudas pendientes</b> (facturas y tickets a pagar y a cobrar), con contacto, comprobante, vencimiento y saldo, donde podés <b>clasificar cada una</b> como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b> y <b>filtrar</b> por esa clasificación (y por a pagar / a cobrar, o buscar). Pensado para dejar de llevar ese control en Excel. Se suma a la clasificación de cheques que ya está en la lista de Cheques. <br>Además, al <b>importar por PDF las facturas de luz de cooperativas</b> (“liquidación de servicios”), el lector ahora toma bien el <b>total</b>: suma las <b>tasas e impuestos municipales</b> (Tasa Reg., Seguridad Eléctrica, Municipal, FODEP) que antes quedaban afuera y hacían que el total no coincidiera.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'07/12/2026',
       titulo:'🕓 v2.499.6 — Tickets viejos sin duplicar + clasificación de cheques',
       desc:'Dos cosas para la carga de cosas viejas y evitar duplicados. <b>(1) Carga histórica en el ticket:</b> al cargar un ticket viejo ahora podés tildar <b>“Ya estaba pago”</b> (no genera cobro ni deuda, porque el pago ya se registró antes) y/o <b>“Ya estaba en stock”</b> (no mueve stock). Así se pueden cargar tickets atrasados sin que se dupliquen los cheques ni el stock. <b>(2) Clasificación de cheques:</b> cada cheque se puede marcar como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b>, y la lista de Cheques tiene un <b>filtro</b> por esa clasificación (y una columna que se puede mostrar). Pensado para dejar de llevar ese control en Excel. <b>(3) “Ya pagado / Ajuste” en cobros y pagos:</b> tanto en <b>Cobrar de cliente</b> como en <b>Pagar a proveedor</b> hay un nuevo método <b>“✅ Ya pagado / Ajuste (no mueve caja ni banco)”</b> para <b>saldar una deuda ya cargada</b> (ej. un ticket viejo o una factura que ya se cobró/pagó por otro lado y se vinculó con sus cheques) <b>sin</b> generar un movimiento nuevo ni duplicar cheques. Tildás la/s factura/s o ticket/s, elegís ese método y la deuda deja de figurar como pendiente.' },
@@ -23371,6 +23374,7 @@ pages.ctasCtes = async function() {
         ${tabBtn('cobrar', '💰 A cobrar', tab==='cobrar')}
         ${tabBtn('pagar', '📤 A pagar', tab==='pagar')}
         ${tabBtn('otros', '📋 Otros / Manuales', tab==='otros')}
+        ${tabBtn('clasificar', '🏷️ Deudas (clasificación)', tab==='clasificar')}
         ${state.usaProduccionIndustrial ? tabBtn('kg', '📦 En kilos', tab==='kg') : ''}
       </div>
       <div class="flex gap-2 items-center flex-wrap">
@@ -23510,6 +23514,70 @@ pages.ctasCtes = async function() {
       <p class="text-xs text-slate-500 mt-2">💡 Los totales de manuales son <b>independientes</b> de los de clientes y proveedores.</p>`;
   } else if (tab === 'kg') {
     ccTabKilos();
+  } else if (tab === 'clasificar') {
+    // Vista de DEUDAS pendientes (facturas/tickets a pagar y a cobrar) con su
+    // clasificación (Normal / Deuda compartida / Deuda vieja) y filtro general.
+    // Una "deuda" = un comprobante con saldo pendiente (debe − haber por referencia).
+    const porRef = {};
+    rows.forEach(m => {
+      const tp = m.contactoTipo; if (tp !== 'cliente' && tp !== 'proveedor') return;
+      const cid = m.contactoId || '—'; const ref = m.referencia || ('__id_' + m.id);
+      const k = tp + '|' + cid + '|' + ref;
+      const g = porRef[k] || (porRef[k] = { tipo: tp, cid, debe: 0, haber: 0, debeRow: null, moneda: m.moneda || 'ARS' });
+      g.debe += Number(m.debe || 0); g.haber += Number(m.haber || 0);
+      if (Number(m.debe || 0) > 0 && (!g.debeRow || new Date(m.fecha) < new Date(g.debeRow.fecha))) g.debeRow = m;
+    });
+    let deudas = [];
+    Object.values(porRef).forEach(g => {
+      const saldo = Math.round((g.debe - g.haber) * 100) / 100;
+      if (saldo > 0.01 && g.debeRow) {
+        const cont = (g.tipo === 'cliente' ? clis : provs).find(c => c.id === g.cid);
+        deudas.push({ id: g.debeRow.id, tipo: g.tipo, contacto: cont?.razonSocial || g.debeRow.nombreLibre || '(sin nombre)',
+          detalle: g.debeRow.detalle || '', referencia: g.debeRow.referencia || '', fecha: g.debeRow.fecha,
+          vencimiento: g.debeRow.vencimiento, saldo, moneda: g.moneda, etiqueta: g.debeRow.etiquetaDeuda || '' });
+      }
+    });
+    deudas.sort((a, b) => (new Date(a.vencimiento || a.fecha)) - (new Date(b.vencimiento || b.fecha)));
+    state._deudasClas = deudas;
+    state.ccDeudaFiltro = state.ccDeudaFiltro || { etiqueta: '', tipo: '', texto: '' };
+    const f = state.ccDeudaFiltro;
+    const _etOpts = (sel) => `<option value="" ${sel===''||sel==='normal'?'selected':''}>Normal</option><option value="deuda_compartida" ${sel==='deuda_compartida'?'selected':''}>Deuda compartida</option><option value="deuda_vieja" ${sel==='deuda_vieja'?'selected':''}>Deuda vieja</option>`;
+    const vis = deudas.filter(d =>
+      (!f.etiqueta || (d.etiqueta || 'normal') === f.etiqueta) &&
+      (!f.tipo || d.tipo === f.tipo) &&
+      (!f.texto || ((d.contacto + ' ' + d.detalle + ' ' + d.referencia).toLowerCase().includes(f.texto.toLowerCase())))
+    );
+    const badge = (e) => e === 'deuda_compartida' ? '<span class="badge badge-blue text-[10px]">Compartida</span>' : (e === 'deuda_vieja' ? '<span class="badge badge-amber text-[10px]">Vieja</span>' : '');
+    body.innerHTML = `
+      <div class="flex flex-wrap items-end gap-2 mb-2">
+        <div><label class="label text-xs">Clasificación</label>
+          <select class="input text-sm" onchange="state.ccDeudaFiltro.etiqueta=this.value;pages.ctasCtes()">
+            <option value="" ${f.etiqueta===''?'selected':''}>Todas</option>
+            <option value="normal" ${f.etiqueta==='normal'?'selected':''}>Normal</option>
+            <option value="deuda_compartida" ${f.etiqueta==='deuda_compartida'?'selected':''}>Deuda compartida</option>
+            <option value="deuda_vieja" ${f.etiqueta==='deuda_vieja'?'selected':''}>Deuda vieja</option>
+          </select></div>
+        <div><label class="label text-xs">Tipo</label>
+          <select class="input text-sm" onchange="state.ccDeudaFiltro.tipo=this.value;pages.ctasCtes()">
+            <option value="" ${f.tipo===''?'selected':''}>Todas (a pagar y a cobrar)</option>
+            <option value="proveedor" ${f.tipo==='proveedor'?'selected':''}>A pagar (proveedores)</option>
+            <option value="cliente" ${f.tipo==='cliente'?'selected':''}>A cobrar (clientes)</option>
+          </select></div>
+        <div class="flex-1 min-w-[180px]"><label class="label text-xs">Buscar</label>
+          <input class="input text-sm" value="${esc(f.texto||'')}" placeholder="Contacto, comprobante…" onchange="state.ccDeudaFiltro.texto=this.value;pages.ctasCtes()"/></div>
+      </div>
+      <div class="text-xs text-slate-500 mb-1">${vis.length} deuda(s) pendiente(s). Clasificá cada una para filtrarlas (reemplaza el Excel).</div>
+      <div class="kpi p-0 overflow-hidden"><table class="data">
+        <thead><tr><th>Contacto</th><th>Tipo</th><th>Comprobante</th><th>Vence</th><th class="text-right">Saldo</th><th>Clasificación</th></tr></thead>
+        <tbody>${vis.map(d => `<tr class="table-row">
+          <td class="font-medium">${esc(d.contacto)}</td>
+          <td>${d.tipo==='proveedor'?'<span class="badge badge-red text-[10px]">A pagar</span>':'<span class="badge badge-green text-[10px]">A cobrar</span>'}</td>
+          <td class="text-xs">${esc(d.detalle||'—')}${d.referencia?`<br><span class="text-[10px] text-slate-400 font-mono">${esc(d.referencia)}</span>`:''}</td>
+          <td class="whitespace-nowrap text-xs">${d.vencimiento?fmtFecha(d.vencimiento):'—'}</td>
+          <td class="text-right font-bold ${d.tipo==='proveedor'?'text-red-600':'text-amber-600'}">${monedaFmt(d.moneda,d.saldo)}</td>
+          <td><select class="input input-sm !py-0.5 !text-xs" onchange="deudaSetEtiqueta('${d.id}',this.value)">${_etOpts(d.etiqueta)}</select> ${badge(d.etiqueta)}</td>
+        </tr>`).join('') || `<tr><td colspan="6" class="text-center text-slate-400 py-8">No hay deudas pendientes con ese filtro.</td></tr>`}</tbody>
+      </table></div>`;
   } else {
     body.innerHTML = `
       <div class="kpi p-0 overflow-hidden">
@@ -23542,6 +23610,17 @@ pages.ctasCtes = async function() {
   }
 };
 function ccSwitchTab(t) { state.ccTab = t; pages.ctasCtes(); }
+// Clasificar una deuda (Normal / Deuda compartida / Deuda vieja) desde la vista de deudas.
+async function deudaSetEtiqueta(id, val) {
+  try {
+    await api('/api/ctas-ctes/' + id + '/etiqueta', { method: 'PUT', body: JSON.stringify({ etiquetaDeuda: val || null }) });
+    // Actualizar la fila en la caché para que el filtro/re-render use el valor nuevo.
+    const row = (state.cache.ctasCtes || []).find(r => r.id === id);
+    if (row) row.etiquetaDeuda = (val === 'deuda_compartida' || val === 'deuda_vieja') ? val : null;
+    toast('Clasificación guardada', 'success');
+    pages.ctasCtes();
+  } catch (e) { toast(e.message, 'error'); }
+}
 
 // Modal con el detalle de movimientos de un contacto, con saldo corriente, filtros y export PDF.
 function ccVerMovimientos(tipo, contactoId) {

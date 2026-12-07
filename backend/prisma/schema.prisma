@@ -1155,6 +1155,7 @@ model CtaCte {
   debe            Float     @default(0)        // en moneda origen
   haber           Float     @default(0)        // en moneda origen
   pagado          Boolean   @default(false)  // marca de saldado (solo se usa en libres)
+  etiquetaDeuda   String?    // clasificación manual de la deuda: 'normal' | 'deuda_compartida' | 'deuda_vieja' (para la vista de deudas)
   referencia      String?    // nro factura, recibo, etc.
   observaciones   String?
   // ---- Soporte INTERCOMPANY ----
