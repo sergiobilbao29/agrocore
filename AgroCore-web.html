@@ -3142,8 +3142,8 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'07/12/2026',
-      titulo:'🏷️ v2.499.7 — Vista de Deudas con clasificación (vieja / compartida)',
-      desc:'Nueva solapa <b>“🏷️ Deudas (clasificación)”</b> en <b>Cuentas corrientes</b>: una lista con <b>todas las deudas pendientes</b> (facturas y tickets a pagar y a cobrar), con contacto, comprobante, vencimiento y saldo, donde podés <b>clasificar cada una</b> como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b> y <b>filtrar</b> por esa clasificación (y por a pagar / a cobrar, o buscar). Pensado para dejar de llevar ese control en Excel. Se suma a la clasificación de cheques que ya está en la lista de Cheques. <br>Además, al <b>importar por PDF las facturas de luz de cooperativas</b> (“liquidación de servicios”), el lector ahora toma bien el <b>total</b>: suma las <b>tasas e impuestos municipales</b> (Tasa Reg., Seguridad Eléctrica, Municipal, FODEP) que antes quedaban afuera y hacían que el total no coincidiera.' },
+      titulo:'🏷️ v2.499.8 — Vista de Deudas con clasificación (vieja / compartida) + PDF',
+      desc:'Nueva solapa <b>“🏷️ Deudas (clasificación)”</b> en <b>Cuentas corrientes</b>: una lista con <b>todas las deudas pendientes</b> (facturas y tickets a pagar y a cobrar), con contacto, comprobante, vencimiento y saldo, donde podés <b>clasificar cada una</b> como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b> y <b>filtrar</b> por esa clasificación (y por a pagar / a cobrar, o buscar). Pensado para dejar de llevar ese control en Excel. Se suma a la clasificación de cheques que ya está en la lista de Cheques. <br>Además, al <b>importar por PDF las facturas de luz de cooperativas</b> (“liquidación de servicios”), el lector ahora toma bien el <b>total</b>: suma las <b>tasas e impuestos municipales</b> (Tasa Reg., Seguridad Eléctrica, Municipal, FODEP) que antes quedaban afuera y hacían que el total no coincidiera. <br>Y en <b>Cuentas a pagar / a cobrar</b> (y en la vista de Deudas) hay un botón <b>“📄 Descargar PDF”</b> para bajar la lista y compartirla (ej. mandarla al grupo de la planta y cotejar saldos).' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'07/12/2026',
       titulo:'🕓 v2.499.6 — Tickets viejos sin duplicar + clasificación de cheques',
       desc:'Dos cosas para la carga de cosas viejas y evitar duplicados. <b>(1) Carga histórica en el ticket:</b> al cargar un ticket viejo ahora podés tildar <b>“Ya estaba pago”</b> (no genera cobro ni deuda, porque el pago ya se registró antes) y/o <b>“Ya estaba en stock”</b> (no mueve stock). Así se pueden cargar tickets atrasados sin que se dupliquen los cheques ni el stock. <b>(2) Clasificación de cheques:</b> cada cheque se puede marcar como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b>, y la lista de Cheques tiene un <b>filtro</b> por esa clasificación (y una columna que se puede mostrar). Pensado para dejar de llevar ese control en Excel. <b>(3) “Ya pagado / Ajuste” en cobros y pagos:</b> tanto en <b>Cobrar de cliente</b> como en <b>Pagar a proveedor</b> hay un nuevo método <b>“✅ Ya pagado / Ajuste (no mueve caja ni banco)”</b> para <b>saldar una deuda ya cargada</b> (ej. un ticket viejo o una factura que ya se cobró/pagó por otro lado y se vinculó con sus cheques) <b>sin</b> generar un movimiento nuevo ni duplicar cheques. Tildás la/s factura/s o ticket/s, elegís ese método y la deuda deja de figurar como pendiente.' },
@@ -23378,6 +23378,7 @@ pages.ctasCtes = async function() {
         ${state.usaProduccionIndustrial ? tabBtn('kg', '📦 En kilos', tab==='kg') : ''}
       </div>
       <div class="flex gap-2 items-center flex-wrap">
+        ${(tab==='cobrar'||tab==='pagar'||tab==='clasificar') ? `<button class="btn btn-secondary" title="Descargar PDF de esta lista (para compartir)" onclick="ccExportPDF()">📄 Descargar PDF</button>` : ''}
         ${can('finanzas:create') && (tab==='cobrar') ? `<button class="btn btn-primary" onclick="pagoCobroAbrir('cobro')">💰 Cobrar (multi-comprobante)</button>` : ''}
         ${can('finanzas:create') && (tab==='pagar') ? `<button class="btn btn-primary" onclick="pagoCobroAbrir('pago')">💸 Pagar (multi-comprobante)</button>` : ''}
         ${can('finanzas:create') && (tab==='otros') ? `<button class="btn btn-secondary" onclick="ccForm()">+ Movimiento manual</button>` : ''}
@@ -23610,6 +23611,49 @@ pages.ctasCtes = async function() {
   }
 };
 function ccSwitchTab(t) { state.ccTab = t; pages.ctasCtes(); }
+// Descargar PDF de la lista actual (A pagar / A cobrar / Deudas clasificadas) para
+// compartir (ej. mandarlo al grupo de la planta y cotejar con el Excel de Fede).
+function ccExportPDF() {
+  const jsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+  if (!jsPDFCtor) return toast('Esperá un momento, se está cargando la librería de PDF…', 'warn');
+  const saldoTxt = (pm) => Object.entries(pm || {}).filter(([mo, v]) => Math.abs(v) > 0.01)
+    .map(([mo, v]) => mo === 'ARS' ? fmt$(v) : (Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 }) + ' ' + mo)).join(' + ') || '$ 0,00';
+  const tab = state.ccTab;
+  const doc = new jsPDFCtor({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const hoy = fmtFecha(new Date());
+  let titulo, head, body, nota = '';
+  if (tab === 'clasificar') {
+    const f = state.ccDeudaFiltro || {};
+    const _etLbl = (e) => e === 'deuda_compartida' ? 'Compartida' : (e === 'deuda_vieja' ? 'Vieja' : 'Normal');
+    const vis = (state._deudasClas || []).filter(d =>
+      (!f.etiqueta || (d.etiqueta || 'normal') === f.etiqueta) &&
+      (!f.tipo || d.tipo === f.tipo) &&
+      (!f.texto || ((d.contacto + ' ' + d.detalle + ' ' + d.referencia).toLowerCase().includes((f.texto || '').toLowerCase()))));
+    titulo = 'Deudas pendientes (clasificación)';
+    head = ['Contacto', 'Tipo', 'Comprobante', 'Vence', 'Saldo', 'Clasif.'];
+    body = vis.map(d => [d.contacto, d.tipo === 'proveedor' ? 'A pagar' : 'A cobrar', (d.detalle || '') + (d.referencia ? ' · ' + d.referencia : ''), d.vencimiento ? fmtFecha(d.vencimiento) : '—', monedaFmt(d.moneda, d.saldo), _etLbl(d.etiqueta)]);
+  } else {
+    const dd = state._ccData || {};
+    const grupos = (tab === 'pagar' ? dd.proveedoresCC : dd.clientesCC) || [];
+    const vis = grupos.filter(g => Object.keys(g.porMoneda || {}).some(mo => Math.abs(g.porMoneda[mo]) > 0.01));
+    titulo = tab === 'pagar' ? 'Cuentas a pagar (proveedores)' : 'Cuentas a cobrar (clientes)';
+    head = [tab === 'pagar' ? 'Proveedor' : 'Cliente', 'Mov.', 'Saldo'];
+    body = vis.map(g => [g.contacto.razonSocial || '(sin nombre)', String(g.movs.length), saldoTxt(g.porMoneda)]);
+    const totalArs = vis.reduce((a, g) => a + (g.saldoArsEq || 0), 0);
+    nota = 'Total (valorizado en $): ' + fmt$(totalArs);
+  }
+  doc.setFontSize(14); doc.text(titulo, 40, 40);
+  doc.setFontSize(9); doc.setTextColor(90);
+  const _emp = (state.user?.companies || []).find(c => c.id === state.companyId);
+  doc.text(((_emp?.name || '') + ' · ' + hoy).replace(/^ · /, ''), 40, 56);
+  doc.setTextColor(0);
+  doc.autoTable({ startY: 72, head: [head], body,
+    styles: { fontSize: 8, cellPadding: 3 }, headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
+    columnStyles: tab === 'clasificar' ? { 4: { halign: 'right' } } : { 1: { halign: 'center', cellWidth: 40 }, 2: { halign: 'right' } } });
+  if (nota) { const y = (doc.lastAutoTable?.finalY || 72) + 18; doc.setFontSize(10); doc.setFont(undefined, 'bold'); doc.text(nota, 40, y); }
+  doc.save(titulo.replace(/[^\w]+/g, '_') + '_' + hoy.replace(/[^\d]/g, '-') + '.pdf');
+  toast('PDF descargado', 'success');
+}
 // Clasificar una deuda (Normal / Deuda compartida / Deuda vieja) desde la vista de deudas.
 async function deudaSetEtiqueta(id, val) {
   try {
