@@ -3142,6 +3142,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
+      titulo:'🔁 v2.499.13 — Importar resumen: transferencias entre tus cuentas',
+      desc:'Al <b>importar un resumen bancario</b>, si un movimiento es una <b>transferencia entre tus propias cuentas</b>, ahora podés elegir en una columna nueva la <b>cuenta contraparte</b> (a dónde fue o de dónde vino la plata). El sistema crea también el movimiento del <b>otro lado</b> y los deja <b>vinculados</b>, igual que cuando cargás una transferencia a mano (antes quedaba registrado solo de un lado, sin la contraparte).' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
       titulo:'🔧 v2.499.12 — Tres arreglos: ticket a cuenta (tn), sueldo sin cuenta, cheques transferidos',
       desc:'<b>(1) Ticket "a cuenta (kg)":</b> el saldo en grano se guardaba 1.000 veces más grande (un ticket de 460 kg figuraba como "460 tn"). Ahora se guarda y muestra bien en toneladas (460 kg = 0,46 tn), como el resto de las cuentas en grano. <b>(2) Pago de sueldo por transferencia:</b> si la empresa <b>no tiene cuenta bancaria</b> cargada (ej. NPI), ya <b>no te obliga</b> a elegir una — el pago queda registrado igual (es solo informativo, no mueve banco). <b>(3) Cheques transferidos:</b> al registrar una entrega de arrendamiento con cheque, ahora aparecen <b>los cheques recién transferidos/recibidos</b> sin tener que recargar la página (antes quedaban ocultos por una lista vieja en memoria). <b>(4) Entrega de arrendamiento en efectivo:</b> si la empresa no tiene cajas cargadas (ej. NPI), la "Caja de la que sale" ahora se puede <b>escribir a mano</b> (antes era una lista vacía que no dejaba registrar); igual sugiere las cajas existentes si las hay.' },
@@ -46217,6 +46220,8 @@ function bcoImportResumenPreview(fuente) {
   const mon = c ? c.moneda : 'ARS';
   const movs = state._bcoImportMovs || [];
   const opts = Object.keys(BANCO_TIPOS).map(k => `<option value="${k}">${esc(BANCO_TIPOS[k].icon)} ${esc(BANCO_TIPOS[k].lbl)}</option>`).join('');
+  // Cuentas propias (para marcar una transferencia entre cuentas: crea la contrapartida).
+  const ctaOpts = `<option value="">— (no es transfer. entre tus cuentas) —</option>`+(state.cache.bancoCuentas||[]).filter(x=>x.id!==state.bancoCuentaId && x.activo!==false).map(x=>`<option value="${esc(x.id)}">↔️ ${esc(x.banco||'')}${x.alias?' · '+esc(x.alias):(x.numero?' · '+esc(x.numero):'')}</option>`).join('');
   const rows = movs.map((m,i)=>{
     const cred = Number(m.importe) >= 0;
     const dup = !!m.dup;
@@ -46225,6 +46230,7 @@ function bcoImportResumenPreview(fuente) {
       <td class="p-1"><input type="date" class="input input-sm !py-0.5 !text-xs" value="${esc((m.fecha||'').slice(0,10))}" onchange="state._bcoImportMovs[${i}].fecha=this.value"/></td>
       <td class="p-1"><input class="input input-sm !py-0.5 !text-xs w-full" value="${esc(m.concepto||'')}" onchange="state._bcoImportMovs[${i}].concepto=this.value"/>${dup?`<div class="text-[10px] text-amber-700 font-semibold mt-0.5">⚠️ Posible duplicado (ya hay uno igual ese día por ese importe)</div>`:''}</td>
       <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].tipo=this.value">${opts.replace('value="'+m.tipo+'"','value="'+m.tipo+'" selected')}</select></td>
+      <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].cuentaContraId=this.value||null">${ctaOpts.replace('value="'+(m.cuentaContraId||'')+'"','value="'+(m.cuentaContraId||'')+'" selected')}</select></td>
       <td class="p-1 text-right font-semibold ${cred?'text-green-700':'text-red-700'}"><input class="input input-sm !py-0.5 !text-xs text-right w-28" value="${esc(String(m.importe))}" onchange="state._bcoImportMovs[${i}].importe=this.value"/></td>
     </tr>`;
   }).join('');
@@ -46242,7 +46248,7 @@ function bcoImportResumenPreview(fuente) {
     size: 'max-w-4xl',
     body: `
       ${banner}
-      <div class="text-xs text-slate-500 mb-2">Fuente: <b>${fuenteLbl}</b>. Destildá los que no quieras, corregí lo que haga falta. El <b>importe negativo</b> resta (débito) y el <b>positivo</b> suma (crédito).</div>
+      <div class="text-xs text-slate-500 mb-2">Fuente: <b>${fuenteLbl}</b>. Destildá los que no quieras, corregí lo que haga falta. El <b>importe negativo</b> resta (débito) y el <b>positivo</b> suma (crédito). Si un movimiento es una <b>transferencia entre tus cuentas</b>, elegí la cuenta contraparte en esa columna: se crea también el movimiento en la otra cuenta y quedan vinculados.</div>
       ${nDup?`<div class="mb-2 p-2 rounded border bg-amber-50 border-amber-300 text-amber-800 text-xs"><b>⚠️ ${nDup} posible${nDup===1?'':'s'} duplicado${nDup===1?'':'s'}</b> (ya hay un movimiento con esa fecha e importe, quizás cargado a mano). Los dejé <b>destildados</b> para que no se dupliquen; revisá y tildá solo si de verdad son otros movimientos.</div>`:''}
       <div class="flex gap-2 mb-2 text-xs">
         <button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('.bri-chk').forEach(x=>x.checked=true)">Marcar todos</button>
@@ -46251,7 +46257,7 @@ function bcoImportResumenPreview(fuente) {
       <div class="overflow-auto max-h-[55vh] border border-slate-200 rounded">
         <table class="w-full text-xs">
           <thead class="bg-slate-50 sticky top-0"><tr>
-            <th class="p-1 w-8"></th><th class="p-1 text-left">Fecha</th><th class="p-1 text-left">Concepto</th><th class="p-1 text-left">Tipo</th><th class="p-1 text-right">Importe (${esc(mon)})</th>
+            <th class="p-1 w-8"></th><th class="p-1 text-left">Fecha</th><th class="p-1 text-left">Concepto</th><th class="p-1 text-left">Tipo</th><th class="p-1 text-left">Transfer. entre tus cuentas</th><th class="p-1 text-right">Importe (${esc(mon)})</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>

@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.12';
+const AGROCORE_VERSION = '2.499.13';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24878,6 +24878,19 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
     const importLote = 'imp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     const resumen = { creados: 0, duplicados: 0, omitidos: 0, bloqueados: 0 };
     const crear = [];
+    // TRANSFERENCIAS ENTRE CUENTAS PROPIAS: el usuario pudo asignar, por fila, una "cuenta
+    // contraparte" (a dónde fue / de dónde vino la plata). Para esas creamos el movimiento
+    // ESPEJO en la otra cuenta y los vinculamos (cuentaContraId), como el alta manual.
+    const _contraIds = [...new Set(items.map(i => i.cuentaContraId).filter(Boolean))];
+    const _contraCuentas = _contraIds.length ? await prisma.bancoCuenta.findMany({ where: { id: { in: _contraIds }, companyId: { in: cids } } }) : [];
+    const _contraById = Object.fromEntries(_contraCuentas.map(c => [c.id, c]));
+    const _contraExist = {};  // id cuenta -> Set("fecha|centavos") para no duplicar el espejo
+    for (const cc of _contraCuentas) {
+      const ex = await prisma.bancoMovimiento.findMany({ where: { cuentaId: cc.id }, select: { fecha: true, monto: true } });
+      _contraExist[cc.id] = new Set(ex.map(e => `${(e.fecha instanceof Date ? e.fecha.toISOString() : String(e.fecha)).slice(0, 10)}|${Math.round(Math.abs(Number(e.monto || 0)) * 100)}`));
+    }
+    const _label = (c) => (c.banco || '') + (c.alias ? ' · ' + c.alias : (c.numero ? ' · ' + c.numero : ''));
+    const crearMirror = [];
     for (const it of items) {
       const fechaISO = String(it.fecha || '').slice(0, 10);
       const imp = _numAr(it.importe);
@@ -24901,9 +24914,25 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
       // Saldo del resumen). Es la fuente de verdad exacta: lo mostramos tal cual, sin recalcular,
       // asi el saldo por fila SIEMPRE coincide con el banco (evita el desfase por orden intradia).
       const sBco = (it.saldo != null && isFinite(_numAr(it.saldo))) ? _numAr(it.saldo) : null;
-      crear.push({ companyId: cuenta.companyId, cuentaId: cuenta.id, fecha: fechaD, tipo, concepto: con, monto, referencia: ref || null, contraparte: it.contraparte || null, observaciones: 'Importado del resumen bancario', importLote, saldoBanco: sBco, userId: req.user?.id || null });
+      // ¿Es una transferencia entre cuentas propias? (el usuario asignó cuenta contraparte)
+      const contra = (it.cuentaContraId && it.cuentaContraId !== cuenta.id) ? _contraById[it.cuentaContraId] : null;
+      let cuentaContraId = null, contraparteLbl = it.contraparte || null;
+      if (contra) {
+        // Forzamos el tipo a transferencia según la dirección (sale = out / entra = in).
+        tipo = (imp < 0) ? 'transferencia_out' : 'transferencia_in';
+        cuentaContraId = contra.id; contraparteLbl = _label(contra);
+        // Movimiento ESPEJO en la otra cuenta (dirección opuesta), si no existe ya ahí.
+        const kEsp = `${fechaISO}|${Math.round(monto * 100)}`;
+        const setEsp = _contraExist[contra.id];
+        if (!setEsp.has(kEsp)) {
+          setEsp.add(kEsp);
+          crearMirror.push({ companyId: contra.companyId, cuentaId: contra.id, fecha: fechaD, tipo: (imp < 0 ? 'transferencia_in' : 'transferencia_out'), concepto: con, monto, referencia: ref || null, contraparte: _label(cuenta), cuentaContraId: cuenta.id, observaciones: 'Importado del resumen bancario (contrapartida)', importLote, userId: req.user?.id || null });
+        }
+      }
+      crear.push({ companyId: cuenta.companyId, cuentaId: cuenta.id, fecha: fechaD, tipo, concepto: con, monto, referencia: ref || null, contraparte: contraparteLbl, cuentaContraId, observaciones: 'Importado del resumen bancario', importLote, saldoBanco: sBco, userId: req.user?.id || null });
     }
     if (crear.length) await prisma.bancoMovimiento.createMany({ data: crear });
+    if (crearMirror.length) await prisma.bancoMovimiento.createMany({ data: crearMirror });
     resumen.creados = crear.length;
     // Auto-conciliación de cheques: cambia a "cobrado" los cheques que el banco debitó
     // (propios entregados) o acreditó (terceros depositados), de forma conservadora.
