@@ -3143,6 +3143,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
+      titulo:'💵 v2.499.14 — Pagar/cobrar más (o menos) que lo tildado, con un solo medio',
+      desc:'Al <b>pagar a un proveedor</b> o <b>cobrar a un cliente</b> con <b>un solo medio</b> (ej. efectivo), si el importe <b>no coincide</b> con lo tildado ya no te frena: si pagás/cobrás <b>de más</b>, te avisa y el sobrante queda como <b>saldo a favor</b>; si es <b>de menos</b>, se aplica de lo más viejo a lo más nuevo (pago parcial) y lo último queda pendiente. Antes esto solo funcionaba con "varios medios"; ahora también con un medio. (Caso típico: entregar $16.000.000 en efectivo para cancelar dos tickets que suman $15.652.000 — el excedente queda a favor.)' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
       titulo:'🔁 v2.499.13 — Importar resumen: transferencias entre tus cuentas',
       desc:'Al <b>importar un resumen bancario</b>, si un movimiento es una <b>transferencia entre tus propias cuentas</b>, ahora podés elegir en una columna nueva la <b>cuenta contraparte</b> (a dónde fue o de dónde vino la plata). El sistema crea también el movimiento del <b>otro lado</b> y los deja <b>vinculados</b>, igual que cuando cargás una transferencia a mano (antes quedaba registrado solo de un lado, sin la contraparte).' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
@@ -25390,8 +25393,13 @@ async function pagoCobroConfirmar(modo) {
   })) : [];
   const sumaRet = retenciones.reduce((a,r)=>a+r.importe, 0);
   if (retenciones.length && !comprobantes.length) return toast('Para registrar retenciones tenés que tildar al menos una factura.', 'warn');
-  // El neto (facturas − NC − retenciones) debe coincidir con el monto cuando se paga en la misma moneda.
-  if (comprobantes.length && !pagaOtraMoneda && Math.abs((sumaComp - sumaCred - sumaRet) - monto) > 0.01)
+  // ¿Se puede ajustar el pago/cobro cuando el monto no coincide con lo tildado?
+  // Sí cuando hay facturas tildadas, sin NC ni retenciones y en la misma moneda:
+  //  · pago MAYOR → el excedente queda como saldo a favor.
+  //  · pago MENOR → se aplica de la más vieja a la más nueva (pago parcial).
+  const _puedeAjustar = comprobantes.length && !creditos.length && sumaRet < 0.01 && !pagaOtraMoneda;
+  // El neto (facturas − NC − retenciones) debe coincidir con el monto, salvo que se pueda ajustar.
+  if (comprobantes.length && !pagaOtraMoneda && !_puedeAjustar && Math.abs((sumaComp - sumaCred - sumaRet) - monto) > 0.01)
     return toast(`El neto (facturas ${monedaFmt(monedaDeuda,sumaComp)} − NC ${monedaFmt(monedaDeuda,sumaCred)}${sumaRet?` − retenciones ${monedaFmt(monedaDeuda,sumaRet)}`:''}) no coincide con el monto (${monedaFmt(monedaDeuda,monto)})`, 'error');
 
   const body = {
@@ -25576,6 +25584,25 @@ async function pagoCobroConfirmar(modo) {
       const otraEmp = document.getElementById('pc-empresa-inter')?.value;
       if (!otraEmp) return toast('Seleccioná la firma del grupo', 'warn');
       body.empresaDestinoId = otraEmp;
+    }
+  }
+  // Ajuste cuando el MONTO (lo que pagás/cobrás) no coincide con lo tildado (un solo medio):
+  //  · monto MAYOR → el excedente queda como saldo a favor del contacto.
+  //  · monto MENOR → se aplica de la factura más vieja a la más nueva (pago parcial).
+  if (_puedeAjustar && Math.abs(monto - sumaComp) > 0.02) {
+    const quien = esPago ? 'proveedor' : 'cliente';
+    const facs = comprobantes.map(c => { const it=(d.comprobantes||[]).find(x=>x.id===c.ctaCteId)||{}; return { id:c.ctaCteId, fecha: it.fecha||'', saldo: Number(it.saldoPendiente!=null?it.saldoPendiente:c.importeAplicado)||0 }; }).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+    const totalSaldos = facs.reduce((a,f)=>a+f.saldo,0);
+    if (monto > totalSaldos + 0.02) {
+      const exceso = Math.round((monto-totalSaldos)*100)/100;
+      if (!confirm(`Vas a ${esPago?'pagar':'cobrar'} ${fmt$(monto)} y las facturas/tickets tildados suman ${fmt$(totalSaldos)}.\n\nEl sobrante de ${fmt$(exceso)} queda como SALDO A FAVOR del ${quien}, para aplicarlo a otro comprobante más adelante.\n\n¿Registrar igual?`)) return;
+      body.comprobantes = facs.map(f=>({ ctaCteId:f.id, importeAplicado:f.saldo }));
+      body.excedenteACuenta = exceso;
+    } else {
+      if (!confirm(`Con ${fmt$(monto)} no alcanza para ${esPago?'pagar':'saldar'} todo lo tildado (${fmt$(totalSaldos)}).\n\nSe aplica de lo MÁS VIEJO a lo más nuevo; lo último cubierto queda con el saldo pendiente para la próxima vez.\n\n¿Continuar?`)) return;
+      let rem = monto; const nuevos=[];
+      for (const f of facs){ if(rem<=0.01) break; const ap=Math.min(f.saldo,rem); if(ap>0.01){ nuevos.push({ ctaCteId:f.id, importeAplicado:Math.round(ap*100)/100 }); rem=Math.round((rem-ap)*100)/100; } }
+      body.comprobantes = nuevos;
     }
   }
   } // fin else (medio único)
