@@ -1170,6 +1170,7 @@ const MODULES = [
   { id:'usuarios',      label:'Usuarios',             icon:'👤', perm:'*',               section:'Administración' },
   { id:'roles',         label:'Roles y permisos',     icon:'🔐', perm:'*',               section:'Administración' },
   { id:'empresas',      label:'Empresas',             icon:'🏢', perm:'*',               section:'Administración' },
+  { id:'auditoria',     label:'Auditoría',            icon:'🕵️', perm:'*',               section:'Administración' },
   { id:'configuracion', label:'Configuración',        icon:'⚙️', perm:null,              section:'Administración' },
 
   // ===== COMERCIAL / AGROCORE — CRM de la empresa de software (vendedores, partners,
@@ -3141,6 +3142,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'09/12/2026',
+      titulo:'🕵️ v2.499.11 — Auditoría: quién hizo qué y cuándo',
+      desc:'Nueva pantalla <b>Administración → Auditoría</b> (solo Super Admin): registra automáticamente cada acción que <b>crea, edita, borra o transfiere</b> datos sensibles (cheques, cobros, pagos, facturas, tickets, cuenta corriente, stock, usuarios, etc.), con el <b>usuario, la fecha/hora y qué tocó</b>. Se puede <b>filtrar</b> por entidad, acción, usuario, rango de fechas y búsqueda. Sirve para rastrear rápido si algo lo cambió una persona o un proceso. <i>Empieza a registrar desde ahora (no reconstruye lo anterior).</i>' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
       titulo:'🔄 v2.499.10 — Re-sincronizar cheques transferidos',
       desc:'En <b>Cheques</b> hay un botón nuevo <b>"🔄 Re-sincronizar transferidos"</b>: si algún cheque que se <b>transfirió a otra empresa</b> quedó figurando por error <b>"en cartera"</b>, este botón lo vuelve a su estado correcto <b>"Transferido"</b>. Primero te dice cuántos encontró y pide confirmación; <b>no toca ningún otro cheque</b>. Útil si tras una actualización algún estado quedó revertido.' },
@@ -33375,6 +33379,44 @@ function _tkFecha(x){ if(!x) return '—'; const m=String(x).slice(0,10).match(/
 function _kg(n){ return (Number(n)||0).toLocaleString('es-AR',{maximumFractionDigits:0})+' kg'; }
 function _mesLbl(ym){ const m=String(ym).match(/^(\d{4})-(\d{2})$/); if(!m) return ym; const MM=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']; return MM[Number(m[2])-1]+' '+m[1]; }
 // 📊 Resumen de kilos: histórico total + del período, mensual y por producto.
+// 🕵️ Auditoría: registro de acciones (quién hizo qué y cuándo). Solo Super Admin.
+const _AUD_ENT={cheque:'Cheque',cobro:'Cobro',pago:'Pago',factura_compra:'Factura compra',factura_venta:'Factura venta',ticket:'Ticket',ctacte:'Cuenta corriente',banco_movimiento:'Mov. banco',banco_cuenta:'Cuenta banco',efectivo:'Efectivo',cliente:'Cliente',proveedor:'Proveedor',producto:'Producto',movimiento_stock:'Mov. stock',liquidacion:'Liquidación',guia_hacienda:'Guía',usuario:'Usuario',rol:'Rol',empresa:'Empresa',molienda:'Molienda',canje:'Canje'};
+const _AUD_ACC={crear:'➕ Creó',editar:'✏️ Editó',borrar:'🗑️ Borró',transferir:'🔄 Transfirió',resync:'🔄 Re-sincronizó',cambiar_estado:'🔁 Cambió estado',deshacer:'↩️ Deshizo'};
+pages.auditoria = async function(){
+  setHeader('Auditoría','Registro de acciones: quién hizo qué y cuándo');
+  if(!state.user?.superAdmin){ $('#page-body').innerHTML = `<div class="stub-card">Solo el Super Admin puede ver la auditoría.</div>`; return; }
+  state._audFiltro = state._audFiltro || { entidad:'', accion:'', texto:'', desde:'', hasta:'' };
+  const f = state._audFiltro;
+  $('#page-body').innerHTML = `<div class="text-slate-500 text-sm py-6">Cargando…</div>`;
+  let rows=[];
+  try{ const qs=new URLSearchParams(Object.entries(f).filter(([k,v])=>v)).toString(); rows=(await api('/api/auditoria'+(qs?'?'+qs:''))).data||[]; }
+  catch(e){ $('#page-body').innerHTML=`<div class="text-red-600 py-4">${esc(e.message)}</div>`; return; }
+  const entOpts = '<option value="">Todas</option>'+Object.entries(_AUD_ENT).map(([k,v])=>`<option value="${k}" ${f.entidad===k?'selected':''}>${esc(v)}</option>`).join('');
+  const accOpts = '<option value="">Todas</option>'+Object.entries(_AUD_ACC).map(([k,v])=>`<option value="${k}" ${f.accion===k?'selected':''}>${esc(v.replace(/^[^ ]+ /,''))}</option>`).join('');
+  const setF=(k)=>`onchange="state._audFiltro.${k}=this.value;pages.auditoria()"`;
+  const filas = rows.length ? rows.map(r=>`<tr class="table-row">
+      <td class="whitespace-nowrap text-xs">${r.fecha?new Date(r.fecha).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'—'}</td>
+      <td class="text-xs font-medium">${esc(r.userAlias||'—')}</td>
+      <td class="text-xs">${esc((_AUD_ACC[r.accion]||r.accion||''))}</td>
+      <td class="text-xs">${esc(_AUD_ENT[r.entidad]||r.entidad||'')}</td>
+      <td class="text-[10px] text-slate-400 font-mono">${esc(r.entidadId||'')}</td>
+      <td class="text-[10px] text-slate-400 font-mono">${esc(r.metodo||'')} ${esc(r.ruta||'')}</td>
+    </tr>`).join('') : `<tr><td colspan="6" class="text-center text-slate-400 py-8">Sin registros para ese filtro.</td></tr>`;
+  $('#page-body').innerHTML = `
+    <div class="flex flex-wrap items-end gap-2 mb-3">
+      <div><label class="label text-xs">Entidad</label><select class="input text-sm" ${setF('entidad')}>${entOpts}</select></div>
+      <div><label class="label text-xs">Acción</label><select class="input text-sm" ${setF('accion')}>${accOpts}</select></div>
+      <div><label class="label text-xs">Desde</label><input type="date" class="input text-sm" value="${esc(f.desde)}" ${setF('desde')}/></div>
+      <div><label class="label text-xs">Hasta</label><input type="date" class="input text-sm" value="${esc(f.hasta)}" ${setF('hasta')}/></div>
+      <div class="flex-1 min-w-[160px]"><label class="label text-xs">Buscar</label><input class="input text-sm" value="${esc(f.texto)}" placeholder="usuario, ruta, id…" onchange="state._audFiltro.texto=this.value;pages.auditoria()"/></div>
+      <button class="btn btn-ghost text-xs" onclick="state._audFiltro={entidad:'',accion:'',texto:'',desde:'',hasta:''};pages.auditoria()">Limpiar</button>
+    </div>
+    <div class="text-xs text-slate-500 mb-1">${rows.length} registro(s) (últimos 500). Se registra automáticamente cada acción que crea, edita, borra o transfiere datos sensibles.</div>
+    <div class="kpi p-0 overflow-hidden"><table class="data">
+      <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Entidad</th><th>ID</th><th>Ruta</th></tr></thead>
+      <tbody>${filas}</tbody>
+    </table></div>`;
+};
 pages.resumenKg = async function(){
   const body = $('#page-body');
   // Filtro: por defecto el último mes (últimos ~30 días). Editable.

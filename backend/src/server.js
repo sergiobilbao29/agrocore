@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.10';
+const AGROCORE_VERSION = '2.499.11';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -120,6 +120,77 @@ const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 
 app.use(cors({ origin: CORS_ORIGIN }));
 app.use(express.json({ limit: '10mb' }));
+
+// ===== AUDITORIA =====
+// Clasifica una ruta mutante en { entidad, accion } para el log. Solo se auditan
+// las rutas sensibles (plata, comprobantes, stock, usuarios, etc.).
+function _auditClasificar(path, method) {
+  const p = String(path || '');
+  const acc = /resync-transferidos/.test(p) ? 'resync'
+    : /transferir-empresa/.test(p) ? 'transferir'
+    : /cambiar-estado/.test(p) ? 'cambiar_estado'
+    : /deshacer|anular/.test(p) ? 'deshacer'
+    : method === 'POST' ? 'crear' : (method === 'DELETE' ? 'borrar' : 'editar');
+  const map = [
+    [/\/api\/cheques/, 'cheque'],
+    [/\/api\/cobros-clientes/, 'cobro'],
+    [/\/api\/pagos-proveedores/, 'pago'],
+    [/\/api\/facturas-compra/, 'factura_compra'],
+    [/\/api\/facturas/, 'factura_venta'],
+    [/\/api\/tickets/, 'ticket'],
+    [/\/api\/ctas-ctes/, 'ctacte'],
+    [/\/api\/banco-movimientos/, 'banco_movimiento'],
+    [/\/api\/banco-cuentas/, 'banco_cuenta'],
+    [/\/api\/efectivo/, 'efectivo'],
+    [/\/api\/clientes/, 'cliente'],
+    [/\/api\/proveedores/, 'proveedor'],
+    [/\/api\/productos/, 'producto'],
+    [/\/api\/movimientos/, 'movimiento_stock'],
+    [/\/api\/liquidaciones/, 'liquidacion'],
+    [/\/api\/guias/, 'guia_hacienda'],
+    [/\/api\/usuarios/, 'usuario'],
+    [/\/api\/roles/, 'rol'],
+    [/\/api\/empresas/, 'empresa'],
+    [/\/api\/molienda/, 'molienda'],
+    [/\/api\/canje/, 'canje'],
+  ];
+  for (const [re, ent] of map) { if (re.test(p)) return { entidad: ent, accion: acc }; }
+  return { entidad: null, accion: acc };
+}
+async function _audit(req, { entidad, entidadId, accion, resumen }) {
+  try {
+    await prisma.auditLog.create({ data: {
+      companyId: req.companyId,
+      userId: req.user?.id || null,
+      userAlias: req.user?.alias || req.user?.nombre || req.user?.email || null,
+      entidad, entidadId: entidadId || null, accion,
+      metodo: req.method || null, ruta: (req.originalUrl || req.path || '').slice(0, 300),
+      resumen: resumen || null,
+      ip: String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 60) || null,
+    }});
+  } catch (_) { /* nunca romper la operacion por el log */ }
+}
+// Middleware: tras cada request MUTANTE y EXITOSO sobre una ruta sensible, deja un
+// registro de auditoria (quien, que, cuando). No corta ni demora la respuesta.
+app.use((req, res, next) => {
+  const m = req.method;
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
+  if (!/^\/api\//.test(req.path || '')) return next();
+  res.on('finish', () => {
+    try {
+      if (res.statusCode < 200 || res.statusCode >= 300) return;   // solo acciones exitosas
+      if (!req.companyId) return;                                   // sin empresa activa, no audita
+      const { entidad, accion } = _auditClasificar(req.path, m);
+      if (!entidad) return;
+      // id del recurso: 4to segmento de /api/<recurso>/<id>/... (si parece un id, no una sub-ruta)
+      const parts = String(req.path || '').split('/').filter(Boolean); // ['api','cheques','<id>',...]
+      const cand = parts[2] || null;
+      const entidadId = (cand && /^[A-Za-z0-9_-]{8,}$/.test(cand) && !/^(resync|importar|vender|parse|preview)/.test(cand)) ? cand : null;
+      _audit(req, { entidad, entidadId, accion });
+    } catch (_) {}
+  });
+  next();
+});
 
 // Servir el HTML del frontend desde el mismo dominio (C:\AgroCore\AgroCore-web.html)
 // accesible como GET /app. Al vivir todo bajo la misma URL, se elimina CORS y se
@@ -8717,6 +8788,28 @@ app.post('/api/cheques/resync-transferidos', requireCompany, requirePermission('
       data: { estado: 'transferido' },
     });
     res.json({ ok: true, corregidos: r.count });
+  } catch (e) { next(e); }
+});
+// Auditoria: consulta del registro de acciones (solo Super Admin). Filtros por
+// entidad, accion, usuario, rango de fechas y texto libre.
+app.get('/api/auditoria', requireCompany, async (req, res, next) => {
+  try {
+    if (!req.user?.superAdmin) return res.status(403).json({ ok: false, error: 'Solo Super Admin puede ver la auditoría' });
+    const where = { companyId: req.companyId };
+    if (req.query.entidad) where.entidad = String(req.query.entidad);
+    if (req.query.accion) where.accion = String(req.query.accion);
+    if (req.query.userId) where.userId = String(req.query.userId);
+    if (req.query.desde || req.query.hasta) {
+      where.fecha = {};
+      if (req.query.desde) where.fecha.gte = new Date(String(req.query.desde) + 'T00:00:00');
+      if (req.query.hasta) where.fecha.lte = new Date(String(req.query.hasta) + 'T23:59:59');
+    }
+    if (req.query.texto) {
+      const t = String(req.query.texto);
+      where.OR = [{ resumen: { contains: t, mode: 'insensitive' } }, { ruta: { contains: t, mode: 'insensitive' } }, { userAlias: { contains: t, mode: 'insensitive' } }, { entidadId: { contains: t } }];
+    }
+    const data = await prisma.auditLog.findMany({ where, orderBy: { fecha: 'desc' }, take: 500 });
+    res.json({ ok: true, data });
   } catch (e) { next(e); }
 });
 app.post('/api/cheques/:id/transferir-empresa', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {

@@ -108,6 +108,7 @@ model Company {
   creditos        Credito[]
   bancoCuentas    BancoCuenta[]
   importLotes     ImportLote[]
+  auditLogs       AuditLog[]
   intercoOrigen   IntercompanyMovimiento[] @relation("IntercoOrigen")
   intercoDestino  IntercompanyMovimiento[] @relation("IntercoDestino")
   compensaciones  Compensacion[]
@@ -3778,4 +3779,29 @@ model Ticket {
   @@index([companyId, fecha])
   @@index([companyId, modo])
   @@index([contactoTipo, contactoId])
+}
+
+// Auditoria: registro de acciones que modifican datos (crear/editar/borrar/...),
+// para saber quien hizo que y cuando. Lo escribe un middleware global tras cada
+// request mutante exitoso. Solo lo consulta el Super Admin.
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String
+  userId     String?
+  userAlias  String?
+  fecha      DateTime @default(now())
+  entidad    String                 // cheque | cobro | pago | factura_compra | factura_venta | ticket | ctacte | ...
+  entidadId  String?
+  accion     String                 // crear | editar | borrar | transferir | resync | cambiar_estado | ...
+  metodo     String?                // POST | PUT | DELETE
+  ruta       String?                // path del endpoint
+  resumen    String?                // texto legible
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, fecha])
+  @@index([entidad])
+  @@index([userId])
 }
