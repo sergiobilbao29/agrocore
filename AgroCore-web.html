@@ -3143,6 +3143,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
+      titulo:'🏷️ v2.499.15 — Importar resumen: clasificar por categoría (Gastos por categoría)',
+      desc:'Al <b>importar un resumen bancario</b> ahora podés asignar una <b>categoría de gasto</b> a cada movimiento (columna nueva en la revisión). Con eso los gastos/pagos importados aparecen en <b>Tablero → Gastos por categoría</b> (antes no se tomaban porque no tenían categoría). Además el reporte ahora cuenta <b>cualquier egreso del banco</b> que tenga categoría (débito, transferencia, comisión, impuesto, etc.), no solo débitos y transferencias.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
       titulo:'💵 v2.499.14 — Pagar/cobrar más (o menos) que lo tildado, con un solo medio',
       desc:'Al <b>pagar a un proveedor</b> o <b>cobrar a un cliente</b> con <b>un solo medio</b> (ej. efectivo), si el importe <b>no coincide</b> con lo tildado ya no te frena: si pagás/cobrás <b>de más</b>, te avisa y el sobrante queda como <b>saldo a favor</b>; si es <b>de menos</b>, se aplica de lo más viejo a lo más nuevo (pago parcial) y lo último queda pendiente. Antes esto solo funcionaba con "varios medios"; ahora también con un medio. (Caso típico: entregar $16.000.000 en efectivo para cancelar dos tickets que suman $15.652.000 — el excedente queda a favor.)' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
@@ -46236,6 +46239,8 @@ async function bcoImportResumenSubir() {
     if (!r.ok || !r.movimientos?.length) { if (st) st.textContent = ''; return toast(r.error || 'No reconocí movimientos en el archivo','error'); }
     state._bcoImportMovs = r.movimientos;
     state._bcoImportMeta = { detectado: r.detectado || null, alerta: r.alerta || null, coincide: r.coincideCuenta, saldoBanco: (r.saldoBanco!=null?Number(r.saldoBanco):null), saldoBancoConfiable: !!r.saldoBancoConfiable };
+    // Categorías de gasto (para poder clasificar cada movimiento en la revisión).
+    if (!state.cache.categoriasGasto) { try { state.cache.categoriasGasto = (await api('/api/categorias-gasto')).data || []; } catch { state.cache.categoriasGasto = []; } }
     bcoImportResumenPreview(r.fuente);
   } catch (e) {
     if (st) st.textContent = '';
@@ -46249,6 +46254,8 @@ function bcoImportResumenPreview(fuente) {
   const opts = Object.keys(BANCO_TIPOS).map(k => `<option value="${k}">${esc(BANCO_TIPOS[k].icon)} ${esc(BANCO_TIPOS[k].lbl)}</option>`).join('');
   // Cuentas propias (para marcar una transferencia entre cuentas: crea la contrapartida).
   const ctaOpts = `<option value="">— (no es transfer. entre tus cuentas) —</option>`+(state.cache.bancoCuentas||[]).filter(x=>x.id!==state.bancoCuentaId && x.activo!==false).map(x=>`<option value="${esc(x.id)}">↔️ ${esc(x.banco||'')}${x.alias?' · '+esc(x.alias):(x.numero?' · '+esc(x.numero):'')}</option>`).join('');
+  // Categoría de gasto (para que el movimiento aparezca en "Gastos por categoría").
+  const catOpts = (typeof catGastoTreeOptions==='function') ? catGastoTreeOptions('', {rootLabel:'— sin categoría —'}) : '<option value="">— sin categoría —</option>';
   const rows = movs.map((m,i)=>{
     const cred = Number(m.importe) >= 0;
     const dup = !!m.dup;
@@ -46258,6 +46265,7 @@ function bcoImportResumenPreview(fuente) {
       <td class="p-1"><input class="input input-sm !py-0.5 !text-xs w-full" value="${esc(m.concepto||'')}" onchange="state._bcoImportMovs[${i}].concepto=this.value"/>${dup?`<div class="text-[10px] text-amber-700 font-semibold mt-0.5">⚠️ Posible duplicado (ya hay uno igual ese día por ese importe)</div>`:''}</td>
       <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].tipo=this.value">${opts.replace('value="'+m.tipo+'"','value="'+m.tipo+'" selected')}</select></td>
       <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].cuentaContraId=this.value||null">${ctaOpts.replace('value="'+(m.cuentaContraId||'')+'"','value="'+(m.cuentaContraId||'')+'" selected')}</select></td>
+      <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].categoriaGastoId=this.value||null">${catOpts.replace('value="'+(m.categoriaGastoId||'')+'"','value="'+(m.categoriaGastoId||'')+'" selected')}</select></td>
       <td class="p-1 text-right font-semibold ${cred?'text-green-700':'text-red-700'}"><input class="input input-sm !py-0.5 !text-xs text-right w-28" value="${esc(String(m.importe))}" onchange="state._bcoImportMovs[${i}].importe=this.value"/></td>
     </tr>`;
   }).join('');
@@ -46275,7 +46283,7 @@ function bcoImportResumenPreview(fuente) {
     size: 'max-w-4xl',
     body: `
       ${banner}
-      <div class="text-xs text-slate-500 mb-2">Fuente: <b>${fuenteLbl}</b>. Destildá los que no quieras, corregí lo que haga falta. El <b>importe negativo</b> resta (débito) y el <b>positivo</b> suma (crédito). Si un movimiento es una <b>transferencia entre tus cuentas</b>, elegí la cuenta contraparte en esa columna: se crea también el movimiento en la otra cuenta y quedan vinculados.</div>
+      <div class="text-xs text-slate-500 mb-2">Fuente: <b>${fuenteLbl}</b>. Destildá los que no quieras, corregí lo que haga falta. El <b>importe negativo</b> resta (débito) y el <b>positivo</b> suma (crédito). Si un movimiento es una <b>transferencia entre tus cuentas</b>, elegí la cuenta contraparte en esa columna: se crea también el movimiento en la otra cuenta y quedan vinculados. Asigná una <b>categoría</b> a los gastos/pagos para que aparezcan en <b>Gastos por categoría</b>.</div>
       ${nDup?`<div class="mb-2 p-2 rounded border bg-amber-50 border-amber-300 text-amber-800 text-xs"><b>⚠️ ${nDup} posible${nDup===1?'':'s'} duplicado${nDup===1?'':'s'}</b> (ya hay un movimiento con esa fecha e importe, quizás cargado a mano). Los dejé <b>destildados</b> para que no se dupliquen; revisá y tildá solo si de verdad son otros movimientos.</div>`:''}
       <div class="flex gap-2 mb-2 text-xs">
         <button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('.bri-chk').forEach(x=>x.checked=true)">Marcar todos</button>
@@ -46284,7 +46292,7 @@ function bcoImportResumenPreview(fuente) {
       <div class="overflow-auto max-h-[55vh] border border-slate-200 rounded">
         <table class="w-full text-xs">
           <thead class="bg-slate-50 sticky top-0"><tr>
-            <th class="p-1 w-8"></th><th class="p-1 text-left">Fecha</th><th class="p-1 text-left">Concepto</th><th class="p-1 text-left">Tipo</th><th class="p-1 text-left">Transfer. entre tus cuentas</th><th class="p-1 text-right">Importe (${esc(mon)})</th>
+            <th class="p-1 w-8"></th><th class="p-1 text-left">Fecha</th><th class="p-1 text-left">Concepto</th><th class="p-1 text-left">Tipo</th><th class="p-1 text-left">Transfer. entre tus cuentas</th><th class="p-1 text-left">Categoría</th><th class="p-1 text-right">Importe (${esc(mon)})</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>

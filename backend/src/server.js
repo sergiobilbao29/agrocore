@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.14';
+const AGROCORE_VERSION = '2.499.15';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -11921,11 +11921,12 @@ app.get('/api/reporte-gastos', requireCompany, requirePermission('reportes:read'
         if (!pasaQuien(e.caja, e.observaciones)) continue;
         addGasto(Number(e.monto) || 0, e.categoriaGastoId || catIdFromTexto(e.observaciones));
       }
-      // Banco: EGRESOS del día a día (débito / transferencia saliente). Solo contamos
-      // los que vienen de Movimientos diarios (tienen categoriaGastoId o el texto
-      // "Categoría:"), para NO sumar extracciones, comisiones, cuotas, impuestos u otros
-      // movimientos del banco que no son gastos cargados a mano.
-      const EGRESO_BANCO = ['debito', 'transferencia_out'];
+      // Banco: EGRESOS del día a día. Contamos CUALQUIER egreso del banco que tenga
+      // categoría del árbol (o el texto "Categoría:"), incluido lo que se clasificó al
+      // importar un resumen (débito, transferencia, comisión, impuesto, etc.). Los que NO
+      // tienen categoría (pagos a proveedor, cuotas, etc.) NO se cuentan acá: ya se cuentan
+      // por su factura o no son gasto por categoría.
+      const EGRESO_BANCO = BANCO_TIPOS_EGRESO;
       const ban = await prisma.bancoMovimiento.findMany({
         where: { companyId: req.companyId, tipo: { in: EGRESO_BANCO }, ...whereFecha },
         select: { monto: true, categoriaGastoId: true, clasificacion: true, contraparte: true, observaciones: true },
@@ -24929,7 +24930,10 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
           crearMirror.push({ companyId: contra.companyId, cuentaId: contra.id, fecha: fechaD, tipo: (imp < 0 ? 'transferencia_in' : 'transferencia_out'), concepto: con, monto, referencia: ref || null, contraparte: _label(cuenta), cuentaContraId: cuenta.id, observaciones: 'Importado del resumen bancario (contrapartida)', importLote, userId: req.user?.id || null });
         }
       }
-      crear.push({ companyId: cuenta.companyId, cuentaId: cuenta.id, fecha: fechaD, tipo, concepto: con, monto, referencia: ref || null, contraparte: contraparteLbl, cuentaContraId, observaciones: 'Importado del resumen bancario', importLote, saldoBanco: sBco, userId: req.user?.id || null });
+      // Categoría de gasto (opcional, elegida en la revisión): hace que el movimiento
+      // aparezca en el reporte "Gastos por categoría". Clasificación por defecto = empresa.
+      const _catGasto = (it.categoriaGastoId && String(it.categoriaGastoId)) || null;
+      crear.push({ companyId: cuenta.companyId, cuentaId: cuenta.id, fecha: fechaD, tipo, concepto: con, monto, referencia: ref || null, contraparte: contraparteLbl, cuentaContraId, categoriaGastoId: _catGasto, clasificacion: it.clasificacion || (_catGasto ? 'empresa' : null), observaciones: 'Importado del resumen bancario', importLote, saldoBanco: sBco, userId: req.user?.id || null });
     }
     if (crear.length) await prisma.bancoMovimiento.createMany({ data: crear });
     if (crearMirror.length) await prisma.bancoMovimiento.createMany({ data: crearMirror });
