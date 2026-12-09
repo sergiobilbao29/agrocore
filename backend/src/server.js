@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.9';
+const AGROCORE_VERSION = '2.499.10';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -8698,6 +8698,26 @@ const transferirChequeSchema = z.object({
   empresaDestinoId: z.string().min(1),
   fecha: zFecha.optional(),
   observaciones: z.string().nullable().optional(),
+});
+// Re-sincroniza el estado de los cheques TRANSFERIDOS a otra empresa que, por algún
+// motivo (ej. una migración que revirtió el estado a su default 'en_cartera'), quedaron
+// figurando "en cartera" aunque ya salieron (tienen destinoEmpresaId cargado). Los vuelve
+// a 'transferido'. NO toca ningún otro cheque. Devuelve cuántos corrigió.
+app.post('/api/cheques/resync-transferidos', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
+  try {
+    const afectados = await prisma.cheque.findMany({
+      where: { companyId: req.companyId, destinoEmpresaId: { not: null }, estado: 'en_cartera' },
+      select: { id: true, nroCheque: true, monto: true, destinoEmpresaId: true },
+    });
+    if (req.query.preview === '1' || req.body?.preview) {
+      return res.json({ ok: true, preview: true, cantidad: afectados.length });
+    }
+    const r = await prisma.cheque.updateMany({
+      where: { companyId: req.companyId, destinoEmpresaId: { not: null }, estado: 'en_cartera' },
+      data: { estado: 'transferido' },
+    });
+    res.json({ ok: true, corregidos: r.count });
+  } catch (e) { next(e); }
 });
 app.post('/api/cheques/:id/transferir-empresa', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
   try {

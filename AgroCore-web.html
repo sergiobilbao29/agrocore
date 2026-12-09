@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
+      titulo:'🔄 v2.499.10 — Re-sincronizar cheques transferidos',
+      desc:'En <b>Cheques</b> hay un botón nuevo <b>"🔄 Re-sincronizar transferidos"</b>: si algún cheque que se <b>transfirió a otra empresa</b> quedó figurando por error <b>"en cartera"</b>, este botón lo vuelve a su estado correcto <b>"Transferido"</b>. Primero te dice cuántos encontró y pide confirmación; <b>no toca ningún otro cheque</b>. Útil si tras una actualización algún estado quedó revertido.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'08/12/2026',
       titulo:'🏷️ v2.499.9 — Clasificar la deuda al cargar la factura de compra',
       desc:'Ahora al <b>cargar una factura de compra</b> podés elegir directamente la <b>clasificación de la deuda</b> (<b>Normal / Deuda compartida / Deuda vieja</b>) — está debajo de Observaciones. Antes había que cargarla y después clasificarla desde <b>Cuentas a pagar → Deudas (clasificación)</b>; esa vista sigue estando para cambiarla cuando quieras, pero ya podés dejarla puesta de una.' },
@@ -20630,6 +20633,20 @@ function chequeBadge(estado) {
 }
 
 // --- Gestor de estados de cheque (agregar / renombrar / eliminar) ---
+// Re-sincroniza los cheques que se transfirieron a otra empresa pero quedaron figurando
+// "en cartera" (ej. tras una migración que revirtió el estado). Los vuelve a "transferido".
+async function chqResyncTransferidos(){
+  let n=0;
+  try{ const p=await api('/api/cheques/resync-transferidos?preview=1',{method:'POST',body:JSON.stringify({preview:true})}); n=p.cantidad||0; }
+  catch(e){ return toast(e.message,'error'); }
+  if(!n){ return toast('No hay cheques transferidos en cartera para corregir en esta empresa.','info'); }
+  if(!confirm(`Se encontraron ${n} cheque(s) que se transfirieron a otra empresa pero figuran "en cartera".\n\n¿Volverlos a estado "Transferido"? (No toca ningún otro cheque.)`)) return;
+  try{
+    const r=await api('/api/cheques/resync-transferidos',{method:'POST',body:JSON.stringify({})});
+    toast(`${r.corregidos||0} cheque(s) re-sincronizado(s) a "transferido".`,'success');
+    delete state.cache.cheques; pages.cheques();
+  }catch(e){ toast(e.message,'error'); }
+}
 async function chqEstadosManager(){
   try { state.cache.chequeEstados = (await api('/api/cheque-estados')).data || []; } catch {}
   const ests = state.cache.chequeEstados || [];
@@ -20873,6 +20890,7 @@ pages.cheques = async function() {
           ${can('finanzas:update') ? `<button class="btn btn-secondary" title="Vender / descontar cheques de terceros en el banco" onclick="chqVenderForm()">💵 Vender cheques</button>`:''}
           ${colMenuBtn('cheques')}
           ${can('finanzas:update') ? `<button class="btn btn-secondary" title="Agregar, renombrar o quitar estados de cheque" onclick="chqEstadosManager()">⚙️ Estados</button>`:''}
+          ${(state.user?.superAdmin||can('finanzas:update')) ? `<button class="btn btn-ghost text-amber-700" title="Vuelve a 'transferido' los cheques que se transfirieron a otra empresa pero figuran en cartera" onclick="chqResyncTransferidos()">🔄 Re-sincronizar transferidos</button>`:''}
           ${can('finanzas:create') ? `<button class="btn btn-secondary" title="Importar un e-cheq desde el PDF del homebanking (Galicia, etc.)" onclick="document.getElementById('chq-pdf-file').click()">📄 Importar PDF</button>`:''}
           ${can('finanzas:create') ? `<input type="file" id="chq-pdf-file" accept="application/pdf,.pdf" class="hidden" multiple onchange="chqImportarPdf(this)"/>`:''}
           ${can('finanzas:create') ? `<button class="btn btn-primary" onclick="chqForm()">+ Nuevo</button>`:''}
