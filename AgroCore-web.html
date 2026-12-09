@@ -3141,6 +3141,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'08/12/2026',
+      titulo:'🏷️ v2.499.9 — Clasificar la deuda al cargar la factura de compra',
+      desc:'Ahora al <b>cargar una factura de compra</b> podés elegir directamente la <b>clasificación de la deuda</b> (<b>Normal / Deuda compartida / Deuda vieja</b>) — está debajo de Observaciones. Antes había que cargarla y después clasificarla desde <b>Cuentas a pagar → Deudas (clasificación)</b>; esa vista sigue estando para cambiarla cuando quieras, pero ya podés dejarla puesta de una.' },
     { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'07/12/2026',
       titulo:'🏷️ v2.499.8 — Vista de Deudas con clasificación (vieja / compartida) + PDF',
       desc:'Nueva solapa <b>“🏷️ Deudas (clasificación)”</b> en <b>Cuentas corrientes</b>: una lista con <b>todas las deudas pendientes</b> (facturas y tickets a pagar y a cobrar), con contacto, comprobante, vencimiento y saldo, donde podés <b>clasificar cada una</b> como <b>Normal</b>, <b>Deuda compartida</b> o <b>Deuda vieja</b> y <b>filtrar</b> por esa clasificación (y por a pagar / a cobrar, o buscar). Pensado para dejar de llevar ese control en Excel. Se suma a la clasificación de cheques que ya está en la lista de Cheques. <br>Además, al <b>importar por PDF las facturas de luz de cooperativas</b> (“liquidación de servicios”), el lector ahora toma bien el <b>total</b>: suma las <b>tasas e impuestos municipales</b> (Tasa Reg., Seguridad Eléctrica, Municipal, FODEP) que antes quedaban afuera y hacían que el total no coincidiera. <br>Y en <b>Cuentas a pagar / a cobrar</b> (y en la vista de Deudas) hay un botón <b>“📄 Descargar PDF”</b> para bajar la lista y compartirla (ej. mandarla al grupo de la planta y cotejar saldos).' },
@@ -19302,6 +19305,13 @@ async function compForm(pre) {
         <div class="col-span-2 md:col-span-2"><div id="comp-t-check" class="text-xs"></div></div>
       </div>
       <div class="mt-3"><label class="label">Observaciones</label><textarea id="f-obs" class="input" rows="2"></textarea></div>
+      <div class="mt-3"><label class="label">Clasificación de la deuda <span class="text-slate-400 font-normal">(para la vista de Deudas)</span></label>
+        <select id="comp-etiqueta" class="input input-sm" style="max-width:280px">
+          <option value="">Normal</option>
+          <option value="deuda_compartida">Deuda compartida</option>
+          <option value="deuda_vieja">Deuda vieja</option>
+        </select>
+      </div>
       ${(state.usaProduccionIndustrial && !state._compEdit) ? `
       <div class="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
         <label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" id="comp-luz-prod" onchange="var r=document.getElementById('comp-luz-rango'); if(r) r.style.display=this.checked?'grid':'none'"/> ⚡ <b>Es factura de luz que aplica a la producción</b></label>
@@ -20125,6 +20135,7 @@ async function compSave() {
     clasificacion: $('#fc-clasif')?.value || 'empresa',
     categoriaGastoId: $('#fc-catgasto')?.value || null,
     observaciones: $('#f-obs').value.trim()||null,
+    etiquetaDeuda: $('#comp-etiqueta')?.value || null,
     items,
     otrosTributos: (state._compTributos || []).filter(t => t.descripcion || t.importe || t.alicuota),
   };

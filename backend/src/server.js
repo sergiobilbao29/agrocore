@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.8';
+const AGROCORE_VERSION = '2.499.9';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6522,7 +6522,7 @@ function _condicionDiasFrom(cond, diasExpl) {
   return null;
 }
 
-async function crearCtaCteDesdeFactura(tx, { companyId, factura, contactoTipo, contactoId, refPrefix, motivo, condicion, condicionDias, vencimientoFecha }) {
+async function crearCtaCteDesdeFactura(tx, { companyId, factura, contactoTipo, contactoId, refPrefix, motivo, condicion, condicionDias, vencimientoFecha, etiquetaDeuda }) {
   const _moneda = factura.moneda || 'ARS';
   const _cotiz = factura.cotizacion != null ? factura.cotizacion : (_moneda === 'ARS' ? 1 : null);
   const compNum = `${String(factura.puntoVenta).padStart(4, '0')}-${String(factura.numero).padStart(8, '0')}`;
@@ -6562,6 +6562,7 @@ async function crearCtaCteDesdeFactura(tx, { companyId, factura, contactoTipo, c
       cotizacion: _cotiz,
       debe: Number(factura.total) || 0,
       haber: 0,
+      etiquetaDeuda: (etiquetaDeuda === 'deuda_compartida' || etiquetaDeuda === 'deuda_vieja') ? etiquetaDeuda : null,
       referencia: `${refPrefix}-${factura.id}`,
     },
   });
@@ -6769,7 +6770,7 @@ app.put('/api/facturas/:id', requireCompany, requirePermission('ventas:create'),
       }
       if (_clase === 'factura') {
         if (!input.sinStock) await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'egreso', motivo: 'venta', contraparteId: input.clienteId || null, contraparteTipo: 'cliente', refPrefix: 'VTA', userId: req.user?.id || null, depositoId: input.depositoId || null });
-        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'cliente', contactoId: input.clienteId || null, refPrefix: 'FAC', motivo: 'Factura', condicion: input.condicionVenta, condicionDias: input.condicionDias, vencimientoFecha: input.vencimientoFecha || null });
+        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'cliente', contactoId: input.clienteId || null, refPrefix: 'FAC', motivo: 'Factura', condicion: input.condicionVenta, condicionDias: input.condicionDias, vencimientoFecha: input.vencimientoFecha || null, etiquetaDeuda: input.etiquetaDeuda || null });
       } else if (_clase === 'nota_credito') {
         await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'ingreso', motivo: 'devolucion_venta', contraparteId: input.clienteId || null, contraparteTipo: 'cliente', refPrefix: 'VTA', userId: req.user?.id || null, depositoId: input.depositoId || null });
         await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo: 'cliente', contactoId: input.clienteId || null, fecha: input.fecha,
@@ -7485,6 +7486,7 @@ app.post('/api/facturas-compra', requireCompany, requirePermission('compras:crea
       depositoId: z.string().nullable().optional(),   // depósito destino del stock que entra
       clasificacion: z.enum(['empresa', 'particular', 'socio']).nullable().optional(),
       categoriaGastoId: z.string().nullable().optional(),
+      etiquetaDeuda: z.string().nullable().optional(),   // 'deuda_compartida' | 'deuda_vieja' | null (clasificación de la deuda)
       observaciones: z.string().nullable().optional(),
       items: z.array(itemFacSchema).min(1),
       otrosTributos: z.array(z.object({
@@ -7861,6 +7863,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
       depositoId: z.string().nullable().optional(),
       clasificacion: z.enum(['empresa', 'particular', 'socio']).nullable().optional(),
       categoriaGastoId: z.string().nullable().optional(),
+      etiquetaDeuda: z.string().nullable().optional(),   // 'deuda_compartida' | 'deuda_vieja' | null (clasificación de la deuda)
       observaciones: z.string().nullable().optional(),
       items: z.array(itemFacSchema).min(1),
       otrosTributos: z.array(z.object({
@@ -7935,7 +7938,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
       });
       if (_clase === 'factura') {
         await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'ingreso', motivo: 'compra', contraparteId: input.proveedorId || null, contraparteTipo: 'proveedor', refPrefix: 'CPR', userId: req.user?.id || null, depositoId: input.depositoId || null });
-        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, refPrefix: 'FACC', motivo: 'Compra', condicion: input.condicionCompra, condicionDias: input.condicionDias, vencimientoFecha: _primerVto });
+        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, refPrefix: 'FACC', motivo: 'Compra', condicion: input.condicionCompra, condicionDias: input.condicionDias, vencimientoFecha: _primerVto, etiquetaDeuda: input.etiquetaDeuda || null });
       } else {
         const esNC = _clase === 'nota_credito';
         await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, fecha: input.fecha,
