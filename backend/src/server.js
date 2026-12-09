@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.11';
+const AGROCORE_VERSION = '2.499.12';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -8776,17 +8776,24 @@ const transferirChequeSchema = z.object({
 // a 'transferido'. NO toca ningún otro cheque. Devuelve cuántos corrigió.
 app.post('/api/cheques/resync-transferidos', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
   try {
-    const afectados = await prisma.cheque.findMany({
-      where: { companyId: req.companyId, destinoEmpresaId: { not: null }, estado: 'en_cartera' },
-      select: { id: true, nroCheque: true, monto: true, destinoEmpresaId: true },
-    });
+    const base = { companyId: req.companyId, destinoEmpresaId: { not: null }, estado: 'en_cartera' };
+    // PREVIEW: devuelve la LISTA de cheques afectados (para que el usuario elija cuáles aplicar).
     if (req.query.preview === '1' || req.body?.preview) {
-      return res.json({ ok: true, preview: true, cantidad: afectados.length });
+      const afectados = await prisma.cheque.findMany({
+        where: base,
+        select: { id: true, nroCheque: true, banco: true, monto: true, fechaEndoso: true, destinoEmpresaId: true },
+        orderBy: { fechaEndoso: 'desc' },
+      });
+      const eids = [...new Set(afectados.map(c => c.destinoEmpresaId).filter(Boolean))];
+      const emps = eids.length ? await prisma.company.findMany({ where: { id: { in: eids } }, select: { id: true, name: true } }) : [];
+      const nameById = Object.fromEntries(emps.map(e => [e.id, e.name]));
+      return res.json({ ok: true, preview: true, cantidad: afectados.length, cheques: afectados.map(c => ({ ...c, destinoNombre: nameById[c.destinoEmpresaId] || '(otra empresa)' })) });
     }
-    const r = await prisma.cheque.updateMany({
-      where: { companyId: req.companyId, destinoEmpresaId: { not: null }, estado: 'en_cartera' },
-      data: { estado: 'transferido' },
-    });
+    // APLICAR: solo los ids tildados (si no mandan ids, aplica a todos los afectados).
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter(x => typeof x === 'string') : null;
+    if (ids && !ids.length) return res.json({ ok: true, corregidos: 0 });
+    const where = ids ? { ...base, id: { in: ids } } : base;
+    const r = await prisma.cheque.updateMany({ where, data: { estado: 'transferido' } });
     res.json({ ok: true, corregidos: r.count });
   } catch (e) { next(e); }
 });
@@ -13460,7 +13467,9 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
         const synthFactura = { id: t.id, fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: montoPesos };
         if (condicionPago === 'a_cuenta_kg') {
           // Saldo EN KILOS de grano (moneda = código de grano). Sin vencimiento (cuenta abierta).
-          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: { ...synthFactura, moneda: granoMoneda, cotizacion: cotizacion || null, total: kgNetoFinal }, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: null });
+          // El saldo en grano se lleva en TONELADAS (como toda moneda grano del sistema, que
+          // se muestra en tn y se valoriza a $/tn). El neto del ticket viene en KG → ÷1000.
+          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: { ...synthFactura, moneda: granoMoneda, cotizacion: cotizacion || null, total: _round2(kgNetoFinal / 1000) }, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: null });
         } else if (condicionPago === '15' || condicionPago === '30') {
           // A plazo en pesos: deuda con vencimiento (aparece en Agenda / Flujo de fondos).
           await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: synthFactura, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: Number(condicionPago) });

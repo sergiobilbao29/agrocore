@@ -3142,12 +3142,15 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
+      titulo:'🔧 v2.499.12 — Tres arreglos: ticket a cuenta (tn), sueldo sin cuenta, cheques transferidos',
+      desc:'<b>(1) Ticket "a cuenta (kg)":</b> el saldo en grano se guardaba 1.000 veces más grande (un ticket de 460 kg figuraba como "460 tn"). Ahora se guarda y muestra bien en toneladas (460 kg = 0,46 tn), como el resto de las cuentas en grano. <b>(2) Pago de sueldo por transferencia:</b> si la empresa <b>no tiene cuenta bancaria</b> cargada (ej. NPI), ya <b>no te obliga</b> a elegir una — el pago queda registrado igual (es solo informativo, no mueve banco). <b>(3) Cheques transferidos:</b> al registrar una entrega de arrendamiento con cheque, ahora aparecen <b>los cheques recién transferidos/recibidos</b> sin tener que recargar la página (antes quedaban ocultos por una lista vieja en memoria). <b>(4) Entrega de arrendamiento en efectivo:</b> si la empresa no tiene cajas cargadas (ej. NPI), la "Caja de la que sale" ahora se puede <b>escribir a mano</b> (antes era una lista vacía que no dejaba registrar); igual sugiere las cajas existentes si las hay.' },
     { tag:'Novedad', color:'bg-violet-100 text-violet-800 border-violet-300', fecha:'09/12/2026',
       titulo:'🕵️ v2.499.11 — Auditoría: quién hizo qué y cuándo',
       desc:'Nueva pantalla <b>Administración → Auditoría</b> (solo Super Admin): registra automáticamente cada acción que <b>crea, edita, borra o transfiere</b> datos sensibles (cheques, cobros, pagos, facturas, tickets, cuenta corriente, stock, usuarios, etc.), con el <b>usuario, la fecha/hora y qué tocó</b>. Se puede <b>filtrar</b> por entidad, acción, usuario, rango de fechas y búsqueda. Sirve para rastrear rápido si algo lo cambió una persona o un proceso. <i>Empieza a registrar desde ahora (no reconstruye lo anterior).</i>' },
     { tag:'Corrección', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'09/12/2026',
       titulo:'🔄 v2.499.10 — Re-sincronizar cheques transferidos',
-      desc:'En <b>Cheques</b> hay un botón nuevo <b>"🔄 Re-sincronizar transferidos"</b>: si algún cheque que se <b>transfirió a otra empresa</b> quedó figurando por error <b>"en cartera"</b>, este botón lo vuelve a su estado correcto <b>"Transferido"</b>. Primero te dice cuántos encontró y pide confirmación; <b>no toca ningún otro cheque</b>. Útil si tras una actualización algún estado quedó revertido.' },
+      desc:'En <b>Cheques</b> hay un botón nuevo <b>"🔄 Re-sincronizar transferidos"</b>: si algún cheque que se <b>transfirió a otra empresa</b> quedó figurando por error <b>"en cartera"</b>, este botón lo vuelve a su estado correcto <b>"Transferido"</b>. Primero <b>muestra la lista</b> de los cheques afectados (N°, banco, monto, empresa destino y fecha de endoso) y podés <b>tildar cuáles aplicar y cuáles no</b>; solo cambia los tildados y <b>no toca ningún otro cheque</b>. Útil si tras una actualización algún estado quedó revertido.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'08/12/2026',
       titulo:'🏷️ v2.499.9 — Clasificar la deuda al cargar la factura de compra',
       desc:'Ahora al <b>cargar una factura de compra</b> podés elegir directamente la <b>clasificación de la deuda</b> (<b>Normal / Deuda compartida / Deuda vieja</b>) — está debajo de Observaciones. Antes había que cargarla y después clasificarla desde <b>Cuentas a pagar → Deudas (clasificación)</b>; esa vista sigue estando para cambiarla cuando quieras, pero ya podés dejarla puesta de una.' },
@@ -20640,15 +20643,33 @@ function chequeBadge(estado) {
 // Re-sincroniza los cheques que se transfirieron a otra empresa pero quedaron figurando
 // "en cartera" (ej. tras una migración que revirtió el estado). Los vuelve a "transferido".
 async function chqResyncTransferidos(){
-  let n=0;
-  try{ const p=await api('/api/cheques/resync-transferidos?preview=1',{method:'POST',body:JSON.stringify({preview:true})}); n=p.cantidad||0; }
+  let p;
+  try{ p=await api('/api/cheques/resync-transferidos?preview=1',{method:'POST',body:JSON.stringify({preview:true})}); }
   catch(e){ return toast(e.message,'error'); }
-  if(!n){ return toast('No hay cheques transferidos en cartera para corregir en esta empresa.','info'); }
-  if(!confirm(`Se encontraron ${n} cheque(s) que se transfirieron a otra empresa pero figuran "en cartera".\n\n¿Volverlos a estado "Transferido"? (No toca ningún otro cheque.)`)) return;
+  const list=p.cheques||[];
+  if(!list.length){ return toast('No hay cheques transferidos en cartera para corregir en esta empresa.','info'); }
+  const rows=list.map(c=>`<tr class="border-b border-slate-100">
+      <td class="p-1 text-center"><input type="checkbox" class="rsy-ck" data-id="${esc(c.id)}" checked/></td>
+      <td class="p-1 font-mono text-xs">${esc(c.nroCheque||'')}</td>
+      <td class="p-1 text-xs">${esc(c.banco||'—')}</td>
+      <td class="p-1 text-right font-semibold">${fmt$(c.monto)}</td>
+      <td class="p-1 text-xs">${esc(c.destinoNombre||'')}</td>
+      <td class="p-1 text-xs whitespace-nowrap">${c.fechaEndoso?fmtFecha(c.fechaEndoso):'—'}</td>
+    </tr>`).join('');
+  openModal({ title:`🔄 Re-sincronizar cheques transferidos (${list.length})`, size:'max-w-2xl',
+    body:`<div class="text-xs text-slate-600 mb-2">Estos cheques figuran <b>"en cartera"</b> pero se habían <b>transferido a otra empresa</b>. Revisá la lista y <b>destildá los que NO quieras cambiar</b>. Los tildados vuelven a estado <b>"Transferido"</b>. No toca ningún otro cheque.</div>
+      <div class="flex gap-2 mb-2 text-xs"><button type="button" class="btn btn-ghost text-xs" onclick="document.querySelectorAll('.rsy-ck').forEach(c=>c.checked=true)">Marcar todos</button><button type="button" class="btn btn-ghost text-xs" onclick="document.querySelectorAll('.rsy-ck').forEach(c=>c.checked=false)">Desmarcar todos</button></div>
+      <div class="overflow-x-auto" style="max-height:340px;overflow-y:auto"><table class="w-full text-sm"><thead><tr class="text-slate-500 text-xs text-left"><th></th><th>N°</th><th>Banco</th><th class="text-right">Monto</th><th>Destino</th><th>Endoso</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="chqResyncAplicar()">Aplicar a los tildados</button>` });
+}
+async function chqResyncAplicar(){
+  const ids=[...document.querySelectorAll('.rsy-ck')].filter(c=>c.checked).map(c=>c.dataset.id);
+  if(!ids.length){ return toast('No tildaste ningún cheque.','warn'); }
   try{
-    const r=await api('/api/cheques/resync-transferidos',{method:'POST',body:JSON.stringify({})});
+    const r=await api('/api/cheques/resync-transferidos',{method:'POST',body:JSON.stringify({ids})});
     toast(`${r.corregidos||0} cheque(s) re-sincronizado(s) a "transferido".`,'success');
-    delete state.cache.cheques; pages.cheques();
+    closeModal(); delete state.cache.cheques; pages.cheques();
   }catch(e){ toast(e.message,'error'); }
 }
 async function chqEstadosManager(){
@@ -21030,7 +21051,7 @@ async function chqTransferirSave(id){
   try {
     const r = await api('/api/cheques/'+id+'/transferir-empresa', { method:'POST', body: JSON.stringify(body) });
     closeModal(); toast('Cheque transferido a '+r.data.empresaDestino,'success');
-    delete state.cache.cheques; pages.cheques();
+    delete state.cache.cheques; delete state.cache.chequesCartera; pages.cheques();
   } catch (e) { toast(e.message,'error'); }
 }
 // ===== VENTA / DESCUENTO de cheques de terceros =====
@@ -30326,7 +30347,10 @@ async function empLiqSave(periodo){
   if(medio==='efectivo'&&!data.caja) return toast('Elegí la caja de la que sale el pago','warn');
   if(medio==='tarjeta'&&!data.caja) return toast('Elegí la tarjeta de crédito','warn');
   if(medio==='cheque'&&!data.nroCheque) return toast('Ingresá el número de cheque','warn');
-  if(medio==='transferencia'&&!data.bancoCuentaId) return toast('Elegí la cuenta bancaria de la que sale la transferencia','warn');
+  // La cuenta bancaria es informativa (el pago de sueldo "solo registra la transferencia, no
+  // afecta otros módulos"). Solo la exigimos si la empresa TIENE cuentas; si no tiene (ej. NPI),
+  // se puede registrar igual sin cuenta.
+  if(medio==='transferencia'&&!data.bancoCuentaId&&(state.cache.bancoCuentas||[]).filter(c=>c.activo!==false).length>0) return toast('Elegí la cuenta bancaria de la que sale la transferencia','warn');
   if(medio==='combinado'){
     const pagos=[];
     let err='';
@@ -36496,8 +36520,9 @@ async function arrPagarCuota(id, idx){
       </div>
       <div id="ap-ic-wrap" style="display:none"></div>
       <div id="ap-efectivo-wrap"><label class="label">${state.cajaPorTenedor?'Tenedor (quién tiene la plata)':'Caja de la que sale el pago'}</label>
-        <select id="ap-caja" class="input"><option value="">— Elegir caja —</option>${cajas.map(x=>`<option>${esc(x)}</option>`).join('')}</select>
-        ${cajas.length?'':'<div class="text-[11px] text-amber-700 mt-1">No hay cajas cargadas. Cargá una en Catálogos → Cajas.</div>'}</div>
+        <input id="ap-caja" class="input" list="ap-caja-list" placeholder="${cajas.length?'Elegí o escribí la caja':'Escribí la caja (ej. Efectivo NPI)'}"/>
+        <datalist id="ap-caja-list">${cajas.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>
+        ${cajas.length?'':'<div class="text-[11px] text-slate-500 mt-1">Esta empresa no tiene cajas cargadas: escribí un nombre y queda registrado en el movimiento.</div>'}</div>
       <div id="ap-tarjeta-wrap" style="display:none">${tarjetaPicker('ap-tarjeta')}</div>
       <div id="ap-cheque-wrap" style="display:none"><label class="label">Cheque</label>
         <select id="ap-cheque" class="input">
@@ -36671,7 +36696,9 @@ let _arrEntregaCtx=null;
 async function arrEntregaForm(id, vid){
   await cargarCotizVivas();
   let cuentas=state.cache.bancoCuentas; if(!cuentas){ try{ cuentas=(await api('/api/banco-cuentas')).data||[]; state.cache.bancoCuentas=cuentas; }catch{ cuentas=[]; } }
-  let cheques=state.cache.chequesCartera; if(!cheques){ try{ cheques=(await api('/api/cheques')).data||[]; state.cache.chequesCartera=cheques; }catch{ cheques=[]; } }
+  // Siempre traer cheques FRESCOS (no la caché): si se transfirió/recibió un cheque recién,
+  // tiene que aparecer acá sin tener que recargar la página.
+  let cheques; try{ cheques=(await api('/api/cheques')).data||[]; state.cache.chequesCartera=cheques; }catch{ cheques=state.cache.chequesCartera||[]; }
   const chDisp=(cheques||[]).filter(ch=>['en_cartera','pendiente','emitido'].includes(ch.estado||''));
   let cajas=state.cache.efectivoCajas||[];
   // Saldo de la venta
@@ -36699,7 +36726,9 @@ async function arrEntregaForm(id, vid){
         </select></div>
       <div id="ae-ic-wrap" style="display:none"></div>
       <div id="ae-efectivo-wrap"><label class="label">Caja de la que sale</label>
-        <select id="ae-caja" class="input"><option value="">— Elegir caja —</option>${cajas.map(x=>`<option>${esc(x)}</option>`).join('')}</select></div>
+        <input id="ae-caja" class="input" list="ae-caja-list" placeholder="${cajas.length?'Elegí o escribí la caja':'Escribí la caja (ej. Efectivo NPI)'}"/>
+        <datalist id="ae-caja-list">${cajas.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>
+        ${cajas.length?'':'<div class="text-[11px] text-slate-500 mt-1">Esta empresa no tiene cajas cargadas: escribí un nombre y queda registrado en el movimiento.</div>'}</div>
       <div id="ae-tarjeta-wrap" style="display:none">${tarjetaPicker('ae-tarjeta')}</div>
       <div id="ae-cheque-wrap" style="display:none"><label class="label">Cheque</label>
         <select id="ae-cheque" class="input"><option value="">— Elegí un cheque en cartera —</option>
