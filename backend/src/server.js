@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.21';
+const AGROCORE_VERSION = '2.499.23';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1064,6 +1064,16 @@ const MAIL_FROM = process.env.MAIL_FROM || 'no-reply@agrocore.ar';
 const MAIL_FROM_NAME = process.env.MAIL_FROM_NAME || 'AgroCore';
 function mailConfigurado() { return !!process.env.RESEND_API_KEY; }
 function _escHtml(s) { return String(s == null ? '' : s).replace(/[&<>]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;' }[c])); }
+// Sanitiza HTML simple (texto de novedades/changelog): quita <script>/<style>, los
+// manejadores on*= y los href/src javascript:. Deja el formato básico (b, i, br, etc.).
+function _sanitizeHtmlBasic(s) {
+  let h = String(s == null ? '' : s);
+  h = h.replace(/<\s*(script|style|iframe|object|embed)[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  h = h.replace(/<\s*(script|style|iframe|object|embed)[^>]*>/gi, '');
+  h = h.replace(/\son\w+\s*=\s*(".*?"|'.*?'|[^\s>]+)/gi, '');
+  h = h.replace(/(href|src)\s*=\s*(".*?"|'.*?'|[^\s>]+)/gi, (m, a, v) => /javascript:/i.test(v) ? '' : m);
+  return h;
+}
 async function enviarEmailResend({ to, subject, html, text, replyTo, fromName, attachments }) {
   if (!process.env.RESEND_API_KEY) return { ok: false, notConfigured: true, error: 'Email no configurado (falta RESEND_API_KEY)' };
   const cleanName = String(fromName || MAIL_FROM_NAME).replace(/[<>\r\n"]/g, '').trim() || MAIL_FROM_NAME;
@@ -25356,6 +25366,46 @@ app.post('/api/admin/cliente/:id/actualizar', authMiddleware, async (req, res, n
     if (!up.ok) return res.status(502).json({ ok: false, error: 'La instancia rechazó la actualización: ' + ((up.json && up.json.error) || up.status) });
     res.json({ ok: true, mensaje: (up.json && up.json.mensaje) || ('Actualización lanzada en ' + (c.razonSocial || 'el cliente') + '.') });
   } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo actualizar: ' + e.message }); }
+});
+
+// Envía un mail de aviso de actualización: muestra el salto de versión (desde -> hasta)
+// y la descripción de los cambios de cada versión intermedia (el changelog lo arma el
+// frontend desde las Novedades y lo manda acá). Opt-in: solo se llama si el Super Admin
+// tildó "Enviar mail" en el diálogo de actualizar.
+app.post('/api/admin/cliente/:id/aviso-actualizacion', authMiddleware, async (req, res, next) => {
+  try {
+    if (!req.user.superAdmin) return res.status(403).json({ ok: false, error: 'Solo el Super Admin' });
+    if (!mailConfigurado()) return res.status(400).json({ ok: false, error: 'Email no configurado (falta RESEND_API_KEY)' });
+    const schema = z.object({
+      to: z.string().email('Email inválido'),
+      desde: z.string().nullable().optional(),
+      hasta: z.string().min(1),
+      cambios: z.array(z.object({ version: z.string().optional(), titulo: z.string(), desc: z.string() })).optional(),
+    });
+    const d = schema.parse(req.body || {});
+    const c = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { razonSocial: true } });
+    const nombre = c?.razonSocial || '';
+    const cambios = d.cambios || [];
+    const filasHtml = cambios.length
+      ? cambios.map(x => `<div style="margin:0 0 14px 0;padding:10px 12px;background:#f6f8f5;border-left:3px solid #1F5C36;border-radius:4px"><div style="font-weight:600;color:#14532d;font-size:14px">${_escHtml(x.titulo)}</div><div style="color:#334155;font-size:13px;margin-top:4px;line-height:1.5">${_sanitizeHtmlBasic(x.desc)}</div></div>`).join('')
+      : '<div style="color:#64748b;font-size:14px">Actualización de mantenimiento y mejoras internas.</div>';
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:auto;background:#fff">
+      <div style="background:#14301E;color:#fff;padding:18px 22px;border-radius:10px 10px 0 0">
+        <div style="font-size:20px;font-weight:700">AgroCore — Actualización del sistema</div>
+        <div style="color:#AFC9B4;font-size:13px;margin-top:2px">${_escHtml(nombre)}</div>
+      </div>
+      <div style="border:1px solid #e2e8f0;border-top:0;border-radius:0 0 10px 10px;padding:20px 22px">
+        <p style="font-size:15px;color:#0f172a;margin:0 0 16px 0">Tu sistema AgroCore se actualizó de la versión <b>${_escHtml(d.desde || '—')}</b> a <b style="color:#1F5C36">${_escHtml(d.hasta)}</b>.</p>
+        <h3 style="color:#1F5C36;font-size:15px;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin:0 0 12px 0">Novedades de esta actualización</h3>
+        ${filasHtml}
+        <p style="font-size:12px;color:#94a3b8;margin-top:20px">AgroCore · El corazón del negocio agrícola · agrocore.ar</p>
+      </div></div>`;
+    const text = `AgroCore - Actualizacion del sistema\n${nombre}\nVersion ${d.desde || '-'} -> ${d.hasta}\n\nNovedades:\n` +
+      (cambios.length ? cambios.map(x => '- ' + String(x.titulo).replace(/<[^>]+>/g, '')).join('\n') : '- Actualizacion de mantenimiento.');
+    const r = await enviarEmailResend({ to: d.to, subject: `AgroCore actualizado a ${d.hasta}`, html, text, fromName: 'AgroCore' });
+    if (!r.ok) return res.status(502).json({ ok: false, error: r.error || 'No se pudo enviar el mail' });
+    res.json({ ok: true, id: r.id });
+  } catch (e) { next(e); }
 });
 // Backup de la instancia del cliente, descargado a la PC del Super Admin (proxy del
 // /api/admin/backup del cliente: login + bajar el dump SQL y reenviarlo como adjunto).

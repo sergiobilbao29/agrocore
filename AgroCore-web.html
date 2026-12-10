@@ -3182,6 +3182,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'10/12/2026',
+      titulo:'📧 v2.499.23 — Avisar la actualización por mail (con el changelog)',
+      desc:'Al <b>⬆️ Actualizar</b> una instancia desde <b>CRM → Instancias / Accesos</b>, ahora se abre un diálogo que muestra <b>de qué versión salta a cuál</b> y el <b>detalle de los cambios</b> de cada versión intermedia (tomado de las Novedades). Abajo hay un <b>tilde "📧 Enviar mail de aviso"</b> (con el email del cliente ya cargado, editable): si lo dejás marcado, al confirmar se manda un mail prolijo con el salto de versión y la descripción de cada cambio; si lo destildás, no se envía nada. <b>También en la actualización masiva</b> ("⬆️ Actualizar abonados + beneficio") hay un tilde para <b>avisar a todos de una</b>: cada cliente con email cargado recibe su propio mail con su salto de versión y sus cambios. Requiere tener el envío de mails configurado (Resend). El resto de la actualización funciona igual que antes.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'10/12/2026',
+      titulo:'🗂️ v2.499.22 — Ficha de instancia más compacta y ordenada',
+      desc:'Segunda pasada de orden a la ficha de cada cliente en <b>CRM → Instancias / Accesos</b>: nombre editable arriba con su estado (gratis / versión) al lado, el bloque <b>🔑 Acceso al sistema AgroCore</b> con URL + usuario + contraseña y su botón Guardar, el bloque <b>🖥️ Servidor</b> (con AWS solo si es nube), y una fila de acciones más prolija (el 🗑️ eliminar queda separado a la derecha). <b>Importante sobre el auto-login:</b> para que <b>🔗 Abrir sistema</b> entre directo, la instancia del cliente tiene que estar <b>actualizada a v2.499.19 o superior</b> — si está más vieja, no tiene el código que lee el acceso y abre la pantalla de login. Actualizá la instancia con el botón ⬆️ Actualizar y listo.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'10/12/2026',
       titulo:'🗂️ v2.499.21 — Ficha de instancia más clara + credenciales que no se pisan',
       desc:'Reorganizamos la ficha de cada cliente en <b>CRM → Instancias / Accesos</b> en secciones claras: <b>🔑 Acceso al sistema AgroCore</b> (URL + usuario + contraseña, que es lo que usa <b>🔗 Abrir sistema</b> para entrar directo) y <b>🖥️ Servidor</b> (físico o nube, con el acceso a la <b>consola AWS</b> aparte, bien diferenciado del login del sistema). La ficha ahora <b>te avisa</b> si faltan credenciales (y por eso no puede entrar directo). Además, los campos de usuario/contraseña ya <b>no se pisan con el autocompletado del navegador</b> — era lo que hacía que a veces no quedaran guardadas las credenciales.' },
@@ -11965,44 +11971,48 @@ function _instRender(){
       : c.instanciaGratis ? '<span class="badge badge-blue text-[10px]">🎁 gratis</span>'
       : '<span class="badge badge-gray text-[10px]">🖥️ instancia</span>';
     const tieneCreds = !!(c.accesoUsuario && c.accesoPassword);
+    const esNube = c.tipoServidor==='nube';
     return `<div class="kpi" data-inst="${id}">
-      <!-- Encabezado: nombre + versión -->
-      <div class="flex items-center justify-between gap-2 mb-2">
-        <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')} ${badge}</div>
-        <div class="text-xs" id="inst-ver-${id}">${c.instanciaUrl?'<span class="text-slate-400">versión: —</span>':'<span class="text-slate-300">sin instancia</span>'}</div>
+      <!-- Encabezado: nombre editable + estado (gratis + versión) -->
+      <div class="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-slate-100">
+        <div class="flex-1">
+          <input class="input input-plain font-semibold text-slate-800 text-sm px-0 border-0 focus:ring-0" data-f="razonSocial" value="${esc(c.razonSocial||'')}" placeholder="Nombre del cliente" autocomplete="off" style="background:transparent"/>
+          <div class="flex items-center gap-2 mt-0.5">${badge}
+            <label class="text-[11px] flex items-center gap-1 text-slate-500"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Gratis</label>
+          </div>
+        </div>
+        <div class="text-xs text-right whitespace-nowrap" id="inst-ver-${id}">${c.instanciaUrl?'<span class="text-slate-400">versión: —</span>':'<span class="text-slate-300">sin instancia</span>'}</div>
       </div>
-      <div class="mb-2"><label class="label text-xs">Nombre del cliente</label><input class="input text-sm" data-f="razonSocial" value="${esc(c.razonSocial||'')}" placeholder="Razón social / nombre" autocomplete="off"/></div>
 
       <!-- SECCIÓN 1: Acceso al sistema AgroCore (lo que usa "Abrir sistema" para entrar solo) -->
-      <div class="rounded-lg bg-blue-50 border border-blue-200 p-2 mb-2">
-        <div class="text-xs font-semibold text-blue-800 mb-1.5">🔑 Acceso al sistema AgroCore</div>
+      <div class="rounded-lg bg-blue-50 border border-blue-200 p-2.5 mb-2">
+        <div class="text-xs font-semibold text-blue-800 mb-2">🔑 Acceso al sistema AgroCore</div>
         <div class="mb-2"><label class="label text-xs">URL de la instancia</label><input class="input text-sm" data-f="instanciaUrl" value="${esc(c.instanciaUrl||'')}" placeholder="https://cliente.agrocore.ar" autocomplete="off"/></div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
           <div><label class="label text-xs">Usuario del cliente</label><input class="input text-sm" data-f="accesoUsuario" value="${esc(c.accesoUsuario||'')}" placeholder="usuario / email" autocomplete="off" name="ac-u-${id}"/></div>
           <div><label class="label text-xs">Contraseña del cliente</label>
             <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="accesoPassword" value="${esc(c.accesoPassword||'')}" placeholder="••••••" autocomplete="new-password" name="ac-p-${id}"/>
             <button class="btn btn-ghost text-xs" title="Ver/ocultar" onclick="const i=this.previousElementSibling; i.type=i.type==='password'?'text':'password'">👁️</button></div>
           </div>
         </div>
-        <div class="text-[11px] text-blue-700 mt-1.5">${tieneCreds?'✓ Con estos datos, <b>🔗 Abrir sistema</b> entra directo (auto-login).':'⚠️ Cargá usuario y contraseña para que <b>🔗 Abrir sistema</b> entre solo. Sin esto, abre la pantalla de login.'}</div>
-        <div class="flex items-center justify-between gap-2 mt-2">
-          <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Usa el sistema gratis (no paga abono, se actualiza igual)</label>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] ${tieneCreds?'text-blue-700':'text-amber-700'}">${tieneCreds?'✓ <b>Abrir sistema</b> entra directo':'⚠️ Cargá usuario y contraseña'}</span>
           <button class="btn btn-secondary text-xs" onclick="instGuardar('${id}')">💾 Guardar ficha</button>
         </div>
       </div>
 
       <!-- SECCIÓN 2: Servidor / infraestructura -->
-      <div class="rounded-lg bg-slate-50 border border-slate-200 p-2 mb-2">
+      <div class="rounded-lg bg-slate-50 border border-slate-200 p-2.5 mb-2">
         <div class="flex items-center gap-2">
           <label class="label text-xs mb-0 font-semibold text-slate-700">🖥️ Servidor</label>
           <select class="input text-sm" style="max-width:200px" data-f="tipoServidor" onchange="const b=this.closest('[data-inst]').querySelector('[data-aws]'); b.style.display=this.value==='nube'?'':'none'">
             <option value="" ${!c.tipoServidor?'selected':''}>— sin definir —</option>
             <option value="fisico" ${c.tipoServidor==='fisico'?'selected':''}>🖥️ Físico (on-premise)</option>
-            <option value="nube" ${c.tipoServidor==='nube'?'selected':''}>☁️ Nube (AWS)</option>
+            <option value="nube" ${esNube?'selected':''}>☁️ Nube (AWS)</option>
           </select>
         </div>
-        <div data-aws style="display:${c.tipoServidor==='nube'?'':'none'}" class="mt-2">
-          <div class="text-[11px] text-slate-500 mb-1.5">Acceso a la <b>consola de AWS</b> (para administrar el servidor, no para entrar al AgroCore).</div>
+        <div data-aws style="display:${esNube?'':'none'}" class="mt-2 pt-2 border-t border-slate-200">
+          <div class="text-[11px] text-slate-500 mb-1.5">Acceso a la <b>consola de AWS</b> (administrar el servidor — no es el login del AgroCore).</div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div><label class="label text-xs">Cuenta AWS (ID / alias)</label><input class="input text-sm" data-f="awsCuenta" value="${esc(c.awsCuenta||'')}" placeholder="123456789012 / alias" autocomplete="off"/></div>
             <div><label class="label text-xs">Usuario AWS</label><input class="input text-sm" data-f="awsUsuario" value="${esc(c.awsUsuario||'')}" placeholder="usuario IAM / consola" autocomplete="off" name="aws-u-${id}"/></div>
@@ -12015,13 +12025,14 @@ function _instRender(){
       </div>
 
       <!-- SECCIÓN 3: Acciones -->
-      <div class="flex flex-wrap gap-2">
-        <button class="btn btn-primary text-xs" onclick="instAbrir('${id}')" title="${tieneCreds?'Entra directo con las credenciales guardadas':'Abre el login (no hay credenciales cargadas)'}">🔗 Abrir sistema${tieneCreds?' ▸ directo':''}</button>
-        <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Ver versión</button>
+      <div class="flex flex-wrap items-center gap-1.5 pt-1">
+        <button class="btn btn-primary text-xs" onclick="instAbrir('${id}')" title="${tieneCreds?'Entra directo con las credenciales guardadas':'Abre el login (no hay credenciales cargadas)'}">🔗 Abrir${tieneCreds?' ▸ directo':''}</button>
+        <span class="text-slate-300">·</span>
+        <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Versión</button>
         <button class="btn btn-ghost text-xs text-emerald-700" onclick="instBackup('${id}')">💾 Backup</button>
         <button class="btn btn-ghost text-xs text-amber-700" onclick="instActualizar('${id}')">⬆️ Actualizar</button>
-        ${c.tipoServidor==='nube'?`<button class="btn btn-ghost text-xs text-orange-600" onclick="instConsolaAws('${id}')">☁️ Consola AWS</button>`:''}
-        <button class="btn btn-ghost text-xs text-red-600" onclick="instEliminar('${id}')" title="Eliminar cliente">🗑️</button>
+        ${esNube?`<button class="btn btn-ghost text-xs text-orange-600" onclick="instConsolaAws('${id}')">☁️ AWS</button>`:''}
+        <button class="btn btn-ghost text-xs text-red-600 ml-auto" onclick="instEliminar('${id}')" title="Eliminar cliente">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -12172,12 +12183,60 @@ async function instVersion(id){
   }catch(e){ if(el) el.innerHTML=`<span class="text-red-600" title="${esc(e.message)}">no responde</span>`; return { error:e.message }; }
 }
 async function _instDoActualizar(id){ return api('/api/admin/cliente/'+id+'/actualizar',{method:'POST'}); }
+// Compara versiones "x.y.z". Devuelve 1 si a>b, -1 si a<b, 0 si iguales.
+function _verCmp(a,b){ const pa=String(a||'').split('.').map(n=>parseInt(n,10)||0); const pb=String(b||'').split('.').map(n=>parseInt(n,10)||0); const L=Math.max(pa.length,pb.length); for(let i=0;i<L;i++){ const d=(pa[i]||0)-(pb[i]||0); if(d) return d>0?1:-1; } return 0; }
+// Novedades (changelog) entre dos versiones: > desde y <= hasta. Ordenadas ascendente.
+function _novedadesEntre(desde,hasta){
+  const out=[];
+  for(const n of (state._novedades||[])){
+    const m=/v(\d+\.\d+\.\d+)/.exec(n.titulo||''); if(!m) continue;
+    const v=m[1];
+    if(_verCmp(v, desde||'0.0.0')>0 && _verCmp(v,hasta)<=0) out.push({version:v, titulo:n.titulo, desc:n.desc||''});
+  }
+  out.sort((a,b)=>_verCmp(a.version,b.version));
+  return out;
+}
 async function instActualizar(id){
   const c=(state._instClientes||[]).find(x=>x.id===id);
-  if(!confirm('Vas a ACTUALIZAR remotamente la instancia de '+((c&&c.razonSocial)||'este cliente')+'.\n\nSe reinicia el sistema del cliente en 30-90 segundos. ¿Continuar?')) return;
+  // Consultamos la versión actual para mostrar el salto y el changelog.
+  let desde=null, hasta=state.systemVersion||AGRO_VER_FALLBACK();
+  toast('Consultando versión…','info',1500);
+  try{ const rv=await api('/api/admin/cliente/'+id+'/version'); desde=rv.data?.version||null; hasta=rv.data?.ultima||hasta; }catch(_){}
+  const cambios=_novedadesEntre(desde, hasta);
+  const email=(c&&c.email)||'';
+  const alDia = desde && _verCmp(desde,hasta)>=0;
+  openModal({ title:'Actualizar '+((c&&c.razonSocial)||'cliente'), size:'max-w-lg', body:`
+    <div class="text-sm text-slate-700 mb-3">Instancia <b>${esc((c&&c.razonSocial)||'')}</b>: <span class="font-mono bg-slate-100 px-1 rounded">${esc(desde||'—')}</span> <span class="text-slate-400">→</span> <span class="font-mono bg-emerald-100 text-emerald-800 px-1 rounded">${esc(hasta)}</span>. Se reinicia en 30-90 segundos.</div>
+    ${alDia?`<div class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded p-2 mb-3">✓ Ya está en la última versión. Igual podés forzar la actualización.</div>`:''}
+    ${cambios.length?`<div class="text-xs font-semibold text-slate-600 mb-1">Cambios que trae (${cambios.length}):</div>
+      <div class="text-xs bg-slate-50 border rounded p-2 max-h-56 overflow-y-auto mb-3">${cambios.map(x=>`<div class="mb-2 pb-2 border-b border-slate-100 last:border-0"><div class="font-semibold text-slate-800">${x.titulo}</div><div class="text-slate-600 mt-0.5">${x.desc}</div></div>`).join('')}</div>`
+      :`<div class="text-xs text-slate-500 mb-3">Sin novedades listadas entre esas versiones.</div>`}
+    <div class="rounded-lg border border-slate-200 p-2 bg-white">
+      <label class="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" id="act-mail" ${email?'checked':''}/> 📧 Enviar mail de aviso${cambios.length?' con los cambios':''}</label>
+      <input id="act-mail-to" class="input text-sm mt-2" value="${esc(email)}" placeholder="email del destinatario (cliente)"/>
+      <div class="text-[11px] text-slate-400 mt-1">Se envía el salto de versión y la descripción de cada cambio. Dejá el tilde sin marcar si no querés mandar nada.</div>
+    </div>`,
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick='instActualizarConfirmar(${JSON.stringify(id)}, ${JSON.stringify(desde)}, ${JSON.stringify(hasta)})'>⬆️ Actualizar</button>` });
+}
+async function instActualizarConfirmar(id, desde, hasta){
+  const sendMail=!!document.getElementById('act-mail')?.checked;
+  const to=(document.getElementById('act-mail-to')?.value||'').trim();
+  closeModal();
   toast('Lanzando actualización…','info');
-  try{ const r=await _instDoActualizar(id); toast(r.mensaje||'Actualización lanzada','success'); setTimeout(()=>instVersion(id), 5000); }
-  catch(e){ toast(e.message,'error'); }
+  try{
+    const r=await _instDoActualizar(id);
+    toast(r.mensaje||'Actualización lanzada','success');
+    if(sendMail){
+      if(!to){ toast('No se envió el mail: falta el email del destinatario.','warn'); }
+      else{
+        const cambios=_novedadesEntre(desde, hasta);
+        try{ await api('/api/admin/cliente/'+id+'/aviso-actualizacion',{method:'POST',body:JSON.stringify({to, desde, hasta, cambios})}); toast('📧 Mail de aviso enviado a '+to,'success'); }
+        catch(e){ toast('Actualizó, pero el mail falló: '+e.message,'warn'); }
+      }
+    }
+    setTimeout(()=>instVersion(id), 5000);
+  }catch(e){ toast(e.message,'error'); }
 }
 // Descarga el backup (dump SQL) de la instancia del cliente a la PC del Super Admin.
 async function instBackup(id){
@@ -12217,15 +12276,45 @@ async function instBackupTodos(){
   toast('Backups terminados: '+ok+'/'+list.length,'success');
 }
 // Actualiza remotamente TODOS los clientes que pagan el abono (suscripción activa) y tienen accesos.
-async function instActualizarPagando(){
+function _instListaPagando(){
   const paga=state._instPaga||new Set();
   // Abono activo O beneficio gratis (ej. vendedor). Deben tener URL + accesos cargados.
-  const list=(state._instClientes||[]).filter(c=>(paga.has(c.id)||c.instanciaGratis) && c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
+  return (state._instClientes||[]).filter(c=>(paga.has(c.id)||c.instanciaGratis) && c.instanciaUrl && c.accesoUsuario && c.accesoPassword);
+}
+async function instActualizarPagando(){
+  const list=_instListaPagando();
   if(!list.length) return toast('No hay clientes con abono o beneficio y accesos cargados.','warn');
-  if(!confirm('Vas a ACTUALIZAR remotamente '+list.length+' cliente(s) (abono activo + beneficio gratis).\n\nCada uno reinicia su sistema en 30-90 segundos. ¿Continuar?')) return;
-  let ok=0;
-  for(const c of list){ try{ await _instDoActualizar(c.id); ok++; toast('✓ '+(c.razonSocial||''),'info'); }catch(e){ toast('✗ '+(c.razonSocial||'')+': '+e.message,'error'); } }
-  toast('Actualización lanzada en '+ok+'/'+list.length+' clientes.','success');
+  const conMail=list.filter(c=>c.email).length;
+  const hasta=state.systemVersion||AGRO_VER_FALLBACK();
+  openModal({ title:'Actualizar '+list.length+' cliente(s)', size:'max-w-md', body:`
+    <div class="text-sm text-slate-700 mb-3">Vas a actualizar remotamente <b>${list.length}</b> cliente(s) (abono activo + beneficio gratis) a <b class="font-mono text-emerald-700">${esc(hasta)}</b>. Cada uno reinicia su sistema en 30-90 segundos.</div>
+    <div class="rounded-lg border border-slate-200 p-2 bg-white">
+      <label class="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" id="actm-mail"/> 📧 Enviar mail de aviso a cada cliente</label>
+      <div class="text-[11px] text-slate-400 mt-1">Se envía a los que tengan email cargado (<b>${conMail}/${list.length}</b>), con su salto de versión y los cambios. Los que no tengan email se saltean.</div>
+    </div>`,
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="instActualizarPagandoRun()">⬆️ Actualizar ${list.length}</button>` });
+}
+async function instActualizarPagandoRun(){
+  const sendMail=!!document.getElementById('actm-mail')?.checked;
+  closeModal();
+  const list=_instListaPagando();
+  if(!list.length) return;
+  const hasta=state.systemVersion||AGRO_VER_FALLBACK();
+  let ok=0, mails=0;
+  for(const c of list){
+    // La versión "desde" se consulta ANTES de actualizar (si no, la instancia ya reinició).
+    let desde=null;
+    if(sendMail && c.email){ try{ const rv=await api('/api/admin/cliente/'+c.id+'/version'); desde=rv.data?.version||null; }catch(_){} }
+    try{
+      await _instDoActualizar(c.id); ok++; toast('✓ '+(c.razonSocial||''),'info',1500);
+      if(sendMail && c.email){
+        const cambios=desde?_novedadesEntre(desde,hasta):[];
+        try{ await api('/api/admin/cliente/'+c.id+'/aviso-actualizacion',{method:'POST',body:JSON.stringify({to:c.email, desde, hasta, cambios})}); mails++; }catch(_){}
+      }
+    }catch(e){ toast('✗ '+(c.razonSocial||'')+': '+e.message,'error'); }
+  }
+  toast('Actualización lanzada en '+ok+'/'+list.length+' clientes'+(sendMail?' · '+mails+' mail(s) enviados':'')+'.','success');
   setTimeout(()=>{ try{ pages.instancias(); }catch(_){} }, 8000);
 }
 
