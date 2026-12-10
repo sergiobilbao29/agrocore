@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'10/12/2026',
+      titulo:'🗂️ v2.499.21 — Ficha de instancia más clara + credenciales que no se pisan',
+      desc:'Reorganizamos la ficha de cada cliente en <b>CRM → Instancias / Accesos</b> en secciones claras: <b>🔑 Acceso al sistema AgroCore</b> (URL + usuario + contraseña, que es lo que usa <b>🔗 Abrir sistema</b> para entrar directo) y <b>🖥️ Servidor</b> (físico o nube, con el acceso a la <b>consola AWS</b> aparte, bien diferenciado del login del sistema). La ficha ahora <b>te avisa</b> si faltan credenciales (y por eso no puede entrar directo). Además, los campos de usuario/contraseña ya <b>no se pisan con el autocompletado del navegador</b> — era lo que hacía que a veces no quedaran guardadas las credenciales.' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'10/12/2026',
       titulo:'📋 v2.499.20 — Copiar catálogo entre empresas: ahora sí copia los artículos',
       desc:'Arreglo importante en <b>Sistema → Copiar configuración entre empresas</b>. En las empresas con <b>artículos unificados</b> (la mayoría), los insumos/cereales viven en el <b>catálogo de artículos</b> y no en el catálogo viejo — por eso, al copiar a otra empresa, los artículos nuevos (ej. los insumos que agregaste en una empresa) <b>daban 0 y no se copiaban</b>. Ahora el copiado <b>también lleva los artículos</b> que falten en la empresa destino (comparando por nombre + unidad, sin duplicar) y respeta su <b>familia</b>. El resultado te muestra cuántos <b>artículos</b> se copiaron a cada empresa. No copia stock ni costos, solo el <b>maestro del artículo</b>.' },
@@ -11961,47 +11964,62 @@ function _instRender(){
     const badge = paga.has(c.id) ? '<span class="badge badge-green text-[10px]">💳 abono</span>'
       : c.instanciaGratis ? '<span class="badge badge-blue text-[10px]">🎁 gratis</span>'
       : '<span class="badge badge-gray text-[10px]">🖥️ instancia</span>';
+    const tieneCreds = !!(c.accesoUsuario && c.accesoPassword);
     return `<div class="kpi" data-inst="${id}">
+      <!-- Encabezado: nombre + versión -->
       <div class="flex items-center justify-between gap-2 mb-2">
         <div class="font-semibold text-slate-800">${esc(c.razonSocial||'(sin nombre)')} ${badge}</div>
         <div class="text-xs" id="inst-ver-${id}">${c.instanciaUrl?'<span class="text-slate-400">versión: —</span>':'<span class="text-slate-300">sin instancia</span>'}</div>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
-        <div class="sm:col-span-3"><label class="label text-xs">Nombre del cliente</label><input class="input text-sm" data-f="razonSocial" value="${esc(c.razonSocial||'')}" placeholder="Razón social / nombre"/></div>
-        <div class="sm:col-span-3"><label class="label text-xs">URL de la instancia</label><input class="input text-sm" data-f="instanciaUrl" value="${esc(c.instanciaUrl||'')}" placeholder="https://cliente.agrocore.ar"/></div>
-        <div><label class="label text-xs">Usuario</label><input class="input text-sm" data-f="accesoUsuario" value="${esc(c.accesoUsuario||'')}" placeholder="usuario / email"/></div>
-        <div><label class="label text-xs">Contraseña</label>
-          <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="accesoPassword" value="${esc(c.accesoPassword||'')}" placeholder="••••••"/>
-          <button class="btn btn-ghost text-xs" title="Ver/ocultar" onclick="const i=this.previousElementSibling; i.type=i.type==='password'?'text':'password'">👁️</button></div>
+      <div class="mb-2"><label class="label text-xs">Nombre del cliente</label><input class="input text-sm" data-f="razonSocial" value="${esc(c.razonSocial||'')}" placeholder="Razón social / nombre" autocomplete="off"/></div>
+
+      <!-- SECCIÓN 1: Acceso al sistema AgroCore (lo que usa "Abrir sistema" para entrar solo) -->
+      <div class="rounded-lg bg-blue-50 border border-blue-200 p-2 mb-2">
+        <div class="text-xs font-semibold text-blue-800 mb-1.5">🔑 Acceso al sistema AgroCore</div>
+        <div class="mb-2"><label class="label text-xs">URL de la instancia</label><input class="input text-sm" data-f="instanciaUrl" value="${esc(c.instanciaUrl||'')}" placeholder="https://cliente.agrocore.ar" autocomplete="off"/></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><label class="label text-xs">Usuario del cliente</label><input class="input text-sm" data-f="accesoUsuario" value="${esc(c.accesoUsuario||'')}" placeholder="usuario / email" autocomplete="off" name="ac-u-${id}"/></div>
+          <div><label class="label text-xs">Contraseña del cliente</label>
+            <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="accesoPassword" value="${esc(c.accesoPassword||'')}" placeholder="••••••" autocomplete="new-password" name="ac-p-${id}"/>
+            <button class="btn btn-ghost text-xs" title="Ver/ocultar" onclick="const i=this.previousElementSibling; i.type=i.type==='password'?'text':'password'">👁️</button></div>
+          </div>
         </div>
-        <div class="flex items-end"><button class="btn btn-secondary text-xs w-full" onclick="instGuardar('${id}')">💾 Guardar</button></div>
+        <div class="text-[11px] text-blue-700 mt-1.5">${tieneCreds?'✓ Con estos datos, <b>🔗 Abrir sistema</b> entra directo (auto-login).':'⚠️ Cargá usuario y contraseña para que <b>🔗 Abrir sistema</b> entre solo. Sin esto, abre la pantalla de login.'}</div>
+        <div class="flex items-center justify-between gap-2 mt-2">
+          <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Usa el sistema gratis (no paga abono, se actualiza igual)</label>
+          <button class="btn btn-secondary text-xs" onclick="instGuardar('${id}')">💾 Guardar ficha</button>
+        </div>
       </div>
-      <label class="text-xs flex items-center gap-1 mb-2 text-slate-600"><input type="checkbox" data-f="instanciaGratis" ${c.instanciaGratis?'checked':''}/> 🎁 Usa el sistema gratis (beneficio, ej. vendedor): no paga abono pero <b>se actualiza igual</b></label>
+
+      <!-- SECCIÓN 2: Servidor / infraestructura -->
       <div class="rounded-lg bg-slate-50 border border-slate-200 p-2 mb-2">
-        <div class="flex items-center gap-2 mb-2">
-          <label class="label text-xs mb-0">Servidor</label>
-          <select class="input text-sm" style="max-width:180px" data-f="tipoServidor" onchange="const b=this.closest('[data-inst]').querySelector('[data-aws]'); b.style.display=this.value==='nube'?'':'none'">
+        <div class="flex items-center gap-2">
+          <label class="label text-xs mb-0 font-semibold text-slate-700">🖥️ Servidor</label>
+          <select class="input text-sm" style="max-width:200px" data-f="tipoServidor" onchange="const b=this.closest('[data-inst]').querySelector('[data-aws]'); b.style.display=this.value==='nube'?'':'none'">
             <option value="" ${!c.tipoServidor?'selected':''}>— sin definir —</option>
             <option value="fisico" ${c.tipoServidor==='fisico'?'selected':''}>🖥️ Físico (on-premise)</option>
             <option value="nube" ${c.tipoServidor==='nube'?'selected':''}>☁️ Nube (AWS)</option>
           </select>
         </div>
-        <div data-aws style="display:${c.tipoServidor==='nube'?'':'none'}">
+        <div data-aws style="display:${c.tipoServidor==='nube'?'':'none'}" class="mt-2">
+          <div class="text-[11px] text-slate-500 mb-1.5">Acceso a la <b>consola de AWS</b> (para administrar el servidor, no para entrar al AgroCore).</div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div><label class="label text-xs">Cuenta AWS (ID / alias)</label><input class="input text-sm" data-f="awsCuenta" value="${esc(c.awsCuenta||'')}" placeholder="123456789012 / alias"/></div>
-            <div><label class="label text-xs">Usuario AWS</label><input class="input text-sm" data-f="awsUsuario" value="${esc(c.awsUsuario||'')}" placeholder="usuario IAM / consola"/></div>
+            <div><label class="label text-xs">Cuenta AWS (ID / alias)</label><input class="input text-sm" data-f="awsCuenta" value="${esc(c.awsCuenta||'')}" placeholder="123456789012 / alias" autocomplete="off"/></div>
+            <div><label class="label text-xs">Usuario AWS</label><input class="input text-sm" data-f="awsUsuario" value="${esc(c.awsUsuario||'')}" placeholder="usuario IAM / consola" autocomplete="off" name="aws-u-${id}"/></div>
             <div><label class="label text-xs">Clave AWS</label>
-              <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="awsClave" value="${esc(c.awsClave||'')}" placeholder="••••••"/>
+              <div class="flex gap-1"><input class="input text-sm flex-1" type="password" data-f="awsClave" value="${esc(c.awsClave||'')}" placeholder="••••••" autocomplete="new-password" name="aws-p-${id}"/>
               <button class="btn btn-ghost text-xs" title="Ver/ocultar" onclick="const i=this.previousElementSibling; i.type=i.type==='password'?'text':'password'">👁️</button></div>
             </div>
           </div>
         </div>
       </div>
+
+      <!-- SECCIÓN 3: Acciones -->
       <div class="flex flex-wrap gap-2">
-        <button class="btn btn-ghost text-xs text-blue-700" onclick="instAbrir('${id}')">🔗 Abrir sistema</button>
+        <button class="btn btn-primary text-xs" onclick="instAbrir('${id}')" title="${tieneCreds?'Entra directo con las credenciales guardadas':'Abre el login (no hay credenciales cargadas)'}">🔗 Abrir sistema${tieneCreds?' ▸ directo':''}</button>
         <button class="btn btn-ghost text-xs" onclick="instVersion('${id}')">🔄 Ver versión</button>
         <button class="btn btn-ghost text-xs text-emerald-700" onclick="instBackup('${id}')">💾 Backup</button>
-        <button class="btn btn-secondary text-xs text-amber-700" onclick="instActualizar('${id}')">⬆️ Actualizar</button>
+        <button class="btn btn-ghost text-xs text-amber-700" onclick="instActualizar('${id}')">⬆️ Actualizar</button>
         ${c.tipoServidor==='nube'?`<button class="btn btn-ghost text-xs text-orange-600" onclick="instConsolaAws('${id}')">☁️ Consola AWS</button>`:''}
         <button class="btn btn-ghost text-xs text-red-600" onclick="instEliminar('${id}')" title="Eliminar cliente">🗑️</button>
       </div>
