@@ -3152,6 +3152,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'10/12/2026',
+      titulo:'🧹 v2.499.18 — Control de efectivo: la tabla del grupo ahora se colapsa',
+      desc:'En <b>Control de efectivo</b>, cuando la empresa usa <b>cajas por tenedor</b>, la tabla <b>"Movimientos de efectivo — todas las empresas"</b> (la del grupo) ahora viene <b>colapsada</b>: se muestra solo el título y se despliega con un clic. Así los <b>saldos por caja</b>, los <b>filtros</b> y los <b>movimientos de esta empresa</b> quedan más arriba y a mano, sin tener que scrollear tanto. Hacé clic en el título para ver/ocultar los movimientos de todo el grupo.' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'10/12/2026',
       titulo:'💱 v2.499.17 — Cajas en dólares también en la vista "por tenedor"',
       desc:'Completa lo de la versión anterior. En la vista <b>"Efectivo por tenedor"</b> (el consolidado del grupo, cuando la empresa usa cajas por tenedor) ahora <b>cada caja muestra su moneda real</b>: una caja en dólares sale en <b>US$</b> con su etiqueta, y la <b>"Caja general del grupo"</b> muestra el total en pesos y, aparte, el total en US$/€ — antes sumaba los dólares como si fueran pesos. El TOTAL EN MANO y los movimientos del grupo también respetan la moneda. Recordá que para <b>filtrar</b> los movimientos (por caja, tipo, concepto o fecha desde/hasta) tenés la barra de filtros más abajo en la misma pantalla de Control de efectivo.' },
@@ -38491,11 +38494,12 @@ pages.efectivo = async function() {
               <tfoot>${monKeys.map(k => `<tr class="font-bold bg-slate-50"><td colspan="2" class="text-right">TOTAL EN MANO${hayMM?` ${monedaSimbolo(k)}`:''}</td><td class="text-right ${(totMon[k]||0)<0?'text-red-600':'text-emerald-700'}">${fmtCaja(totMon[k]||0, k)}</td></tr>`).join('')}</tfoot>
             </table></div>
           </div>
-          ${movs.length ? `<div class="kpi p-0 overflow-hidden mt-4">
-            <div class="px-4 py-3 bg-slate-50 border-b">
-              <h3 class="font-semibold text-slate-800">💵 Movimientos de efectivo — todas las empresas</h3>
-              <div class="text-xs text-slate-500">Últimos ${movs.length} movimientos de todas las empresas del grupo, con la empresa de cada uno. Para editarlos, entrá a la empresa correspondiente.</div>
-            </div>
+          ${movs.length ? `<details class="kpi p-0 overflow-hidden mt-4">
+            <summary class="px-4 py-3 bg-slate-50 border-b cursor-pointer select-none hover:bg-slate-100">
+              <span class="font-semibold text-slate-800">💵 Movimientos de efectivo — todas las empresas</span>
+              <span class="text-xs text-slate-500 ml-1">(${movs.length} · clic para mostrar/ocultar)</span>
+              <div class="text-xs text-slate-500">Movimientos de todas las empresas del grupo. Para editarlos, entrá a la empresa correspondiente. Los de <b>esta empresa</b> con filtros están más abajo.</div>
+            </summary>
             <div class="overflow-x-auto"><table class="data text-sm">
               <thead><tr><th>Fecha</th><th>Empresa</th><th>Tenedor</th><th>Tipo</th><th>Concepto</th><th class="text-right">Monto</th></tr></thead>
               <tbody>${movs.map(m => { const neg = m.tipo==='egreso'; const cajaCell = m.tipo==='transferencia' ? `${esc(m.caja||'?')} → ${esc(m.cajaDestino||'?')}` : esc(m.caja||'—'); return `<tr class="table-row">
@@ -38507,7 +38511,7 @@ pages.efectivo = async function() {
                 <td class="text-right font-semibold ${neg?'text-red-600':(m.tipo==='ingreso'?'text-emerald-700':'text-blue-700')}">${neg?'-':(m.tipo==='ingreso'?'+':'')}${fmtCaja(m.monto, m.moneda)}</td>
               </tr>`; }).join('')}</tbody>
             </table></div>
-          </div>` : ''}`;
+          </details>` : ''}`;
       } catch (e) { cont.innerHTML = ''; if (etDiv) etDiv.innerHTML = ''; }
     })();
   }
