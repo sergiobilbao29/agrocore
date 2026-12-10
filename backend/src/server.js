@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.19';
+const AGROCORE_VERSION = '2.499.20';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -2965,6 +2965,52 @@ async function _copiarCatalogos(sourceCompanyId, targetCompanyId, excludeTipos =
   return nuevos.length;
 }
 
+// Helper: copia los ARTICULOS (tabla Producto) de una empresa a otra. Necesario para
+// empresas UNIFICADAS (articulosUnificados=true), donde el catalogo real vive en Producto
+// y NO en Catalogo — por eso copiar solo Catalogo no traia los insumos nuevos.
+// No duplica: compara por (nombre normalizado + unidad). Copia solo campos de maestro
+// (nombre, unidad, categoria, precio ref, familia mapeada por nombre, flags), NUNCA stock
+// ni costos de compra. Devuelve la cantidad creada.
+async function _copiarProductos(sourceCompanyId, targetCompanyId) {
+  const nrm = (s) => _sinAcentos(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const src = await prisma.producto.findMany({ where: { companyId: sourceCompanyId, activo: true } });
+  if (!src.length) return 0;
+  const tgt = await prisma.producto.findMany({ where: { companyId: targetCompanyId }, select: { nombre: true, unidad: true } });
+  const have = new Set(tgt.map(p => nrm(p.nombre) + '|' + (p.unidad || '').toLowerCase().trim()));
+  // Traducir la familia (categoriaArticuloId) por NOMBRE: los ids difieren entre empresas.
+  const [srcCats, tgtCats] = await Promise.all([
+    prisma.categoriaArticulo.findMany({ where: { companyId: sourceCompanyId }, select: { id: true, nombre: true } }),
+    prisma.categoriaArticulo.findMany({ where: { companyId: targetCompanyId }, select: { id: true, nombre: true } }),
+  ]);
+  const srcCatName = new Map(srcCats.map(c => [c.id, nrm(c.nombre)]));
+  const tgtIdByName = new Map(tgtCats.map(c => [nrm(c.nombre), c.id]));
+  const mapFam = (famId) => { if (!famId) return null; const nm = srcCatName.get(famId); return (nm && tgtIdByName.get(nm)) || null; };
+  const nuevos = src.filter(p => !have.has(nrm(p.nombre) + '|' + (p.unidad || '').toLowerCase().trim()));
+  if (!nuevos.length) return 0;
+  let creados = 0;
+  for (const p of nuevos) {
+    try {
+      await prisma.producto.create({ data: {
+        companyId: targetCompanyId,
+        categoria: p.categoria, nombre: p.nombre, unidad: p.unidad,
+        stockMinimo: 0,
+        precioReferencia: p.precioReferencia, ultimoCostoMoneda: p.ultimoCostoMoneda,
+        categoriaHacienda: p.categoriaHacienda, observaciones: p.observaciones,
+        activo: true,
+        sku: p.sku, codigoBarras: p.codigoBarras, ivaDefault: p.ivaDefault, tipoArticulo: p.tipoArticulo,
+        categoriaArticuloId: mapFam(p.categoriaArticuloId),
+        vademecumId: p.vademecumId, esMezcla: p.esMezcla,
+        unidad2: p.unidad2, kgPorUnidad2: p.kgPorUnidad2,
+        controlaStock: p.controlaStock, sePuedeComprar: p.sePuedeComprar, sePuedeVender: p.sePuedeVender,
+        seConsumeEnProduccion: p.seConsumeEnProduccion, seObtieneEnProduccion: p.seObtieneEnProduccion,
+        esServicio: p.esServicio, predefinido: true,
+      } });
+      creados++;
+    } catch {}
+  }
+  return creados;
+}
+
 // Helper: copia un ÁRBOL padre/hijo (CategoriaArticulo o CategoriaGasto) de una
 // empresa a otra preservando la jerarquía. Idempotente: no duplica un nodo si el
 // destino ya tiene uno con el mismo nombre bajo el mismo padre. Devuelve # creados.
@@ -3063,20 +3109,26 @@ app.post('/api/admin/copiar-catalogos', authMiddleware, async (req, res, next) =
       return res.json({ ok: true, resultados: [], total: 0, omitidasCatalogoPropio,
         mensaje: omitidasCatalogoPropio.length ? 'Las empresas con Catalogo propio no reciben catalogos copiados.' : 'No hay empresas destino para procesar.' });
     }
+    // Si la empresa ORIGEN está unificada (articulosUnificados), sus artículos (insumos/
+    // cereales) viven en Producto, NO en Catalogo. En ese caso copiamos también Producto,
+    // porque copiar solo Catalogo no traería los artículos nuevos.
+    const _srcCo = await prisma.company.findUnique({ where: { id: d.sourceCompanyId }, select: { articulosUnificados: true } }).catch(() => null);
+    const _origenUnificada = !!_srcCo?.articulosUnificados;
     const resultados = [];
-    let total = 0, totalCatArt = 0, totalCatGasto = 0;
+    let total = 0, totalCatArt = 0, totalCatGasto = 0, totalProd = 0;
     for (const tid of targetIds) {
       try {
         const copiados   = inc.catalogos      ? await _copiarCatalogos(d.sourceCompanyId, tid, exclude) : 0;
+        const productos  = (inc.catalogos && _origenUnificada) ? await _copiarProductos(d.sourceCompanyId, tid) : 0;
         const catArt     = inc.categoriasArt   ? await _copiarArbol('categoriaArticulo', d.sourceCompanyId, tid) : 0;
         const catGasto   = inc.categoriasGasto ? await _copiarArbol('categoriaGasto', d.sourceCompanyId, tid) : 0;
-        resultados.push({ companyId: tid, copiados, categoriasArt: catArt, categoriasGasto: catGasto, error: null });
-        total += copiados; totalCatArt += catArt; totalCatGasto += catGasto;
+        resultados.push({ companyId: tid, copiados, productos, categoriasArt: catArt, categoriasGasto: catGasto, error: null });
+        total += copiados; totalProd += productos; totalCatArt += catArt; totalCatGasto += catGasto;
       } catch (e) {
-        resultados.push({ companyId: tid, copiados: 0, categoriasArt: 0, categoriasGasto: 0, error: String(e.message || e) });
+        resultados.push({ companyId: tid, copiados: 0, productos: 0, categoriasArt: 0, categoriasGasto: 0, error: String(e.message || e) });
       }
     }
-    res.json({ ok: true, resultados, total, totalCategoriasArt: totalCatArt, totalCategoriasGasto: totalCatGasto, excludeTipos: exclude, incluir: inc, omitidasCatalogoPropio });
+    res.json({ ok: true, resultados, total, totalProductos: totalProd, origenUnificada: _origenUnificada, totalCategoriasArt: totalCatArt, totalCategoriasGasto: totalCatGasto, excludeTipos: exclude, incluir: inc, omitidasCatalogoPropio });
   } catch (e) { next(e); }
 });
 
