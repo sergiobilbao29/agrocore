@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.16';
+const AGROCORE_VERSION = '2.499.17';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -9249,6 +9249,8 @@ app.get('/api/efectivo-consolidado-tenedor', requireCompany, requirePermission('
     const ids = empresas.map((e) => e.id);
     const empById = Object.fromEntries(empresas.map((e) => [e.id, e]));
     const efs = await prisma.efectivo.findMany({ where: { companyId: { in: ids } } });
+    // Moneda de cada caja (ARS por defecto; una "Caja USD" lleva su saldo en dólares).
+    const _cajaMon = await _cajaMonedaMap(ids);
     // Saldo por (empresa, tenedor).
     const saldoEC = new Map();
     const add = (cid, caja, delta) => {
@@ -9265,16 +9267,22 @@ app.get('/api/efectivo-consolidado-tenedor', requireCompany, requirePermission('
         if (e.cajaDestino) add(e.companyId, (String(e.cajaDestino).trim() || '(sin tenedor)'), m);
       }
     }
-    // Agrupar por tenedor sumando empresas.
+    // Agrupar por tenedor sumando empresas. La moneda la fija la caja (ARS/USD/EUR).
     const ten = new Map();
     for (const [k, saldo] of saldoEC) {
       const idx = k.indexOf('||'); const cid = k.slice(0, idx); const caja = k.slice(idx + 2);
-      if (!ten.has(caja)) ten.set(caja, { nombre: caja, total: 0, porEmpresa: [] });
-      const tt = ten.get(caja); tt.total += saldo;
-      tt.porEmpresa.push({ empresaName: empById[cid]?.name || cid, color: empById[cid]?.color || null, saldo });
+      const mon = _monedaDeCaja(_cajaMon, cid, caja);
+      // Clave por (tenedor, moneda): un tenedor en pesos y uno en dólares no se mezclan.
+      const tkey = caja + '||' + mon;
+      if (!ten.has(tkey)) ten.set(tkey, { nombre: caja, moneda: mon, total: 0, porEmpresa: [] });
+      const tt = ten.get(tkey); tt.total += saldo;
+      tt.porEmpresa.push({ empresaName: empById[cid]?.name || cid, color: empById[cid]?.color || null, saldo, moneda: mon });
     }
     const tenedores = [...ten.values()].sort((a, b) => b.total - a.total);
-    const total = tenedores.reduce((a, t) => a + t.total, 0);
+    // Total separado por moneda (nunca se mezclan pesos con dólares/euros).
+    const totalesPorMoneda = {};
+    for (const t of tenedores) totalesPorMoneda[t.moneda] = (totalesPorMoneda[t.moneda] || 0) + t.total;
+    const total = totalesPorMoneda['ARS'] || 0;
     // Movimientos de efectivo de TODAS las empresas del grupo (con la empresa de cada uno),
     // ordenados del más nuevo al más viejo. Se limita a los últimos 300 para no pesar.
     const movimientos = efs
@@ -9286,8 +9294,9 @@ app.get('/api/efectivo-consolidado-tenedor', requireCompany, requirePermission('
         color: empById[e.companyId]?.color || null, tipo: e.tipo,
         caja: e.caja || null, cajaDestino: e.cajaDestino || null,
         concepto: e.concepto || '', monto: Number(e.monto || 0), clasificacion: e.clasificacion || null,
+        moneda: _monedaDeCaja(_cajaMon, e.companyId, e.caja),
       }));
-    res.json({ ok: true, data: { activo: true, tenedores, total, movimientos, empresas: empresas.map((e) => e.name) } });
+    res.json({ ok: true, data: { activo: true, tenedores, total, totalesPorMoneda, movimientos, empresas: empresas.map((e) => e.name) } });
   } catch (e) { next(e); }
 });
 
