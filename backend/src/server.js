@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.15';
+const AGROCORE_VERSION = '2.499.16';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -9305,6 +9305,26 @@ mountCrud({
   searchFields: ['concepto', 'categoria'],
 });
 
+// Mapa (companyId + nombre de caja en minúsculas) -> moneda de la caja (ARS por defecto).
+// La moneda de una caja se guarda en el catálogo (tipo 'Caja', campo monedaPrecio).
+// Así una "Caja USD" lleva sus movimientos y su saldo en dólares, sin mezclarse con pesos.
+async function _cajaMonedaMap(companyIds) {
+  const ids = Array.isArray(companyIds) ? companyIds : [companyIds];
+  const cajas = await prisma.catalogo.findMany({
+    where: { companyId: { in: ids }, tipo: 'Caja' },
+    select: { companyId: true, nombre: true, monedaPrecio: true },
+  }).catch(() => []);
+  const map = new Map();
+  for (const c of cajas) {
+    const key = `${c.companyId}||${String(c.nombre || '').toLowerCase().trim()}`;
+    map.set(key, (c.monedaPrecio || 'ARS').toUpperCase());
+  }
+  return map;
+}
+function _monedaDeCaja(map, companyId, nombre) {
+  return map.get(`${companyId}||${String(nombre || '').toLowerCase().trim()}`) || 'ARS';
+}
+
 // ---------- RESUMEN MULTI-EMPRESA (consolidado) ----------
 // Devuelve datos agregados de las empresas a las que el usuario tiene acceso:
 // cheques (pendientes, a vencer, vencidos), efectivo (saldo por caja) y flujo de
@@ -9361,6 +9381,8 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
       prisma.arrendamiento.findMany({ where: { companyId: { in: companyIds }, pagado: false } }),
       prisma.proveedor.findMany({ where: { companyId: { in: companyIds } }, select: { id: true, companyId: true, razonSocial: true, nombreFantasia: true, cuit: true } }),
     ]);
+    // Moneda de cada caja (ARS por defecto; una "Caja USD" lleva su saldo en dólares).
+    const _cajaMon = await _cajaMonedaMap(companyIds);
 
     const porEmpresa = empresas.map((emp) => {
       const ch = cheques.filter((c) => c.companyId === emp.id);
@@ -9386,11 +9408,16 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
       const ef = efectivos.filter((e) => e.companyId === emp.id);
       // Las transferencias mueven plata entre cajas: son neutras para el total
       // de efectivo de la empresa. Solo ingresos suman y egresos restan.
-      const saldoEfectivo = ef.reduce((a, e) => {
-        if (e.tipo === 'ingreso') return a + Number(e.monto || 0);
-        if (e.tipo === 'egreso') return a - Number(e.monto || 0);
-        return a;
-      }, 0);
+      // Saldo de efectivo separado por moneda: la caja fija la moneda (ARS/USD).
+      // El saldo "principal" (saldoEfectivo) es solo pesos; el USD va aparte.
+      const _efMon = (e) => _monedaDeCaja(_cajaMon, emp.id, e.caja);
+      let saldoEfectivo = 0, saldoEfectivoUSD = 0;
+      for (const e of ef) {
+        const signo = e.tipo === 'ingreso' ? 1 : e.tipo === 'egreso' ? -1 : 0;
+        if (!signo) continue;
+        const m = signo * Number(e.monto || 0);
+        if (_efMon(e) === 'USD') saldoEfectivoUSD += m; else saldoEfectivo += m;
+      }
 
       // Desglose por caja (campo libre, ej. nombre del dueño "Lucas").
       // Las transferencias entre cajas se reflejan: restan en origen y suman en destino.
@@ -9400,6 +9427,7 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
         if (!cajasMap.has(key)) {
           cajasMap.set(key, {
             nombre: key,
+            moneda: _monedaDeCaja(_cajaMon, emp.id, nombre),
             ingresos: 0, egresos: 0,
             transferenciaIn: 0, transferenciaOut: 0,
             saldo: 0, movimientos: 0,
@@ -9498,7 +9526,7 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
           montoFisicosCartera: chFisCartera.reduce((a, c) => a + c.monto, 0),
           detalleCartera: chFisCartera,
         },
-        efectivo: { saldo: saldoEfectivo, movimientos: ef.length, cajas },
+        efectivo: { saldo: saldoEfectivo, saldoUSD: saldoEfectivoUSD, movimientos: ef.length, cajas },
         flujoCaja: { saldoActual: saldoFlujo, movimientos: fc.length },
         creditos: { cantCuotas: qs.length, monto: creditosMonto, prox30: creditosProx30 },
         ctaCte: { aCobrar, aPagar },
@@ -9517,6 +9545,7 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
       acc.cheques.montoVencidos += e.cheques.montoVencidos;
       acc.efectivo.saldo += e.efectivo.saldo;
       acc.efectivo.movimientos += e.efectivo.movimientos;
+      acc.efectivo.saldoUSD += (e.efectivo.saldoUSD || 0);
       acc.flujoCaja.saldoActual += e.flujoCaja.saldoActual;
       acc.flujoCaja.movimientos += e.flujoCaja.movimientos;
       acc.creditos.cantCuotas += e.creditos.cantCuotas;
@@ -9537,7 +9566,7 @@ app.get('/api/resumen-multiempresa', async (req, res, next) => {
 function emptyTotales() {
   return {
     cheques: { enCartera: 0, montoEnCartera: 0, aVencer15: 0, montoAVencer15: 0, vencidos: 0, montoVencidos: 0 },
-    efectivo: { saldo: 0, movimientos: 0 },
+    efectivo: { saldo: 0, saldoUSD: 0, movimientos: 0 },
     flujoCaja: { saldoActual: 0, movimientos: 0 },
     creditos: { cantCuotas: 0, monto: 0, prox30: 0 },
     ctaCte: { aCobrar: 0, aPagar: 0 },
@@ -21996,8 +22025,17 @@ app.get('/api/balance-patrimonial', requireCompany, requirePermission('reportes:
     const push = (arr, rubro, monto, extra) => { if (Math.abs(monto) >= 1) arr.push({ rubro, monto: Math.round(monto), ...(extra || {}) }); };
 
     // 1) Disponibilidades
-    let saldoEf = 0; for (const e of efectivos) { if (e.tipo === 'ingreso') saldoEf += Number(e.monto || 0); else if (e.tipo === 'egreso') saldoEf -= Number(e.monto || 0); }
+    // La caja define la moneda (ARS/USD). El efectivo en dólares se valoriza a pesos (TC del corte).
+    const _cajaMonBp = await _cajaMonedaMap([cid]);
+    let saldoEf = 0, saldoEfUSD = 0;
+    for (const e of efectivos) {
+      const signo = e.tipo === 'ingreso' ? 1 : e.tipo === 'egreso' ? -1 : 0;
+      if (!signo) continue;
+      const m = signo * Number(e.monto || 0);
+      if (_monedaDeCaja(_cajaMonBp, cid, e.caja) === 'USD') saldoEfUSD += m; else saldoEf += m;
+    }
     push(AC, 'Caja / efectivo', saldoEf);
+    push(AC, `Caja / efectivo USD (a $ ${Math.round(usd)})`, saldoEfUSD * usd, { detalle: saldoEfUSD ? `US$ ${Math.round(saldoEfUSD)}` : undefined });
     let bancoARS = 0, bancoUSDars = 0;
     for (const c of cuentas) { const s = await _saldoCuentaHasta(cid, c.id, corte); if ((c.moneda || 'ARS') === 'USD') bancoUSDars += s * usd; else bancoARS += s; }
     push(AC, 'Bancos ARS', bancoARS);
@@ -23362,6 +23400,12 @@ app.post('/api/movimientos-diarios', requireCompany, requirePermission('finanzas
     if (d.metodo === 'efectivo' || d.metodo === 'externo' || d.metodo === 'tarjeta') {
       // "externo" (billetera virtual) y "tarjeta" (tarjeta de crédito, solo etiqueta)
       // se registran como una caja del módulo Efectivo (el nombre es la caja). NO tocan bancos.
+      // La moneda sale de la caja (catálogo): una "Caja USD" guarda el movimiento en dólares.
+      let _monedaMov = 'ARS';
+      if (d.metodo === 'efectivo' && d.caja) {
+        const _cj = await prisma.catalogo.findFirst({ where: { companyId: req.companyId, tipo: 'Caja', nombre: d.caja }, select: { monedaPrecio: true } }).catch(() => null);
+        if (_cj && _cj.monedaPrecio) _monedaMov = String(_cj.monedaPrecio).toUpperCase();
+      }
       resultado = await prisma.efectivo.create({
         data: {
           companyId: req.companyId,
@@ -23369,6 +23413,7 @@ app.post('/api/movimientos-diarios', requireCompany, requirePermission('finanzas
           tipo: d.tipo,
           concepto: d.concepto,
           monto: d.monto,
+          moneda: _monedaMov,
           caja: d.caja || null,
           clasificacion: d.clasificacion || 'empresa',
           categoriaGastoId: d.categoriaGastoId || null,

@@ -907,6 +907,16 @@ OfflineSync.ready().then(() => {
 
 /* ------------ Utils ------------ */
 const fmt$ = (n) => '$ ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Símbolo por moneda (cajas / banco): ARS=$, USD=US$, EUR=€.
+const monedaSimbolo = (m) => ({ ARS:'$', USD:'US$', EUR:'€' }[String(m||'ARS').toUpperCase()] || '$');
+// Formatea un monto de CAJA con el símbolo de su moneda (ej. "US$ 1.234,56").
+// (Distinto de fmtMon(clave,val), que formatea granos/hacienda y usa otro orden de args.)
+const fmtCaja = (n, m) => monedaSimbolo(m) + ' ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Moneda de una caja según el catálogo (tipo 'Caja', campo monedaPrecio). ARS por defecto.
+const cajaMonedaOf = (nombre) => {
+  const c = (catByTipo('Caja') || []).find(x => (x.nombre||'').toLowerCase().trim() === String(nombre||'').toLowerCase().trim());
+  return (c && c.monedaPrecio ? String(c.monedaPrecio).toUpperCase() : 'ARS');
+};
 const fmtKg = (n) => Number(n || 0).toLocaleString('es-AR') + ' kg';
 const fmtN = (n) => Number(n || 0).toLocaleString('es-AR');
 // fmtDate: TZ-safe. Para fechas guardadas a medianoche UTC (fecha de un movimiento,
@@ -3142,6 +3152,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'10/12/2026',
+      titulo:'💱 v2.499.16 — Cajas en dólares (moneda por caja)',
+      desc:'Ahora una <b>caja puede ser en dólares (o euros)</b>. En <b>Configuración → Catálogos → Cajas</b>, al crear o editar una caja elegís su <b>moneda</b> (Pesos / Dólares / Euros). Cada caja maneja <b>una sola moneda</b>: para dólares creás una caja aparte (ej. "NPI Caja USD"). En <b>Movimientos diarios</b>, al elegir esa caja el gasto/ingreso se registra en su moneda (te avisa cuál). En <b>Control de efectivo</b> los saldos se muestran <b>por moneda, sin mezclarse</b>: la "Caja general" muestra los pesos y, aparte, el total en US$/€; cada caja y la tabla de totales respetan su moneda. En el <b>Balance patrimonial</b> el efectivo en dólares se valoriza a pesos al TC, como ya se hace con los bancos. Las cajas en pesos siguen exactamente igual.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'09/12/2026',
       titulo:'🏷️ v2.499.15 — Importar resumen: clasificar por categoría (Gastos por categoría)',
       desc:'Al <b>importar un resumen bancario</b> ahora podés asignar una <b>categoría de gasto</b> a cada movimiento (columna nueva en la revisión). Con eso los gastos/pagos importados aparecen en <b>Tablero → Gastos por categoría</b> (antes no se tomaban porque no tenían categoría). Además el reporte ahora cuenta <b>cualquier egreso del banco</b> que tenga categoría (débito, transferencia, comisión, impuesto, etc.), no solo débitos y transferencias.' },
@@ -7211,11 +7224,12 @@ pages.resumenGlobal = async function() {
       acc.cheques.vencidos      += e.cheques.vencidos;
       acc.cheques.montoVencidos += e.cheques.montoVencidos;
       acc.efectivo.saldo        += e.efectivo.saldo;
+      acc.efectivo.saldoUSD     += (e.efectivo.saldoUSD||0);
       acc.flujoCaja.saldoActual += e.flujoCaja.saldoActual;
       return acc;
     }, {
       cheques: { enCartera:0, montoEnCartera:0, aVencer15:0, montoAVencer15:0, vencidos:0, montoVencidos:0 },
-      efectivo: { saldo:0 },
+      efectivo: { saldo:0, saldoUSD:0 },
       flujoCaja: { saldoActual:0 },
     });
     const todasMarcadas = seleccionadas.size === todasLasEmpresas.length;
@@ -7257,7 +7271,7 @@ pages.resumenGlobal = async function() {
               <span>💰</span><span>Efectivo + Flujo caja</span>
             </div>
             <div class="text-xl font-extrabold text-white leading-none">${fmt$(t.efectivo.saldo + t.flujoCaja.saldoActual)}</div>
-            <div class="text-xs mt-1.5" style="color:#dcfce7">Ef: ${fmt$(t.efectivo.saldo)} · FC: ${fmt$(t.flujoCaja.saldoActual)}</div>
+            <div class="text-xs mt-1.5" style="color:#dcfce7">Ef: ${fmt$(t.efectivo.saldo)} · FC: ${fmt$(t.flujoCaja.saldoActual)}${(t.efectivo.saldoUSD)?` · Ef US$ ${Number(t.efectivo.saldoUSD).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})}`:''}</div>
           </div>
         </div>
       </div>
@@ -35968,6 +35982,15 @@ async function catForm(id=null, tabId=null) {
         <div class="col-span-2"><label class="label">Nombre *</label><input id="f-nom" class="input" value="${esc(it.nombre||'')}" placeholder="${esCondPago?'Ej: Cta cte 45 días':''}"/></div>
         ${familiaField}
         ${parentField}
+        <div id="f-cajamon-wrap" class="col-span-2 p-3 bg-emerald-50 rounded-lg border border-emerald-200" style="${tipoActual==='Caja'?'':'display:none'}">
+          <label class="label">💱 Moneda de la caja</label>
+          <select id="f-cajamon" class="input">
+            <option value="ARS" ${(it.monedaPrecio||'ARS')==='ARS'?'selected':''}>Pesos (ARS)</option>
+            <option value="USD" ${it.monedaPrecio==='USD'?'selected':''}>Dólares (US$)</option>
+            <option value="EUR" ${it.monedaPrecio==='EUR'?'selected':''}>Euros (€)</option>
+          </select>
+          <div class="text-[11px] text-emerald-700 mt-1">Cada caja maneja <b>una sola moneda</b>. Para dólares creá una caja aparte (ej. "Caja USD"); su saldo se muestra separado de los pesos y no se mezclan.</div>
+        </div>
         ${laborPriceBlock}
         <div class="col-span-2 flex items-center gap-2">
           <input id="f-act" type="checkbox" ${it.activo!==false?'checked':''}/>
@@ -35985,6 +36008,7 @@ function catFormToggleLabor() {
   const isLabor = tipo === 'Labor';
   const wrap = $('#f-lpc-wrap');     if (wrap) wrap.style.display = isLabor ? '' : 'none';
   const wrap2 = $('#f-ldef-wrap');   if (wrap2) wrap2.style.display = isLabor ? '' : 'none';
+  const wrapCj = $('#f-cajamon-wrap'); if (wrapCj) wrapCj.style.display = (tipo === 'Caja') ? '' : 'none';
   if (isLabor) catInsumosRender();
 }
 function catInsumosRender() {
@@ -36103,6 +36127,12 @@ async function catSave(id) {
         unidad: (x.unidad || '').trim() || null,
       }));
     data.insumosDefault = insumos.length ? insumos : null;
+  } else if (tipo === 'Caja') {
+    // La caja guarda su moneda en monedaPrecio (ARS/USD/EUR). Una sola moneda por caja.
+    data.tipoPrecio = null;
+    data.precioReferencia = null;
+    data.monedaPrecio = $('#f-cajamon')?.value || 'ARS';
+    data.insumosDefault = null;
   } else {
     data.tipoPrecio = null;
     data.precioReferencia = null;
@@ -38018,6 +38048,17 @@ function movDiariosCatPrefill(catStr) {
   if (root && famName) { const fam = cats.find(c => c.padreId && norm(c.nombre)===norm(famName)); if (fam) famId = fam.id; }
   movDiariosFamRefresh(famId);
 }
+// Muestra la moneda de la caja elegida (aviso cuando es en dólares/euros).
+function movDiariosCajaMoneda() {
+  const el = document.getElementById('md-caja-mon');
+  const caja = document.getElementById('md-caja')?.value || '';
+  if (!el) return;
+  if (!caja) { el.innerHTML = ''; return; }
+  const mon = cajaMonedaOf(caja);
+  el.innerHTML = mon === 'ARS'
+    ? '<span class="text-slate-400">Caja en pesos (ARS)</span>'
+    : `<span class="text-amber-700 font-semibold">💱 Caja en ${mon} — el monto se registra en ${monedaSimbolo(mon)}, sin mezclarse con los pesos.</span>`;
+}
 function movDiariosMetodoCambio() {
   const met = document.getElementById('md-met').value;
   const det = document.getElementById('md-met-det');
@@ -38026,10 +38067,11 @@ function movDiariosMetodoCambio() {
     const cajas = efectivoCajasReales();
     det.innerHTML = cajas.length
       ? `<label class="label">${state.cajaPorTenedor?'Tenedor *':'Caja *'}</label>
-         <select id="md-caja" class="input">
+         <select id="md-caja" class="input" onchange="movDiariosCajaMoneda()">
            <option value="">— Elegir caja —</option>
-           ${cajas.map(c => `<option>${esc(c)}</option>`).join('')}
-         </select>`
+           ${cajas.map(c => { const mon=cajaMonedaOf(c); return `<option value="${esc(c)}">${esc(c)}${mon!=='ARS'?` (${monedaSimbolo(mon)})`:''}</option>`; }).join('')}
+         </select>
+         <div id="md-caja-mon" class="text-[11px] mt-1"></div>`
       : `<label class="label">Caja</label>
          <input id="md-caja" class="input" placeholder="Nombre de caja"/>
          <div class="text-[11px] text-amber-700 mt-1">⚠️ Te recomendamos crear las cajas en Configuración → Catálogos → Cajas.</div>`;
@@ -38176,7 +38218,7 @@ pages.efectivo = async function() {
 
   // Saldo y desglose por caja (sobre TODOS los movimientos, no los filtrados)
   const info = {};
-  cajas.forEach(c => info[c] = { saldo:0, ingEmpresa:0, ingPropio:0, gastoEmpresa:0, gastoPropio:0, transfIn:0, transfOut:0 });
+  cajas.forEach(c => info[c] = { moneda: (c==='Sin caja'?'ARS':cajaMonedaOf(c)), saldo:0, ingEmpresa:0, ingPropio:0, gastoEmpresa:0, gastoPropio:0, transfIn:0, transfOut:0 });
   rows.forEach(r => {
     const m = Number(r.monto||0);
     if (r.tipo==='ingreso') {
@@ -38196,6 +38238,20 @@ pages.efectivo = async function() {
   const totIngPropio    = sum(i=>i.ingPropio);
   const totGastoEmpresa = sum(i=>i.gastoEmpresa);
   const totGastoPropio  = sum(i=>i.gastoPropio);
+  // Totales por moneda: nunca se mezclan pesos con dólares/euros.
+  const monedasCaja = [...new Set(cajas.map(c=>info[c].moneda))].sort((a,b)=> a==='ARS'?-1 : b==='ARS'?1 : a.localeCompare(b));
+  const hayMultimoneda = monedasCaja.length > 1 || (monedasCaja.length===1 && monedasCaja[0]!=='ARS');
+  const totPorMoneda = {};
+  monedasCaja.forEach(mon => {
+    const cs = cajas.filter(c=>info[c].moneda===mon);
+    totPorMoneda[mon] = {
+      saldo: cs.reduce((a,c)=>a+info[c].saldo,0),
+      ingEmpresa: cs.reduce((a,c)=>a+info[c].ingEmpresa,0),
+      ingPropio: cs.reduce((a,c)=>a+info[c].ingPropio,0),
+      gastoEmpresa: cs.reduce((a,c)=>a+info[c].gastoEmpresa,0),
+      gastoPropio: cs.reduce((a,c)=>a+info[c].gastoPropio,0),
+    };
+  });
 
   // Movimientos filtrados (solo afecta la tabla, no los saldos)
   const desde = ef.desde ? new Date(ef.desde+'T00:00:00').getTime() : null;
@@ -38222,8 +38278,9 @@ pages.efectivo = async function() {
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div>
           <div class="text-xs uppercase tracking-wider" id="ef-cg-label" style="color:#a7f3d0">💰 Caja general · total en efectivo de la empresa</div>
-          <div class="text-3xl font-extrabold text-white mt-1" id="ef-cg-monto">${fmt$(totalGeneral)}</div>
-          <div class="text-xs mt-1" id="ef-cg-sub" style="color:#d1fae5">Suma de todas las cajas, sin importar quién la tenga</div>
+          <div class="text-3xl font-extrabold text-white mt-1" id="ef-cg-monto">${fmtCaja(totPorMoneda['ARS']?.saldo||0,'ARS')}</div>
+          ${hayMultimoneda ? `<div class="flex flex-wrap gap-2 mt-1.5">${monedasCaja.filter(m=>m!=='ARS').map(m=>`<span class="px-2 py-0.5 rounded-full text-sm font-bold" style="background:rgba(255,255,255,.18);color:#fff">${monedaSimbolo(m)} ${Number(totPorMoneda[m].saldo||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>`).join('')}</div>` : ''}
+          <div class="text-xs mt-1" id="ef-cg-sub" style="color:#d1fae5">Suma de todas las cajas, sin importar quién la tenga${hayMultimoneda?' · cada moneda por separado':''}</div>
         </div>
         <div class="text-right text-xs" style="color:#d1fae5">
           <div>${cajas.length} caja${cajas.length===1?'':'s'}</div>
@@ -38242,13 +38299,13 @@ pages.efectivo = async function() {
         ${cajas.map(c => { const i=info[c]; return `
           <div class="kpi">
             <div class="flex items-center justify-between">
-              <div class="font-semibold text-slate-800">💵 ${esc(c)}</div>
-              <div class="text-xl font-extrabold ${i.saldo>=0?'text-emerald-700':'text-red-600'}">${fmt$(i.saldo)}</div>
+              <div class="font-semibold text-slate-800">💵 ${esc(c)} ${i.moneda!=='ARS'?`<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">${monedaSimbolo(i.moneda)}</span>`:''}</div>
+              <div class="text-xl font-extrabold ${i.saldo>=0?'text-emerald-700':'text-red-600'}">${fmtCaja(i.saldo,i.moneda)}</div>
             </div>
             <div class="text-xs text-slate-500 mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5">
-              <span>↓ Ingresos ${fmt$(i.ingEmpresa+i.ingPropio)}</span>
-              <span>↑ Gastos ${fmt$(i.gastoEmpresa+i.gastoPropio)}</span>
-              ${(i.transfIn||i.transfOut)?`<span class="text-blue-600">⇄ +${fmt$(i.transfIn)} / -${fmt$(i.transfOut)}</span>`:''}
+              <span>↓ Ingresos ${fmtCaja(i.ingEmpresa+i.ingPropio,i.moneda)}</span>
+              <span>↑ Gastos ${fmtCaja(i.gastoEmpresa+i.gastoPropio,i.moneda)}</span>
+              ${(i.transfIn||i.transfOut)?`<span class="text-blue-600">⇄ +${fmtCaja(i.transfIn,i.moneda)} / -${fmtCaja(i.transfOut,i.moneda)}</span>`:''}
             </div>
           </div>`; }).join('')}
       </div>
@@ -38267,22 +38324,22 @@ pages.efectivo = async function() {
             </tr></thead>
             <tbody class="divide-y divide-slate-200">
               ${cajas.map(c => { const i=info[c]; return `<tr class="hover:bg-slate-50">
-                <td class="px-3 py-2 font-semibold text-slate-800">${esc(c)}</td>
-                <td class="px-3 py-2 text-right text-emerald-700">${fmt$(i.ingEmpresa)}</td>
-                <td class="px-3 py-2 text-right text-emerald-600">${fmt$(i.ingPropio)}</td>
-                <td class="px-3 py-2 text-right text-slate-700">${fmt$(i.gastoEmpresa)}</td>
-                <td class="px-3 py-2 text-right text-amber-700">${fmt$(i.gastoPropio)}</td>
-                <td class="px-3 py-2 text-right font-bold ${i.saldo>=0?'text-emerald-700':'text-red-600'}">${fmt$(i.saldo)}</td>
+                <td class="px-3 py-2 font-semibold text-slate-800">${esc(c)} ${i.moneda!=='ARS'?`<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">${monedaSimbolo(i.moneda)}</span>`:''}</td>
+                <td class="px-3 py-2 text-right text-emerald-700">${fmtCaja(i.ingEmpresa,i.moneda)}</td>
+                <td class="px-3 py-2 text-right text-emerald-600">${fmtCaja(i.ingPropio,i.moneda)}</td>
+                <td class="px-3 py-2 text-right text-slate-700">${fmtCaja(i.gastoEmpresa,i.moneda)}</td>
+                <td class="px-3 py-2 text-right text-amber-700">${fmtCaja(i.gastoPropio,i.moneda)}</td>
+                <td class="px-3 py-2 text-right font-bold ${i.saldo>=0?'text-emerald-700':'text-red-600'}">${fmtCaja(i.saldo,i.moneda)}</td>
               </tr>`; }).join('')}
             </tbody>
-            <tfoot><tr class="bg-slate-100 font-bold text-slate-800">
-              <td class="px-3 py-2">TOTAL</td>
-              <td class="px-3 py-2 text-right text-emerald-700">${fmt$(totIngEmpresa)}</td>
-              <td class="px-3 py-2 text-right text-emerald-600">${fmt$(totIngPropio)}</td>
-              <td class="px-3 py-2 text-right">${fmt$(totGastoEmpresa)}</td>
-              <td class="px-3 py-2 text-right text-amber-700">${fmt$(totGastoPropio)}</td>
-              <td class="px-3 py-2 text-right ${totalGeneral>=0?'text-emerald-700':'text-red-600'}">${fmt$(totalGeneral)}</td>
-            </tr></tfoot>
+            <tfoot>${monedasCaja.map(mon => { const t=totPorMoneda[mon]; return `<tr class="bg-slate-100 font-bold text-slate-800">
+              <td class="px-3 py-2">TOTAL${hayMultimoneda?` ${monedaSimbolo(mon)}`:''}</td>
+              <td class="px-3 py-2 text-right text-emerald-700">${fmtCaja(t.ingEmpresa,mon)}</td>
+              <td class="px-3 py-2 text-right text-emerald-600">${fmtCaja(t.ingPropio,mon)}</td>
+              <td class="px-3 py-2 text-right">${fmtCaja(t.gastoEmpresa,mon)}</td>
+              <td class="px-3 py-2 text-right text-amber-700">${fmtCaja(t.gastoPropio,mon)}</td>
+              <td class="px-3 py-2 text-right ${t.saldo>=0?'text-emerald-700':'text-red-600'}">${fmtCaja(t.saldo,mon)}</td>
+            </tr>`; }).join('')}</tfoot>
           </table>
         </div>
       </div>
@@ -38349,19 +38406,20 @@ pages.efectivo = async function() {
           <tbody class="divide-y divide-slate-200">
             ${movs.map(r => {
               const m = Number(r.monto||0);
+              const _mon = cajaMonedaOf(r.caja);
               let tipoBadge, cajaCell, montoCell;
               if (r.tipo==='ingreso') {
                 tipoBadge='<span class="badge badge-green">Ingreso</span>';
                 cajaCell=esc(r.caja||'Sin caja');
-                montoCell=`<span class="text-emerald-600 font-semibold">+${fmt$(m)}</span>`;
+                montoCell=`<span class="text-emerald-600 font-semibold">+${fmtCaja(m,_mon)}</span>`;
               } else if (r.tipo==='egreso') {
                 tipoBadge='<span class="badge badge-red">Egreso</span>';
                 cajaCell=esc(r.caja||'Sin caja');
-                montoCell=`<span class="text-red-600 font-semibold">-${fmt$(m)}</span>`;
+                montoCell=`<span class="text-red-600 font-semibold">-${fmtCaja(m,_mon)}</span>`;
               } else {
                 tipoBadge='<span class="badge badge-blue">Transferencia</span>';
                 cajaCell=`${esc(r.caja||'?')} <span class="text-slate-400">→</span> ${esc(r.cajaDestino||'?')}`;
-                montoCell=`<span class="text-blue-700 font-semibold">${fmt$(m)}</span>`;
+                montoCell=`<span class="text-blue-700 font-semibold">${fmtCaja(m,_mon)}</span>`;
               }
               const clasif = r.tipo==='transferencia' ? '<span class="text-slate-400">—</span>'
                 : r.clasificacion==='propio' ? '<span class="badge badge-yellow">Propio</span>'
