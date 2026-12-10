@@ -1274,7 +1274,37 @@ function logout(silent=false) {
 }
 
 /* ------------ Boot ------------ */
+// Auto-login cuando se abre el sistema desde el panel de Instancias ("Abrir sistema").
+// Las credenciales llegan en el hash (#al=<base64 de {u,p}>): se usan para entrar y
+// se borran de la barra de inmediato (no quedan en el historial ni se envían al servidor).
+async function autoLoginDesdeHash() {
+  if (!location.hash || location.hash.indexOf('#al=') !== 0) return false;
+  let creds = null;
+  try { creds = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(location.hash.slice(4)))))); } catch {}
+  // Limpiar el hash SIEMPRE (haya o no credenciales válidas) para no dejar nada en la barra.
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  // Si ya hay una sesión abierta, no la pisamos: solo limpiamos el hash.
+  if (state.token) return false;
+  if (!creds || !creds.u || !creds.p) return false;
+  try {
+    AuthStore.setRemember(false);   // sesión solo para esta pestaña (no persiste la credencial compartida)
+    const r = await api('/api/auth/login', { method:'POST', body: JSON.stringify({ login: creds.u, password: creds.p }) });
+    state.token = r.token; state.user = r.user;
+    AuthStore.setToken(r.token); AuthStore.setUser(r.user);
+    const comps = r.user.companies || [];
+    state.companyId = comps[0]?.id || null;
+    if (state.companyId) localStorage.setItem('ac.companyId', state.companyId);
+    return true;
+  } catch (e) {
+    try { const li = document.getElementById('login-email'); if (li) li.value = creds.u; } catch {}
+    try { toast('No se pudo ingresar automáticamente — entrá con tu usuario y contraseña.', 'warn'); } catch {}
+    return false;
+  }
+}
+
 async function boot() {
+  // Si viene con credenciales en el hash (desde "Abrir sistema"), intentamos entrar solos.
+  if (!state.token) { await autoLoginDesdeHash(); }
   if (!state.token) {
     $('#view-login').classList.remove('hidden'); $('#view-app').classList.add('hidden');
     // Mostrar el estado actual de "Recordarme" en el checkbox
@@ -3152,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'10/12/2026',
+      titulo:'🔐 v2.499.19 — "Abrir sistema" ahora entra directo (auto-login)',
+      desc:'En <b>CRM → Instancias / Accesos</b>, el botón <b>🔗 Abrir sistema</b> ahora <b>ingresa solo</b> usando el <b>usuario y contraseña guardados</b> de esa instancia: se abre el sistema del cliente y entra sin que tengas que tipear nada. Si la instancia no tiene credenciales cargadas, abre la pantalla de login como antes. <b>Seguridad:</b> las credenciales viajan por el <b>hash de la URL</b> (no se envían al servidor ni quedan en los logs), se usan para entrar y se <b>borran de la barra al instante</b>; la sesión queda solo en esa pestaña. Si ya estabas logueado en esa instancia, no se cambia de usuario.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'10/12/2026',
       titulo:'🧹 v2.499.18 — Control de efectivo: la tabla del grupo ahora se colapsa',
       desc:'En <b>Control de efectivo</b>, cuando la empresa usa <b>cajas por tenedor</b>, la tabla <b>"Movimientos de efectivo — todas las empresas"</b> (la del grupo) ahora viene <b>colapsada</b>: se muestra solo el título y se despliega con un clic. Así los <b>saldos por caja</b>, los <b>filtros</b> y los <b>movimientos de esta empresa</b> quedan más arriba y a mano, sin tener que scrollear tanto. Hacé clic en el título para ver/ocultar los movimientos de todo el grupo.' },
@@ -12076,7 +12109,21 @@ function instAbrir(id){
   const c=(state._instClientes||[]).find(x=>x.id===id); const card=_instCard(id);
   const url=(card&&card.querySelector('[data-f="instanciaUrl"]').value.trim())||(c&&c.instanciaUrl)||'';
   if(!url) return toast('Cargá la URL de la instancia.','warn');
-  window.open(/^https?:\/\//.test(url)?url:('https://'+url),'_blank','noopener');
+  const full = /^https?:\/\//.test(url)?url:('https://'+url);
+  // Auto-login: si hay usuario + contraseña guardados, los pasamos por el HASH (#al=...),
+  // que NO viaja al servidor ni queda en logs; el sistema destino los usa para entrar y
+  // los borra de la barra al instante. Si no hay credenciales, abre normal (login manual).
+  const usr=((card&&card.querySelector('[data-f="accesoUsuario"]')||{}).value||(c&&c.accesoUsuario)||'').trim();
+  const pwd=((card&&card.querySelector('[data-f="accesoPassword"]')||{}).value||(c&&c.accesoPassword)||'');
+  if(usr && pwd){
+    try{
+      const payload = btoa(unescape(encodeURIComponent(JSON.stringify({u:usr,p:pwd}))));
+      const base = full.split('#')[0];
+      window.open(base + '#al=' + encodeURIComponent(payload), '_blank', 'noopener');
+      return;
+    }catch(e){ /* si algo falla, abrimos normal abajo */ }
+  }
+  window.open(full,'_blank','noopener');
 }
 // Abre la consola de AWS para el cliente. Si la cuenta es un alias (sin dígitos),
 // usa la URL de login IAM del alias; si no, la consola general. El usuario/clave
