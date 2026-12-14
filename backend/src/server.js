@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.29';
+const AGROCORE_VERSION = '2.499.30';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -238,12 +238,41 @@ app.use((req, _res, next) => {
 // ============================================================
 // PERMISOS
 // ============================================================
+// Mapa módulo (pantalla del menú) -> área de permiso. Debe coincidir con el m.perm del
+// frontend. Se usa para que un flag "menu:<id>" (visibilidad de pantalla por rol) habilite
+// también la LECTURA del área de ese módulo en el backend, igual que hace can() en el front.
+const _MENU_AREA = {
+  flujoProyectado:'finanzas', flujoCaja:'finanzas', resumenGlobal:'reportes', balanceGeneral:'reportes',
+  reporteGastos:'reportes', clientes:'contactos', cargaTicket:'stock', facturacion:'finanzas',
+  liquidaciones:'ventas', liquidacionesHacienda:'ventas', ctasCobrar:'finanzas', proveedores:'contactos',
+  remitosCompra:'compras', compras:'finanzas', ctasPagar:'finanzas', fichaComercial:'finanzas',
+  fabricaCuentas:'stock', canjeGrano:'stock', resumenKg:'stock', campos:'produccion', mapaCampos:'produccion',
+  campanas:'produccion', historialCampanas:'produccion', presupuestoCampanas:'produccion', ordenesTrabajo:'produccion',
+  insumos:'produccion', serviciosTerceros:'produccion', reporteMargen:'stock', sociedades:'produccion',
+  calculadoras:'produccion', vademecum:'produccion', ganaderiaDash:'stock', hacienda:'stock', animales:'stock',
+  rodeos:'stock', mapaHacienda:'stock', caravanas:'stock', guiasHacienda:'stock', stock:'stock', movimientos:'stock',
+  empaque:'stock', remitosInternos:'stock', cerealeras:'stock', posicionGranos:'stock', molienda:'stock',
+  secado:'stock', arrozTablero:'stock', contratosCereal:'ventas', viajes:'logistica', transportistas:'logistica',
+  choferes:'logistica', camiones:'logistica', acoplados:'logistica', movDiarios:'finanzas', bancos:'finanzas',
+  efectivo:'finanzas', cheques:'finanzas', retenciones:'finanzas', creditos:'finanzas', intercompany:'finanzas',
+  cotizaciones:'finanzas', activosFijos:'finanzas', arrendamientos:'finanzas', empleados:'finanzas',
+  catalogos:'produccion', categoriasArt:'produccion', catGastos:'finanzas', centrosCosto:'finanzas',
+  libroIVA:'finanzas', exportContador:'finanzas',
+};
 function hasPermission(perms, required) {
   if (!Array.isArray(perms)) return false;
   if (perms.includes('*:*') || perms.includes('*')) return true;
   if (perms.includes(required)) return true;
   const [mod] = required.split(':');
-  return perms.includes(`${mod}:*`);
+  if (perms.includes(`${mod}:*`)) return true;
+  // Flag de visibilidad de pantalla: "menu:<id>" habilita la LECTURA del área del módulo
+  // (las acciones crear/editar/eliminar siguen necesitando el permiso de área).
+  if (required.endsWith(':read')) {
+    for (const p of perms) {
+      if (p.startsWith('menu:') && _MENU_AREA[p.slice(5)] === mod) return true;
+    }
+  }
+  return false;
 }
 
 function requirePermission(perm) {

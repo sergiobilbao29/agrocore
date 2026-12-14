@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'14/12/2026',
+      titulo:'🔐 v2.499.30 — Permisos por pantalla: marcar la pantalla ya alcanza para entrar',
+      desc:'Completa el arreglo de permisos de la 2.499.29. El problema de fondo: cuando en un rol marcabas una <b>pantalla del menú</b> (ej. Viajes y fletes), eso la hacía <b>visible</b> pero el <b>backend</b> seguía pidiendo el permiso del <b>área</b> y te tiraba <b>"Permiso denegado"</b> al abrirla. Ahora, marcar una pantalla del menú <b>también habilita la lectura de su área</b> (abrir la pantalla), tanto en el sistema como en el servidor. Las acciones de <b>Crear / Editar / Eliminar</b> siguen controlándose por área, como antes. <i>No hace falta re-guardar los roles: los que ya tenías con pantallas marcadas pasan a funcionar solos al actualizar.</i>' },
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'14/12/2026',
       titulo:'🔐 v2.499.29 — Permisos de Logística + cuenta contraparte en movimiento bancario manual',
       desc:'<b>(1) Permisos de Logística y transporte.</b> Se arregló que al dar el permiso de <b>Viajes y fletes / Transportistas / Choferes / Camiones / Acoplados</b> a un rol (ej. "Operaciones"), el usuario entraba y le salía <b>"Permiso denegado"</b>. El problema era que esas pantallas pedían un permiso (<code>logistica</code>) que el editor de roles no otorgaba (usaba <code>produccion</code>/<code>viajes</code>). Ahora todo el módulo de Logística usa <b>un solo permiso "Logística"</b>: dándole Ver/Crear/Editar al área <b>Logística</b> (o tildando sus pantallas), el rol ya puede usar toda la sección. <i>Nota: revisá los roles que habías armado para Logística y volvé a tildar/guardar el área "Logística" para que tomen el permiso nuevo.</i><br><b>(2) Movimiento bancario manual.</b> Al cargar un movimiento a mano, si es una <b>transferencia entre tus propias cuentas</b>, ahora está más claro: elegís el tipo <b>Transferencia enviada/recibida</b> y aparece el selector de <b>cuenta contraparte</b> (crea la otra pata y las vincula), igual que al importar un resumen.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
@@ -15314,6 +15317,13 @@ function rolMenuSeccion(el) {
 
 async function rolSave(id) {
   const perms = $$('input[data-perm]:checked').map(i => i.dataset.perm);
+  // Cada pantalla marcada (menu:<id>) también habilita la LECTURA de su área, para que el
+  // backend permita abrir la pantalla (las acciones crear/editar/eliminar siguen por área).
+  perms.forEach(p => {
+    if (!p.startsWith('menu:')) return;
+    const mod = MODULES.find(x => x.id === p.slice(5));
+    if (mod && mod.perm && mod.perm.includes(':')) perms.push(mod.perm.split(':')[0] + ':read');
+  });
   // Deduplicar (los checkboxes sincronizados generan duplicados)
   const uniq = [...new Set(perms)];
   const stockCats = $$('.rol-stockcat:checked').map(i => i.value);
