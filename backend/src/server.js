@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.23';
+const AGROCORE_VERSION = '2.499.24';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13508,9 +13508,10 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
     const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
     const cotizacion = Number(d.cotizacion) || 0;
     const descuento = Number(d.descuento) || 0;
-    // Cotización y descuento son por TONELADA: monto = (kg/1000) * (cotiz - descuento).
-    // Precio en $/KG y descuento en %: monto = neto final (kg) * precio * (1 - desc%/100).
-    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion * (1 - descuento / 100));
+    const ivaPct = Number(d.iva) || 0;
+    // Precio en $/KG, descuento en % e IVA en %: monto = neto final (kg) * precio * (1 - desc%/100) * (1 + iva%/100).
+    // El frontend ya manda montoPesos con el IVA incluido; este fallback lo recalcula por las dudas.
+    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion * (1 - descuento / 100) * (1 + ivaPct / 100));
     const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
     const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
     // Canje

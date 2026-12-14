@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🎫 v2.499.24 — Ticket de canje: "retira ahora" + IVA en el precio',
+      desc:'Dos mejoras en la <b>carga de tickets</b> (fábrica): <b>(1) Canje solo de entrada.</b> En el bloque <b>Egreso — producto que entrega la planta</b> hay un nuevo tilde <b>"El cliente retira este producto ahora"</b>. Si lo <b>destildás</b>, se carga solo la entrada del grano y <b>no sale nada de stock</b> — el "kg a entregar" queda como lo que le corresponde (saldo a favor para retirar después). Si lo dejás marcado (por defecto), descuenta el producto como siempre. <b>Antes</b>, si el "kg a entregar" tenía un número, al guardar <b>sí</b> descontaba. <b>(2) IVA.</b> En <b>Condición de pago</b> se agregó el campo <b>IVA (%)</b> junto a Precio y Descuento: el monto se calcula <b>precio × (1 − desc%) × (1 + IVA%)</b>, así el total (y la cuenta corriente / el cobro) ya sale con el IVA incluido.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'10/12/2026',
       titulo:'📧 v2.499.23 — Avisar la actualización por mail (con el changelog)',
       desc:'Al <b>⬆️ Actualizar</b> una instancia desde <b>CRM → Instancias / Accesos</b>, ahora se abre un diálogo que muestra <b>de qué versión salta a cuál</b> y el <b>detalle de los cambios</b> de cada versión intermedia (tomado de las Novedades). Abajo hay un <b>tilde "📧 Enviar mail de aviso"</b> (con el email del cliente ya cargado, editable): si lo dejás marcado, al confirmar se manda un mail prolijo con el salto de versión y la descripción de cada cambio; si lo destildás, no se envía nada. <b>También en la actualización masiva</b> ("⬆️ Actualizar abonados + beneficio") hay un tilde para <b>avisar a todos de una</b>: cada cliente con email cargado recibe su propio mail con su salto de versión y sus cambios. Requiere tener el envío de mails configurado (Resend). El resto de la actualización funciona igual que antes.' },
@@ -33883,6 +33886,8 @@ function ticketForm(pre){
         <div><label class="label text-xs">Kg a entregar</label><input id="tk-canjekg" type="number" step="0.01" class="input" oninput="this.dataset.manual='1'"/></div>
       </div>
       <div class="text-xs text-slate-500 mt-2">El <b>kg a entregar</b> se calcula solo con la paridad y lo que ingresó (podés ajustarlo a mano).</div>
+      <label class="text-xs flex items-center gap-1 mt-2 text-slate-700"><input type="checkbox" id="tk-canje-retira" checked onchange="ticketCanjeRetira()"/> <b>El cliente retira este producto ahora</b> (sale de stock)</label>
+      <div id="tk-canje-noretira-msg" class="text-[11px] text-amber-700 mt-1" style="display:none">↪️ Solo entrada: <b>no sale nada de stock</b>. El "kg a entregar" queda como lo que le corresponde (saldo a favor), para retirar más adelante.</div>
     </div>
     <div class="kpi mb-2" style="border-left:4px solid #64748b">
       <div class="text-xs font-semibold text-slate-500 mb-1">🕓 Carga histórica (opcional)</div>
@@ -33905,6 +33910,7 @@ function ticketForm(pre){
         </div>
         <div class="tk-pesos" style="display:none"><label class="label text-xs">Precio ($/kg)</label><input id="tk-cotiz" type="number" step="0.0001" class="input" oninput="ticketRecalc()"/></div>
         <div class="tk-pesos" style="display:none"><label class="label text-xs">Descuento (%)</label><input id="tk-desc" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
+        <div class="tk-pesos" style="display:none"><label class="label text-xs">IVA (%)</label><input id="tk-iva" type="number" step="0.01" class="input" oninput="ticketRecalc()" placeholder="0"/></div>
       </div>
       <div class="tk-contado mt-2" style="display:none">
         <div class="flex items-center justify-between mb-1">
@@ -34066,10 +34072,10 @@ function ticketRecalc(fromNeto){
   const merma=v('tk-merma');
   const netoFinal = Math.round((neto - neto*merma/100)*100)/100;
   const nf=document.getElementById('tk-netofinal'); if(nf) nf.textContent = netoFinal.toLocaleString('es-AR');
-  const cotiz=v('tk-cotiz'), desc=v('tk-desc');
+  const cotiz=v('tk-cotiz'), desc=v('tk-desc'), iva=v('tk-iva');
   const montoEl=document.getElementById('tk-monto');
-  // Precio en $/KG y descuento en %: precio neto $/kg = precio*(1 - desc%/100); monto = neto final (kg) * precio neto.
-  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round((netoFinal * cotiz * (1 - desc/100))*100)/100; }
+  // Precio en $/KG, descuento en % e IVA en %: monto = neto final (kg) * precio * (1 - desc%/100) * (1 + iva%/100).
+  if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round((netoFinal * cotiz * (1 - desc/100) * (1 + iva/100))*100)/100; }
   // Canje: lo que el cliente puede retirar (kg a entregar) se calcula desde el grano que
   // ingresa (neto final) y la paridad (kg de producto por cada 100 kg de grano).
   if((document.getElementById('tk-modo')||{}).value==='canje'){
@@ -34080,6 +34086,15 @@ function ticketRecalc(fromNeto){
   const rows=document.querySelectorAll('#tk-pagos .tk-pago');
   if(rows.length===1 && montoEl){ const inp=rows[0].querySelector('.tkp-monto'); if(inp) inp.value=Math.round((Number(montoEl.value)||0)*100)/100; }
   if(typeof tkPagoResumen==='function') tkPagoResumen();
+}
+// Canje: mostrar/ocultar el aviso de "solo entrada" según el tilde de retiro.
+function ticketCanjeRetira(){
+  const chk=document.getElementById('tk-canje-retira');
+  const msg=document.getElementById('tk-canje-noretira-msg');
+  const dep=document.getElementById('tk-canjedep');
+  const retira = !chk || chk.checked;
+  if(msg) msg.style.display = retira ? 'none' : '';
+  if(dep){ dep.disabled = !retira; dep.style.opacity = retira ? '1' : '0.5'; }
 }
 async function ticketSave(){
   const g=(id)=>(document.getElementById(id)||{}).value;
@@ -34107,7 +34122,7 @@ async function ticketSave(){
     depositoId: g('tk-dep')||null, chofer: g('tk-chofer').trim()||null, patente: g('tk-patente').trim()||null,
     kgBruto: gn('tk-bruto')||null, kgTara: gn('tk-tara')||null, kgNeto: neto||null, kgNetoFinal: netoFinal,
     mermaPct: merma||null, humedad: calidad.humedad!=null?calidad.humedad:null, calidad: Object.keys(calidad).length?calidad:null,
-    condicionPago: cond, cotizacion: gn('tk-cotiz')||null, descuento: gn('tk-desc')||null,
+    condicionPago: cond, cotizacion: gn('tk-cotiz')||null, descuento: gn('tk-desc')||null, iva: gn('tk-iva')||null,
     montoPesos: (cond!=='a_cuenta_kg' && montoEl) ? (Number(montoEl.value)||0) : null,
     observaciones: g('tk-obs').trim()||null,
   };
@@ -34133,7 +34148,14 @@ async function ticketSave(){
     if(pagos.length===1){ const p=pagos[0]; payload.metodoPago=p.metodo; payload.caja=p.caja||null; payload.bancoCuentaId=p.bancoCuentaId||null; payload.chequeNro=p.chequeNro||null; payload.chequeFechaPago=p.chequeFechaPago||null; }
     else if(pagos.length>1){ payload.metodoPago='combinado'; }
   }
-  if(modo==='canje'){ payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null; payload.canjePorc=gn('tk-canjeporc')||null; payload.canjeKg=gn('tk-canjekg')||null; payload.canjeDepositoId=g('tk-canjedep')||g('tk-dep')||null; }
+  if(modo==='canje'){
+    // Si el cliente NO retira ahora (solo entrada), no mandamos kg de egreso → no mueve stock.
+    const retiraAhora = !!(document.getElementById('tk-canje-retira')||{checked:true}).checked;
+    payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null;
+    payload.canjePorc=gn('tk-canjeporc')||null;
+    payload.canjeKg = retiraAhora ? (gn('tk-canjekg')||null) : 0;
+    payload.canjeDepositoId=g('tk-canjedep')||g('tk-dep')||null;
+  }
   if(modo!=='canje' && !(netoFinal>0)) return toast('Cargá el neto (kg) de la pesada.','warn');
   if(!payload.productoId && !payload.productoNombre && modo!=='canje') return toast('Elegí o escribí el producto.','warn');
   if(cond==='a_cuenta_kg' && modo!=='canje' && !contId) return toast('Para dejar el saldo "a cuenta en kg" elegí un cliente/proveedor de la lista (la cuenta corriente necesita un contacto registrado).','warn');
