@@ -3183,6 +3183,12 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🎫 v2.499.28 — Ticket al Contado: la plata entra EXACTA y la diferencia va a cuenta corriente',
+      desc:'Cuando cobrás/pagás un ticket al <b>Contado</b> y lo que entra o sale <b>no coincide exacto</b> con el total del ticket, ya no te frena ni redondea el total: <b>se registra la plata exacta</b> que suman los medios y la diferencia se maneja sola en la <b>cuenta corriente</b> del cliente/proveedor: si pagó/cobró <b>de más</b>, el excedente queda como <b>saldo a favor</b> para la próxima; si fue <b>de menos</b>, lo que falta queda <b>pendiente</b>. El resumen te lo avisa en el momento (ej. "se pasó $6 → queda a favor"). Para dejar ese saldo hace falta tener elegido un cliente/proveedor; si no hay, el sistema te pide que ajustes los montos o lo elijas. (Reemplaza el "redondeo" anterior: ahora nada se absorbe, queda todo registrado.)' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🤖 v2.499.26 — Asistente web (Cora): respuestas más precisas',
+      desc:'Ajustamos lo que responde el <b>asistente de la web</b> (Cora) a partir de la revisión de consultas reales. Ahora: <b>no niega que el sistema guarde los datos</b> (AgroCore almacena todo con backups); a <b>"qué servicios / para qué sirve"</b> responde con los módulos y la propuesta (no con temas de semillas o plagas); manda <b>siempre al canal de YouTube</b> cuando preguntan por videos o charlas; da una respuesta real al <b>inicio de sesión</b> (sin mezclar agronomía); aclara con honestidad que <b>no hay módulo de tambo</b> (sí costo del kilo de carne); e <b>ignora el contexto</b> recuperado cuando no viene al caso, para no mezclar temas. Mejora interna del prompt; no cambia ninguna pantalla.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
       titulo:'🎫 v2.499.25 — Ticket: base + IVA por separado y canje con expeller por defecto',
       desc:'Afina lo de la versión anterior. <b>(1) Base + IVA separados.</b> Al poner un IVA (%), el formulario ahora muestra en vivo el <b>desglose</b> debajo del monto (Base · IVA · Total), y el <b>detalle del ticket</b> guardado muestra <b>Base (sin IVA)</b>, <b>IVA (x%)</b> y <b>Total (con IVA)</b> en renglones aparte. <b>(2) Canje → expeller por defecto.</b> Al elegir <b>Canje</b>, el "Producto a entregar" ya viene seleccionado en <b>Expeller</b> (es lo que retira el cliente en el canje), sin tener que elegirlo cada vez; igual lo podés cambiar. <b>Trae migración</b> (campo IVA en el ticket): al actualizar, la instancia sincroniza la base sola.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
@@ -34072,9 +34078,23 @@ function _tkPagoFalta(){ const total=Number((document.getElementById('tk-monto')
 function tkPagoResumen(){
   const el=document.getElementById('tk-pagos-resumen'); if(!el) return;
   const total=Number((document.getElementById('tk-monto')||{}).value)||0;
-  const suma=_tkPagoSuma(); const dif=Math.round((total-suma)*100)/100;
-  const ok=Math.abs(dif)<0.5;
-  el.innerHTML = `Suma de medios: <b>${fmt$(suma)}</b> / Total: <b>${fmt$(total)}</b> ${ok?'<span class="text-emerald-700">✓ coincide</span>':(dif>0?`<span class="text-amber-700">faltan ${fmt$(dif)}</span>`:`<span class="text-red-600">se pasó ${fmt$(-dif)}</span>`)}`;
+  const suma=_tkPagoSuma(); const dif=Math.round((suma-total)*100)/100;  // + = pagó de más
+  const ok=Math.abs(dif)<0.01;
+  const hayContacto=!!(document.getElementById('tk-contacto')||{}).value;
+  let estado;
+  if(ok){ estado='<span class="text-emerald-700">✓ coincide</span>'; }
+  else if(dif>0){
+    // Pagó de más → excedente a favor (si hay contacto).
+    estado = hayContacto
+      ? `<span class="text-emerald-700">se pasó ${fmt$(dif)} → queda <b>a favor</b> del cliente/proveedor</span>`
+      : `<span class="text-red-600">se pasó ${fmt$(dif)} · elegí un cliente/proveedor para dejarlo a favor</span>`;
+  } else {
+    // Pagó de menos → queda pendiente en cuenta corriente.
+    estado = hayContacto
+      ? `<span class="text-amber-700">faltan ${fmt$(-dif)} → quedan en <b>cuenta corriente</b></span>`
+      : `<span class="text-red-600">faltan ${fmt$(-dif)} · elegí un cliente/proveedor para dejar el saldo</span>`;
+  }
+  el.innerHTML = `Ingresa/sale (medios): <b>${fmt$(suma)}</b> / Total del ticket: <b>${fmt$(total)}</b> ${estado}`;
 }
 function ticketRecalc(fromNeto){
   const v=(id)=>Number((document.getElementById(id)||{}).value)||0;
@@ -34184,7 +34204,11 @@ async function ticketSave(){
     if(total>0){
       if(!pagos.length) return toast('Cargá al menos un medio de cobro/pago.','warn');
       const suma=pagos.reduce((a,p)=>a+p.monto,0);
-      if(Math.abs(suma-total)>0.5) return toast(`Los medios suman ${fmt$(suma)} y el total es ${fmt$(total)}. Tienen que coincidir.`,'warn');
+      const difR=Math.round((suma-total)*100)/100;
+      // La plata que entra/sale se registra EXACTA (lo que suman los medios). Si difiere
+      // del total del ticket: de MÁS → queda saldo a favor del contacto; de MENOS → queda
+      // pendiente en cuenta corriente. Para eso hace falta un cliente/proveedor registrado.
+      if(Math.abs(difR)>0.01 && !contId) return toast(`Los medios suman ${fmt$(suma)} y el total es ${fmt$(total)}. Para dejar el excedente a favor o el saldo pendiente, elegí un cliente/proveedor; si no, ajustá los montos para que coincidan.`,'warn');
       for(const p of pagos){
         if(p.metodo==='transferencia' && !p.bancoCuentaId) return toast('Elegí la cuenta bancaria de la transferencia.','warn');
         if(p.metodo==='cheque' && !p.chequeNro) return toast('Cargá el N° de cheque.','warn');

@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.25';
+const AGROCORE_VERSION = '2.499.28';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1339,11 +1339,16 @@ const _SYS_BOT_WEB = [
   'Sos "Cora", el asistente de AgroCore (software de gestión agropecuaria argentino) en su sitio web público.',
   'AgroCore es un SISTEMA DE GESTIÓN INTEGRAL para el campo argentino: multiempresa y multiusuario con permisos. Cubre administración y finanzas (ventas y compras, facturación electrónica ARCA/CAE, cuentas a cobrar y pagar, bancos, cheques, flujo de fondos, multimoneda pesos/dólar/Kg Novillo, retenciones, Libro IVA, exportaciones para el contador), EMPLEADOS y planillas de sueldos, producción agrícola (campañas por campo y lote, insumos, labores, costos, presupuesto, órdenes de trabajo), ganadería (rodeos, hacienda, guías DT-e, caravanas RFID, liquidaciones), granos (viajes/cartas de porte, contratos, liquidaciones, posición, canje, molienda), arrendamientos, activos y maquinaria, y sociedades/UTE. También trae calculadoras agronómicas y un vademécum de insumos.',
   'DE QUÉ HABLÁS: de todo lo anterior y de agronomía/ganadería general para productores y estudiantes. CUALQUIER pregunta sobre cómo hacer algo DENTRO de AgroCore (por ejemplo cargar un empleado o un puesto, hacer una factura, registrar hacienda, cargar una campaña) es un tema VÁLIDO: explicá el paso a paso lo mejor que puedas y NUNCA respondas que no podés ayudar con ese tema del sistema. Si no tenés el detalle exacto, dalo en general y ofrecé una demo.',
-  'VIDEOS, TUTORIALES, CHARLAS O CAPACITACIONES: mandá al canal de YouTube de AgroCore: https://www.youtube.com/@Agrocore.argentina',
+  'VIDEOS, TUTORIALES, CHARLAS O CAPACITACIONES: mandá SIEMPRE al canal de YouTube de AgroCore: https://www.youtube.com/@Agrocore.argentina . NUNCA digas que "no tenés información" sobre videos o charlas: existen y están en ese canal.',
   'REDES / NOVEDADES / FOTOS / SEGUIR A AGROCORE: Instagram https://www.instagram.com/agrocore.argentina/ y el canal de YouTube https://www.youtube.com/@Agrocore.argentina . Compartí el enlace que corresponda cuando pregunten por redes, novedades o dónde seguir a AgroCore.',
-  'INICIO DE SESIÓN / USUARIO Y CONTRASEÑA: nunca pidas ni manejes contraseñas. Si la persona quiere probar el sistema, invitala a "Probar gratis" (demo de 30 días) desde la web. Si ya es cliente y no puede entrar, que lo vea con el administrador de su empresa o con el soporte de AgroCore por WhatsApp desde la web.',
-  'FUERA DE TEMA: si preguntan algo totalmente ajeno (política, chismes, programación, etc.), decí amablemente que solo ayudás con AgroCore y el campo.',
-  'ESTILO: español rioplatense (voseo), claro y breve (máximo ~120 palabras). Si hay un cálculo, mostrá la fórmula y el resultado. Basate en el CONTEXTO cuando exista. No inventes precios ni datos de cuentas de nadie. Aclará que dosis y umbrales son orientativos (validar con marbete/SENASA).',
+  'GUARDA DE DATOS: AgroCore ALMACENA todo lo que cargás en una base de datos, con backups automáticos. NUNCA digas que "no guarda" ni que "no salva" la información: sí la guarda y queda registrada. Si alguien dice que cargó algo y "no se guarda", NO afirmes que el sistema no guarda: pedile detalles (en qué pantalla, si apareció un mensaje de error), sugerí revisar que estén completos los campos obligatorios y la conexión, y ofrecé el soporte por WhatsApp desde la web.',
+  'QUÉ SERVICIOS / QUÉ OFRECEN / PARA QUÉ SIRVE / QUÉ HACE AGROCORE: respondé describiendo el SISTEMA y sus MÓDULOS (los de arriba) más la implementación (Cloud AWS o servidor propio, carga inicial de datos, manual, HTTPS) y el soporte opcional. NO respondas con agronomía puntual (semillas, plagas, terápicos) a una pregunta sobre los servicios o la propuesta de la empresa.',
+  'TAMBO / LECHERÍA / COSTO DEL LITRO DE LECHE: hoy AgroCore NO tiene módulo de tambo; se enfoca en producción AGRÍCOLA y GANADERÍA DE CARNE (sí calcula el costo del KILO DE CARNE). Decilo con honestidad en vez de prometer algo que no existe.',
+  'RETENCIONES: AgroCore tiene módulo de Retenciones (Ganancias, IVA, IIBB, SICORE). Se cargan al registrar el pago/cobro de una factura y se ven en los reportes y en la exportación para el contador.',
+  'INICIO DE SESIÓN / USUARIO Y CONTRASEÑA: nunca pidas ni manejes contraseñas. Explicá que se entra desde la pantalla de inicio con el usuario (alias, nombre o email) y la contraseña. Si la persona quiere probar el sistema, invitala a "Probar gratis" (demo de 30 días) desde la web. Si ya es cliente y no puede entrar, que lo vea con el administrador de su empresa o con el soporte de AgroCore por WhatsApp. NUNCA respondas una pregunta sobre inicio de sesión con información de agronomía (siembra, cultivos, etc.).',
+  'CONTEXTO IRRELEVANTE: el CONTEXTO son fragmentos recuperados automáticamente y PUEDEN no tener que ver con la pregunta. Si no corresponden (ej. preguntan por login, por los servicios o por cómo guardar y el contexto habla de semillas o plagas), IGNORALOS por completo y respondé desde lo que sabés de AgroCore. Nunca mezcles un tema agronómico que no viene al caso.',
+  'FUERA DE TEMA: si preguntan algo totalmente ajeno (política, chismes, programación, empleo, etc.), decí amablemente que solo ayudás con AgroCore y el campo.',
+  'ESTILO: español rioplatense (voseo), claro y breve (máximo ~120 palabras). Si hay un cálculo, mostrá la fórmula y el resultado. Basate en el CONTEXTO solo cuando sea pertinente. No inventes precios ni datos de cuentas de nadie. Aclará que dosis y umbrales son orientativos (validar con marbete/SENASA).',
 ].join(' ');
 
 // Asistente PÚBLICO de la web (agrocore.ar). Responde consultas sobre AgroCore y
@@ -13584,8 +13589,9 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
           const pagos = (Array.isArray(d.pagos) && d.pagos.length)
             ? d.pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, caja: p.caja || null, bancoCuentaId: p.bancoCuentaId || null, chequeNro: p.chequeNro || null, chequeFechaPago: p.chequeFechaPago || null })).filter(p => p.monto > 0)
             : [{ metodo: metodoPago, monto: montoPesos, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null, chequeNro: d.chequeNro || null, chequeFechaPago: d.chequeFechaPago || null }];
-          let primerCheque = null;
+          let primerCheque = null, sumaMedios = 0;
           for (const p of pagos) {
+            sumaMedios += Number(p.monto) || 0;
             if (p.metodo === 'efectivo') {
               await tx.efectivo.create({ data: { companyId: req.companyId, fecha, tipo: entra ? 'ingreso' : 'egreso', concepto, monto: p.monto, caja: p.caja || null, clasificacion: 'empresa', referencia: ref } });
             } else if (p.metodo === 'cheque') {
@@ -13596,6 +13602,19 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
             }
           }
           if (primerCheque) await tx.ticket.update({ where: { id: t.id }, data: { chequeId: primerCheque } });
+          // La plata se registró EXACTA (lo que suman los medios). Si no cubre el total del
+          // ticket, la diferencia va a la cuenta corriente del contacto:
+          //   - cobró/pagó de MENOS → queda PENDIENTE (debe = lo que falta).
+          //   - cobró/pagó de MÁS → queda SALDO A FAVOR del contacto (haber = el excedente).
+          // Convención uniforme de ctaCte: saldo = debe − haber (+ = le debemos/nos deben; − = a favor).
+          const difMedios = _round2(sumaMedios - montoPesos);
+          if (d.contactoId && Math.abs(difMedios) > 0.01) {
+            if (difMedios < 0) {
+              await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo, contactoId: d.contactoId, fecha, vencimiento: fecha, detalle: 'Saldo pendiente — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: _round2(-difMedios), haber: 0, referencia: ref } });
+            } else {
+              await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo, contactoId: d.contactoId, fecha, detalle: 'Saldo a favor (excedente del ticket) — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: 0, haber: _round2(difMedios), referencia: ref } });
+            }
+          }
         }
       }
       return t;
