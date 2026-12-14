@@ -1149,11 +1149,11 @@ const MODULES = [
   { id:'contratosCereal',label:'Contratos de cereal', icon:'📄', perm:'ventas:read',     section:'Stock y depósitos' },
 
   // ===== LOGÍSTICA Y TRANSPORTE — fletes (cereal o hacienda) =====
-  { id:'viajes',        label:'Viajes y fletes',      icon:'🚚', perm:'produccion:read', section:'Logística y transporte' },
-  { id:'transportistas',label:'Transportistas',       icon:'🚛', perm:'viajes:read',     section:'Logística y transporte' },
-  { id:'choferes',      label:'Choferes',             icon:'👤', perm:'viajes:read',     section:'Logística y transporte' },
-  { id:'camiones',      label:'Camiones (chasis)',    icon:'🚚', perm:'viajes:read',     section:'Logística y transporte' },
-  { id:'acoplados',     label:'Acoplados',            icon:'🚃', perm:'viajes:read',     section:'Logística y transporte' },
+  { id:'viajes',        label:'Viajes y fletes',      icon:'🚚', perm:'logistica:read', section:'Logística y transporte' },
+  { id:'transportistas',label:'Transportistas',       icon:'🚛', perm:'logistica:read', section:'Logística y transporte' },
+  { id:'choferes',      label:'Choferes',             icon:'👤', perm:'logistica:read', section:'Logística y transporte' },
+  { id:'camiones',      label:'Camiones (chasis)',    icon:'🚚', perm:'logistica:read', section:'Logística y transporte' },
+  { id:'acoplados',     label:'Acoplados',            icon:'🚃', perm:'logistica:read', section:'Logística y transporte' },
 
   // ===== TESORERÍA — solo lo líquido del día a día =====
   { id:'movDiarios',    label:'Movimientos diarios',  icon:'📝', perm:'finanzas:create', section:'Tesorería' },
@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'14/12/2026',
+      titulo:'🔐 v2.499.29 — Permisos de Logística + cuenta contraparte en movimiento bancario manual',
+      desc:'<b>(1) Permisos de Logística y transporte.</b> Se arregló que al dar el permiso de <b>Viajes y fletes / Transportistas / Choferes / Camiones / Acoplados</b> a un rol (ej. "Operaciones"), el usuario entraba y le salía <b>"Permiso denegado"</b>. El problema era que esas pantallas pedían un permiso (<code>logistica</code>) que el editor de roles no otorgaba (usaba <code>produccion</code>/<code>viajes</code>). Ahora todo el módulo de Logística usa <b>un solo permiso "Logística"</b>: dándole Ver/Crear/Editar al área <b>Logística</b> (o tildando sus pantallas), el rol ya puede usar toda la sección. <i>Nota: revisá los roles que habías armado para Logística y volvé a tildar/guardar el área "Logística" para que tomen el permiso nuevo.</i><br><b>(2) Movimiento bancario manual.</b> Al cargar un movimiento a mano, si es una <b>transferencia entre tus propias cuentas</b>, ahora está más claro: elegís el tipo <b>Transferencia enviada/recibida</b> y aparece el selector de <b>cuenta contraparte</b> (crea la otra pata y las vincula), igual que al importar un resumen.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
       titulo:'🎫 v2.499.28 — Ticket al Contado: la plata entra EXACTA y la diferencia va a cuenta corriente',
       desc:'Cuando cobrás/pagás un ticket al <b>Contado</b> y lo que entra o sale <b>no coincide exacto</b> con el total del ticket, ya no te frena ni redondea el total: <b>se registra la plata exacta</b> que suman los medios y la diferencia se maneja sola en la <b>cuenta corriente</b> del cliente/proveedor: si pagó/cobró <b>de más</b>, el excedente queda como <b>saldo a favor</b> para la próxima; si fue <b>de menos</b>, lo que falta queda <b>pendiente</b>. El resumen te lo avisa en el momento (ej. "se pasó $6 → queda a favor"). Para dejar ese saldo hace falta tener elegido un cliente/proveedor; si no hay, el sistema te pide que ajustes los montos o lo elijas. (Reemplaza el "redondeo" anterior: ahora nada se absorbe, queda todo registrado.)' },
@@ -26548,7 +26551,7 @@ function viajeDatalistsHTML(){const cats=state.cache.catalogos||[];const ts=cats
 
 pages.viajes = async function() {
   setHeader('Viajes', 'Fletes, cartas de porte y kg transportados');
-  if (!can('produccion:read') && !can('logistica:read')) { $('#page-body').innerHTML = stubPage('viajes','Viajes'); return; }
+  if (!can('logistica:read')) { $('#page-body').innerHTML = stubPage('viajes','Viajes'); return; }
   $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
   let rows=[];
   try { rows = await crudList('viajes'); } catch (e) { return toast(e.message,'error'); }
@@ -44827,8 +44830,8 @@ const BANCO_TIPOS = {
   deposito:           { lbl:'Depósito',           sign:1, icon:'⬆️' },
   extraccion:         { lbl:'Extracción',          sign:-1, icon:'⬇️' },
   debito:             { lbl:'Débito (tarjeta/servicio)', sign:-1, icon:'💳' },
-  transferencia_in:   { lbl:'Transferencia in',   sign:1, icon:'↘️' },
-  transferencia_out:  { lbl:'Transferencia out',  sign:-1, icon:'↗️' },
+  transferencia_in:   { lbl:'Transferencia recibida (de otra cuenta)', sign:1, icon:'↘️' },
+  transferencia_out:  { lbl:'Transferencia enviada (a otra cuenta)',   sign:-1, icon:'↗️' },
   cheque_cobrado:     { lbl:'Cheque cobrado',     sign:1, icon:'💳' },
   cheque_pagado:      { lbl:'Cheque pagado',      sign:-1, icon:'💳' },
   credito_acreditado: { lbl:'Crédito acreditado', sign:1, icon:'🏦' },
@@ -47540,7 +47543,8 @@ async function bcoMovForm(id=null) {
         </div>
         <div class="col-span-2"><label class="label">Concepto *</label><input id="bm-conc" class="input" placeholder="Descripción del movimiento" value="${m?esc(m.concepto||''):''}"/></div>
         <div><label class="label">Monto *</label><input id="bm-monto" type="number" step="0.01" class="input" value="${m?(m.monto||''):''}"/></div>
-        <div class="col-span-2"><label class="label">Contraparte</label><input id="bm-contra" class="input" placeholder="Nombre del tercero / banco" value="${m?esc(m.contraparte||''):''}"/></div>
+        <div class="col-span-2"><label class="label">Contraparte</label><input id="bm-contra" class="input" placeholder="Nombre del tercero / banco" value="${m?esc(m.contraparte||''):''}"/>
+          ${editMode?'':'<div class="text-[11px] text-slate-500 mt-1">💡 Si es una <b>transferencia entre tus propias cuentas</b>, elegí arriba el tipo <b>Transferencia enviada/recibida</b> y abajo seleccionás la <b>cuenta contraparte</b>.</div>'}</div>
         ${editMode ? (esTransferEdit ? `
         <div class="col-span-3">
           <label class="label">Cuenta destino (transferencia)</label>
@@ -47548,12 +47552,12 @@ async function bcoMovForm(id=null) {
           <div class="text-[11px] text-amber-700 mt-1">⚠️ Si te equivocaste de cuenta, elegí acá la <b>correcta</b>: al guardar se mueve el movimiento espejo a la cuenta destino elegida (puede ser de otra empresa del grupo).</div>
         </div>` : '') : `
         <div class="col-span-3" id="bm-transfer-wrap" style="display:none">
-          <label class="label">Cuenta destino (transferencia interna)</label>
+          <label class="label">Cuenta contraparte (la otra cuenta de la transferencia)</label>
           <select id="bm-cta2" class="input">
-            <option value="">— Si es a un tercero, dejar vacío —</option>
+            <option value="">— Si es a un tercero (no es tu cuenta), dejar vacío —</option>
             ${bcoDestinoOptions(cuentasGrupo, null, selCuenta)}
           </select>
-          <div class="text-[11px] text-slate-500 mt-1">Si elegís una cuenta destino, se crea automáticamente el movimiento espejo (entrada en la otra cuenta). Podés transferir entre cuentas de <b>distintas empresas del mismo grupo</b>.</div>
+          <div class="text-[11px] text-slate-500 mt-1">Si elegís la cuenta contraparte, se crea automáticamente el movimiento espejo (la otra pata) y quedan vinculadas. Podés transferir entre cuentas de <b>distintas empresas del mismo grupo</b>.</div>
         </div>
         <div class="col-span-3" id="bm-caja-wrap" style="display:none">
           <label class="label">Caja de efectivo (opcional)</label>
@@ -47744,7 +47748,7 @@ async function logiImportarDeViajes(recargarPage) {
 // ---------- TRANSPORTISTAS ----------
 pages.transportistas = async function() {
   setHeader('Transportistas', 'Empresas de transporte que mueven tu cereal');
-  if (!can('viajes:read')) { $('#page-body').innerHTML = stubPage('transportistas','Transportistas'); return; }
+  if (!can('logistica:read')) { $('#page-body').innerHTML = stubPage('transportistas','Transportistas'); return; }
   $('#page-body').innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   await logiPreload();
   const data = state.cache.transportistas || [];
@@ -47752,8 +47756,8 @@ pages.transportistas = async function() {
     <div class="flex justify-between items-center mb-3">
       <div class="text-sm text-slate-500">${data.length} transportista${data.length===1?'':'s'} cargado${data.length===1?'':'s'}</div>
       <div class="flex gap-2">
-        ${can('viajes:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.transportistas)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
-        ${can('viajes:create')?`<button class="btn btn-primary" onclick="transpForm()">+ Nuevo transportista</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.transportistas)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-primary" onclick="transpForm()">+ Nuevo transportista</button>`:''}
       </div>
     </div>
     <div class="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -47770,8 +47774,8 @@ pages.transportistas = async function() {
             <td class="p-2 text-center">${t._count?.camiones||0}</td>
             <td class="p-2 text-center">${t._count?.viajes||0}</td>
             <td class="p-2 text-right whitespace-nowrap">
-              ${can('viajes:update')?`<button class="btn btn-ghost text-xs" onclick="transpForm('${t.id}')">✏️</button>`:''}
-              ${can('viajes:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="transpDel('${t.id}')">🗑️</button>`:''}
+              ${can('logistica:update')?`<button class="btn btn-ghost text-xs" onclick="transpForm('${t.id}')">✏️</button>`:''}
+              ${can('logistica:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="transpDel('${t.id}')">🗑️</button>`:''}
             </td>
           </tr>`).join('')}</tbody>
       </table>
@@ -47827,7 +47831,7 @@ async function transpDel(id) {
 // ---------- CAMIONES ----------
 pages.camiones = async function() {
   setHeader('Camiones', 'Flota de camiones disponibles');
-  if (!can('viajes:read')) { $('#page-body').innerHTML = stubPage('camiones','Camiones'); return; }
+  if (!can('logistica:read')) { $('#page-body').innerHTML = stubPage('camiones','Camiones'); return; }
   $('#page-body').innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   await logiPreload();
   const data = state.cache.camiones || [];
@@ -47835,8 +47839,8 @@ pages.camiones = async function() {
     <div class="flex justify-between items-center mb-3">
       <div class="text-sm text-slate-500">${data.length} camión/es</div>
       <div class="flex gap-2">
-        ${can('viajes:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.camiones)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
-        ${can('viajes:create')?`<button class="btn btn-primary" onclick="camForm()">+ Nuevo camión</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.camiones)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-primary" onclick="camForm()">+ Nuevo camión</button>`:''}
       </div>
     </div>
     <div class="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -47853,8 +47857,8 @@ pages.camiones = async function() {
             <td class="p-2 text-slate-600">${esc(c.transportista?.nombre||'—')}</td>
             <td class="p-2 text-center">${c._count?.viajes||0}</td>
             <td class="p-2 text-right whitespace-nowrap">
-              ${can('viajes:update')?`<button class="btn btn-ghost text-xs" onclick="camForm('${c.id}')">✏️</button>`:''}
-              ${can('viajes:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="camDel('${c.id}')">🗑️</button>`:''}
+              ${can('logistica:update')?`<button class="btn btn-ghost text-xs" onclick="camForm('${c.id}')">✏️</button>`:''}
+              ${can('logistica:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="camDel('${c.id}')">🗑️</button>`:''}
             </td>
           </tr>`).join('')}</tbody>
       </table>
@@ -47918,7 +47922,7 @@ async function camDel(id) {
 // ---------- ACOPLADOS ----------
 pages.acoplados = async function() {
   setHeader('Acoplados', 'Acoplados / bateas — se combinan libremente con los chasis en cada viaje');
-  if (!can('logistica:read') && !can('viajes:read')) { $('#page-body').innerHTML = stubPage('acoplados','Acoplados'); return; }
+  if (!can('logistica:read') && !can('logistica:read')) { $('#page-body').innerHTML = stubPage('acoplados','Acoplados'); return; }
   $('#page-body').innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   await logiPreload();
   const data = state.cache.acoplados || [];
@@ -47926,8 +47930,8 @@ pages.acoplados = async function() {
     <div class="flex justify-between items-center mb-3">
       <div class="text-sm text-slate-500">${data.length} acoplado/s</div>
       <div class="flex gap-2">
-        ${can('viajes:create')||can('logistica:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.acoplados)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
-        ${can('viajes:create')||can('logistica:create')?`<button class="btn btn-primary" onclick="acoForm()">+ Nuevo acoplado</button>`:''}
+        ${can('logistica:create')||can('logistica:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.acoplados)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
+        ${can('logistica:create')||can('logistica:create')?`<button class="btn btn-primary" onclick="acoForm()">+ Nuevo acoplado</button>`:''}
       </div>
     </div>
     <div class="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -47943,8 +47947,8 @@ pages.acoplados = async function() {
             <td class="p-2 text-slate-600">${esc(c.transportista?.nombre||'—')}</td>
             <td class="p-2 text-center">${c._count?.viajes||0}</td>
             <td class="p-2 text-right whitespace-nowrap">
-              ${can('viajes:update')||can('logistica:update')?`<button class="btn btn-ghost text-xs" onclick="acoForm('${c.id}')">✏️</button>`:''}
-              ${can('viajes:delete')||can('logistica:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="acoDel('${c.id}')">🗑️</button>`:''}
+              ${can('logistica:update')||can('logistica:update')?`<button class="btn btn-ghost text-xs" onclick="acoForm('${c.id}')">✏️</button>`:''}
+              ${can('logistica:delete')||can('logistica:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="acoDel('${c.id}')">🗑️</button>`:''}
             </td>
           </tr>`).join('')}</tbody>
       </table>
@@ -48014,7 +48018,7 @@ function choComisionInfo(c) {
 }
 pages.choferes = async function() {
   setHeader('Choferes', 'Choferes con su transportista y camión asignado');
-  if (!can('viajes:read')) { $('#page-body').innerHTML = stubPage('choferes','Choferes'); return; }
+  if (!can('logistica:read')) { $('#page-body').innerHTML = stubPage('choferes','Choferes'); return; }
   $('#page-body').innerHTML = '<div class="text-slate-500 text-sm">Cargando…</div>';
   await logiPreload();
   if (!state.cache.empleados) { const r = await api('/api/empleados').catch(()=>({data:[]})); state.cache.empleados = r.data||[]; }
@@ -48023,8 +48027,8 @@ pages.choferes = async function() {
     <div class="flex justify-between items-center mb-3">
       <div class="text-sm text-slate-500">${data.length} chofer/es</div>
       <div class="flex gap-2">
-        ${can('viajes:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.choferes)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
-        ${can('viajes:create')?`<button class="btn btn-primary" onclick="choForm()">+ Nuevo chofer</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-secondary" onclick="logiImportarDeViajes(pages.choferes)" title="Dar de alta desde los viajes ya cargados">📥 Importar de viajes</button>`:''}
+        ${can('logistica:create')?`<button class="btn btn-primary" onclick="choForm()">+ Nuevo chofer</button>`:''}
       </div>
     </div>
     <div class="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -48042,8 +48046,8 @@ pages.choferes = async function() {
             <td class="p-2 text-slate-600">${(()=>{const i=choComisionInfo(c);return i.emp?`👤 ${esc(((i.emp.apellido||'')+' '+(i.emp.nombre||'')).trim())}${i.txt?`<br><span class="text-[10px] text-emerald-700">💰 ${esc(i.txt)}</span>`:''}`:'—';})()}</td>
             <td class="p-2 text-center">${c._count?.viajes||0}</td>
             <td class="p-2 text-right whitespace-nowrap">
-              ${can('viajes:update')?`<button class="btn btn-ghost text-xs" onclick="choForm('${c.id}')">✏️</button>`:''}
-              ${can('viajes:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="choDel('${c.id}')">🗑️</button>`:''}
+              ${can('logistica:update')?`<button class="btn btn-ghost text-xs" onclick="choForm('${c.id}')">✏️</button>`:''}
+              ${can('logistica:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick="choDel('${c.id}')">🗑️</button>`:''}
             </td>
           </tr>`).join('')}</tbody>
       </table>
