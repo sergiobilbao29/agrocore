@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🎫 v2.499.25 — Ticket: base + IVA por separado y canje con expeller por defecto',
+      desc:'Afina lo de la versión anterior. <b>(1) Base + IVA separados.</b> Al poner un IVA (%), el formulario ahora muestra en vivo el <b>desglose</b> debajo del monto (Base · IVA · Total), y el <b>detalle del ticket</b> guardado muestra <b>Base (sin IVA)</b>, <b>IVA (x%)</b> y <b>Total (con IVA)</b> en renglones aparte. <b>(2) Canje → expeller por defecto.</b> Al elegir <b>Canje</b>, el "Producto a entregar" ya viene seleccionado en <b>Expeller</b> (es lo que retira el cliente en el canje), sin tener que elegirlo cada vez; igual lo podés cambiar. <b>Trae migración</b> (campo IVA en el ticket): al actualizar, la instancia sincroniza la base sola.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
       titulo:'🎫 v2.499.24 — Ticket de canje: "retira ahora" + IVA en el precio',
       desc:'Dos mejoras en la <b>carga de tickets</b> (fábrica): <b>(1) Canje solo de entrada.</b> En el bloque <b>Egreso — producto que entrega la planta</b> hay un nuevo tilde <b>"El cliente retira este producto ahora"</b>. Si lo <b>destildás</b>, se carga solo la entrada del grano y <b>no sale nada de stock</b> — el "kg a entregar" queda como lo que le corresponde (saldo a favor para retirar después). Si lo dejás marcado (por defecto), descuenta el producto como siempre. <b>Antes</b>, si el "kg a entregar" tenía un número, al guardar <b>sí</b> descontaba. <b>(2) IVA.</b> En <b>Condición de pago</b> se agregó el campo <b>IVA (%)</b> junto a Precio y Descuento: el monto se calcula <b>precio × (1 − desc%) × (1 + IVA%)</b>, así el total (y la cuenta corriente / el cobro) ya sale con el IVA incluido.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'10/12/2026',
@@ -33920,7 +33923,8 @@ function ticketForm(pre){
         <div id="tk-pagos"></div>
         <div class="text-xs mt-1" id="tk-pagos-resumen"></div>
       </div>
-      <div class="tk-pesos text-sm text-slate-700 mt-2" style="display:none">Monto: <input id="tk-monto" type="number" step="0.01" class="input inline-block w-40 text-right" oninput="this.dataset.manual='1'"/> <span class="text-xs text-slate-400">(se calcula solo; podés ajustarlo)</span></div>
+      <div class="tk-pesos text-sm text-slate-700 mt-2" style="display:none">Monto: <input id="tk-monto" type="number" step="0.01" class="input inline-block w-40 text-right" oninput="this.dataset.manual='1'"/> <span class="text-xs text-slate-400">(se calcula solo; podés ajustarlo)</span>
+        <div id="tk-iva-desglose" class="text-[11px] text-slate-500 mt-1" style="display:none"></div></div>
       <div class="tk-acuenta text-sm text-emerald-700 mt-2">El saldo queda <b>a cuenta en kilos</b> en la cuenta del contacto (se liquida o canjea después).</div>
     </div>
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
@@ -34007,6 +34011,15 @@ function ticketModo(m){
   // los granos, etc. pueden tener cualquier categoría y antes no aparecían para elegir).
   prodSel.innerHTML = `<option value="">Elegir…</option>`+_ticketProdOpts(null);
   document.querySelectorAll('.tk-canje,.tk-canje-box').forEach(e=>e.style.display = m==='canje'?'':'none');
+  // Canje: por defecto el producto a entregar es el EXPELLER (es lo que retira el cliente).
+  if(m==='canje'){
+    const cj=document.getElementById('tk-canjeprod');
+    if(cj){
+      const exp=(state.cache.productos||[]).find(p=>p.activo!==false && /expeller|pellet/i.test(p.nombre||''));
+      if(exp) cj.value=exp.id;
+    }
+    ticketCanjeRetira();
+  }
   ticketRecalc();
 }
 function ticketCond(){
@@ -34076,6 +34089,13 @@ function ticketRecalc(fromNeto){
   const montoEl=document.getElementById('tk-monto');
   // Precio en $/KG, descuento en % e IVA en %: monto = neto final (kg) * precio * (1 - desc%/100) * (1 + iva%/100).
   if(montoEl && montoEl.dataset.manual!=='1'){ montoEl.value = Math.round((netoFinal * cotiz * (1 - desc/100) * (1 + iva/100))*100)/100; }
+  // Desglose base + IVA (en vivo) debajo del monto.
+  const desgEl=document.getElementById('tk-iva-desglose');
+  if(desgEl){
+    const tot=Number(montoEl?montoEl.value:0)||0;
+    if(iva>0 && tot>0){ const base=Math.round((tot/(1+iva/100))*100)/100; const ivaMonto=Math.round((tot-base)*100)/100; desgEl.style.display=''; desgEl.innerHTML=`Base: <b>${fmt$(base)}</b> · IVA (${iva}%): <b>${fmt$(ivaMonto)}</b> · Total: <b>${fmt$(tot)}</b>`; }
+    else { desgEl.style.display='none'; desgEl.innerHTML=''; }
+  }
   // Canje: lo que el cliente puede retirar (kg a entregar) se calcula desde el grano que
   // ingresa (neto final) y la paridad (kg de producto por cada 100 kg de grano).
   if((document.getElementById('tk-modo')||{}).value==='canje'){
@@ -34206,7 +34226,9 @@ function ticketVer(id){
     ${row('Condición', condTxt)}
     ${row('Precio', t.cotizacion?fmt$(t.cotizacion)+'/kg':'')}
     ${row('Descuento', t.descuento?`${t.descuento}%`:'')}
-    ${row('Monto', t.montoPesos?fmt$(t.montoPesos):'')}
+    ${(t.iva && t.montoPesos) ? row('Base (sin IVA)', fmt$(Math.round((t.montoPesos/(1+t.iva/100))*100)/100)) : ''}
+    ${(t.iva && t.montoPesos) ? row(`IVA (${t.iva}%)`, fmt$(Math.round((t.montoPesos-(t.montoPesos/(1+t.iva/100)))*100)/100)) : ''}
+    ${row(t.iva?'Total (con IVA)':'Monto', t.montoPesos?fmt$(t.montoPesos):'')}
     ${row('Método', t.metodoPago||'')}
     ${row('Observaciones', t.observaciones||'')}
   </tbody></table>`;

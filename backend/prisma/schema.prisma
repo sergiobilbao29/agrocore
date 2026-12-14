@@ -3760,7 +3760,8 @@ model Ticket {
   granoMoneda    String?  // codigo de grano para el saldo en kg (ej 'SOJA','MANI')
   cotizacion     Float?   // precio del dia ($/kg o $/tn segun unidad)
   descuento      Float?   // descuento aplicado ($)
-  montoPesos     Float?   // monto en $ (contado / a plazo)
+  iva            Float?   // IVA aplicado (%) — montoPesos ya lo incluye; se guarda para desglosar base + IVA
+  montoPesos     Float?   // monto en $ (contado / a plazo), IVA incluido
   // Pago contado
   metodoPago     String?  // 'efectivo' | 'cheque' | 'transferencia'
   caja           String?  // caja de efectivo

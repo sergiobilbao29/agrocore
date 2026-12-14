@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.24';
+const AGROCORE_VERSION = '2.499.25';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13537,7 +13537,7 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
         calidad: (d.calidad && typeof d.calidad === 'object') ? d.calidad : undefined,
         canjeProductoId, canjeProductoNombre: d.canjeProductoNombre || null, canjePorc: d.canjePorc != null ? Number(d.canjePorc) : null,
         canjeKg: canjeKg || null, canjeDepositoId: d.canjeDepositoId || null,
-        condicionPago, granoMoneda, cotizacion: cotizacion || null, descuento: descuento || null, montoPesos: montoPesos || null,
+        condicionPago, granoMoneda, cotizacion: cotizacion || null, descuento: descuento || null, iva: ivaPct || null, montoPesos: montoPesos || null,
         metodoPago, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null,
         observaciones: d.observaciones || null, userId: req.user?.id || null,
       } });
