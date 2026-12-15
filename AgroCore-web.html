@@ -3183,6 +3183,12 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
+      titulo:'📊 v2.499.35 — Los totales de Ventas y Compras ahora restan las Notas de Crédito',
+      desc:'En <b>Movimientos de ventas</b> y <b>Movimientos de compras</b>, los indicadores de arriba (<b>Total acumulado</b>, <b>Mes</b> e <b>IVA</b>) sumaban todos los comprobantes por igual, así que las <b>Notas de Crédito</b> inflaban el total en vez de restarlo. Corregido: ahora las <b>NC restan</b>, las <b>facturas y Notas de Débito suman</b> y las <b>anuladas no cuentan</b>, de modo que el total refleja el valor neto real. <i>El listado y cada comprobante no cambian; solo se corrigió el cálculo de los totales.</i>' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'🧾 v2.499.34 — El Recibo de cobro ahora se imprime igual que la factura',
+      desc:'Rediseñamos la <b>impresión y el PDF del Recibo de cobro</b> para que tengan el mismo formato prolijo que la factura: <b>marco con borde</b>, franja "ORIGINAL", encabezado con el <b>nombre y datos de la empresa + logo</b> y el recuadro <b>"R" / RECIBO</b>, <b>bloque del cliente</b> (Recibí de, CUIT, domicilio y condición de IVA), <b>tabla de conceptos con borde</b>, el importe en letras ("Son…"), la <b>forma de cobro</b> con el detalle de los medios y la barra verde de <b>TOTAL RECIBIDO</b>, más el espacio para firmas. Aplica tanto al botón de <b>Imprimir</b> como al PDF que se adjunta por mail.' },
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
       titulo:'🧾 v2.499.33 — Cobrar un abono ahora genera el Recibo en Movimientos de ventas',
       desc:'Cuando cobrabas la cuota de un cliente desde <b>Abonos / Clientes</b> (botón 💰 Cobrar), el cobro quedaba bien en la <b>cuenta corriente</b> (saldo en cero) pero <b>no generaba el Recibo</b> que aparece en <b>Movimientos de ventas</b> — porque al terminar volvía a la pantalla de Abonos antes de crearlo. Arreglado: ahora el cobro desde Abonos <b>genera el Recibo igual</b> (y figura en Movimientos de ventas) y recién después vuelve a Abonos. <i>Nota: los abonos que cobraste antes de esta versión ya quedaron bien en la cuenta corriente, pero no tienen Recibo; si querés que figure, deshacé ese cobro y volvé a registrarlo.</i>' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
@@ -16508,9 +16514,11 @@ pages.facturacion = async function() {
   if (state.ventaFilter.tipo === undefined) state.ventaFilter.tipo = '';
   if (state.ventaFilter.q === undefined) state.ventaFilter.q = '';
   const mesActual = new Date().toISOString().slice(0,7);
-  const totalMes = rows.filter(f => (f.fecha||'').slice(0,7)===mesActual && f.estado!=='anulada').reduce((a,f)=>a+Number(f.total||0),0);
-  const totalAcum = rows.filter(f=>f.estado!=='anulada').reduce((a,f)=>a+Number(f.total||0),0);
-  const ivaAcum = rows.filter(f=>f.estado!=='anulada').reduce((a,f)=>a+Number(f.iva||0),0);
+  // Signo del comprobante: las Notas de Crédito restan; facturas y Notas de Débito suman; anuladas no cuentan.
+  const _fSigno = f => (f.estado==='anulada') ? 0 : (f.clase==='nota_credito' ? -1 : 1);
+  const totalMes = rows.filter(f => (f.fecha||'').slice(0,7)===mesActual).reduce((a,f)=>a+_fSigno(f)*Number(f.total||0),0);
+  const totalAcum = rows.reduce((a,f)=>a+_fSigno(f)*Number(f.total||0),0);
+  const ivaAcum = rows.reduce((a,f)=>a+_fSigno(f)*Number(f.iva||0),0);
 
   const render = () => {
     const ff = state.ventaFilter;
@@ -19108,9 +19116,11 @@ pages.compras = async function() {
   const mesActual = new Date().toISOString().slice(0,7);
   // KPIs en pesos: las facturas en otra moneda se convierten con su cotización.
   const aArs = (v, f) => Number(v||0) * ((f.moneda && f.moneda!=='ARS') ? Number(f.cotizacion||1) : 1);
-  const totalMes = rows.filter(f => (f.fecha||'').slice(0,7)===mesActual).reduce((a,f)=>a+aArs(f.total,f),0);
-  const totalAcum = rows.reduce((a,f)=>a+aArs(f.total,f),0);
-  const ivaAcum = rows.reduce((a,f)=>a+aArs(f.iva,f),0);
+  // Signo del comprobante: las Notas de Crédito restan; facturas y Notas de Débito suman; anuladas no cuentan.
+  const _fSigno = f => (f.estado==='anulada') ? 0 : (f.clase==='nota_credito' ? -1 : 1);
+  const totalMes = rows.filter(f => (f.fecha||'').slice(0,7)===mesActual).reduce((a,f)=>a+_fSigno(f)*aArs(f.total,f),0);
+  const totalAcum = rows.reduce((a,f)=>a+_fSigno(f)*aArs(f.total,f),0);
+  const ivaAcum = rows.reduce((a,f)=>a+_fSigno(f)*aArs(f.iva,f),0);
 
   const render = () => {
     const ff = state.compraFilter;
@@ -25488,82 +25498,134 @@ async function cobroEditar(docId){
 /* ===== RECIBO DE COBRO — documento (imprimir/PDF/email/WhatsApp) ===== */
 function _recHTML(r){
   const emp=_opEmpresa();
-  const comps=(r.comprobantes||[]).map(c=>esc(c.detalle)).join('  ·  ')||'Cobro a cuenta';
-  return `<div id="rec-doc" style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:720px;margin:0 auto;padding:8px;font-size:12px">
-    <table style="width:100%;border-collapse:collapse;margin-bottom:12px"><tr>
-      <td style="width:62%;border:1px solid #334155;padding:8px 10px;vertical-align:top">
-        <div style="font-size:18px;font-weight:bold;text-align:center">${esc(emp.nombre)}</div>
-        ${emp.direccion?`<div style="font-size:11px"><b>Dirección:</b> ${esc(emp.direccion)}${emp.localidad?' - '+esc(emp.localidad):''}</div>`:''}
-        <div style="font-size:11px"><b>I.V.A.:</b> ${esc(emp.iva||'Resp. Inscripto')}${emp.cuit?`&nbsp;&nbsp;<b>C.U.I.T.:</b> ${esc(emp.cuit)}`:''}</div>
-      </td>
-      <td style="width:38%;border:1px solid #334155;border-left:none;padding:8px 10px;vertical-align:top">
-        <div style="font-size:20px;font-weight:bold">RECIBO</div>
-        ${r.numero?`<div><b>Número:</b> ${esc(r.numero)}</div>`:''}
-        <div><b>Fecha:</b> ${fmtDate(r.fecha)}</div>
-        <div style="font-weight:bold">ORIGINAL</div>
-      </td></tr></table>
-    <div style="border-bottom:1px solid #94a3b8;padding-bottom:4px;margin-bottom:8px;font-size:12px">
-      <div><b>Recibí de:</b> ${esc(r.cliente||'—')}${r.clienteCuit?` &nbsp; <b>C.U.I.T.:</b> ${esc(r.clienteCuit)}`:''}</div>
+  const bigName = emp.fantasia || emp.nombre || 'Empresa';
+  const comps = (r.comprobantes&&r.comprobantes.length) ? r.comprobantes : [{detalle:'Cobro a cuenta', importe:r.monto}];
+  const medios = [];
+  (r.otros||[]).forEach(o=>medios.push({label:o.label, importe:o.importe}));
+  (r.cheques||[]).forEach(c=>medios.push({label:`Cheque ${c.banco||''} N° ${c.nroCheque||''}${c.fechaPago?' · vto '+fmtDate(c.fechaPago):''}`, importe:c.importe}));
+  const logo = emp.logoUrl ? `<img src="${esc(emp.logoUrl)}" style="max-width:50px;max-height:44px;object-fit:contain"/>` : '';
+  return `<div id="rec-doc" style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:720px;margin:0 auto;font-size:12px">
+    <div style="border:1.5px solid #334155">
+      <div style="text-align:center;font-weight:bold;border-bottom:1.5px solid #334155;padding:4px;font-size:12px">ORIGINAL</div>
+      <div style="display:flex;border-bottom:1.5px solid #334155">
+        <div style="flex:1;padding:8px 10px;border-right:1.5px solid #334155">
+          <div style="display:flex;align-items:center;justify-content:center;gap:8px">${logo}<div style="font-size:20px;font-weight:bold">${esc(bigName)}</div></div>
+          <div style="font-size:10px;margin-top:5px">
+            ${emp.razonSocial?`Razón Social: ${esc(emp.razonSocial)}<br>`:''}
+            ${emp.direccion?`Domicilio Comercial: ${esc(emp.direccion)}${emp.localidad?' - '+esc(emp.localidad):''}<br>`:''}
+            Condición frente al IVA: ${esc(emp.iva||'Resp. Inscripto')}
+          </div>
+        </div>
+        <div style="width:66px;text-align:center;padding:6px 4px;border-right:1.5px solid #334155;display:flex;flex-direction:column;justify-content:center">
+          <div style="font-size:30px;font-weight:bold;line-height:1">R</div>
+          <div style="font-size:8px;margin-top:2px">RECIBO</div>
+        </div>
+        <div style="flex:1;padding:8px 10px">
+          <div style="font-size:19px;font-weight:bold">RECIBO DE COBRO</div>
+          <div style="font-size:11px;margin-top:5px">
+            ${r.numero?`Comp. Nro: ${esc(r.numero)}<br>`:''}
+            Fecha de Emisión: ${fmtDate(r.fecha)}<br>
+            ${emp.cuit?`CUIT: ${esc(emp.cuit)}<br>`:''}
+            <span style="color:#64748b">Documento no fiscal</span>
+          </div>
+        </div>
+      </div>
+      <div style="padding:8px 10px;border-bottom:1.5px solid #334155;font-size:11px">
+        <div><b>Recibí de:</b> ${esc(r.cliente||'—')}${r.clienteCuit?` &nbsp; <b>CUIT:</b> ${esc(r.clienteCuit)}`:''}</div>
+        ${r.clienteDomicilio?`<div><b>Domicilio:</b> ${esc(r.clienteDomicilio)}</div>`:''}
+        ${r.clienteIva?`<div><b>Condición frente al IVA:</b> ${esc(r.clienteIva)}</div>`:''}
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:11px">
+        <thead><tr style="background:#f1f5f9">
+          <th style="border-bottom:1px solid #cbd5e1;padding:5px 8px;text-align:left">Concepto</th>
+          <th style="border-bottom:1px solid #cbd5e1;padding:5px 8px;text-align:right;width:150px">Importe</th>
+        </tr></thead>
+        <tbody>
+          ${comps.map(c=>`<tr><td style="padding:5px 8px;border-bottom:1px solid #eef2f7">${esc(c.detalle||'')}</td><td style="padding:5px 8px;border-bottom:1px solid #eef2f7;text-align:right">${c.importe!=null?fmt$(c.importe):''}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div style="padding:7px 10px;border-top:1px solid #cbd5e1;font-size:11px">
+        <div><b>Son:</b> ${_opTextoLetras(r.monto)}.</div>
+        <div style="margin-top:3px"><b>Forma de cobro:</b> ${esc(_opMetodoDetalle({metodo:r.metodo, bancoNombre:r.bancoNombre, chequeInfo:r.chequeInfo, caja:r.caja}))}</div>
+        ${medios.length?`<div style="margin-top:4px;color:#475569">${medios.map(m=>`${esc(m.label)}: <b>${fmt$(m.importe||0)}</b>`).join(' &nbsp;·&nbsp; ')}</div>`:''}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1.5px solid #334155;padding:10px 14px;font-size:15px;font-weight:bold;background:#166534;color:#fff">
+        <span>TOTAL RECIBIDO</span><span>${fmt$(r.monto)}</span>
+      </div>
     </div>
-    <div style="margin-bottom:10px;font-size:12px">
-      <div>La suma de <b>${fmt$(r.monto)}</b> — ${_opTextoLetras(r.monto)}.</div>
-      <div style="margin-top:4px"><b>En concepto de:</b> ${comps}</div>
-      <div style="margin-top:2px;color:#475569"><b>Forma de cobro:</b> ${esc(_opMetodoDetalle({metodo:r.metodo, bancoNombre:r.bancoNombre, chequeInfo:r.chequeInfo, caja:r.caja}))}</div>
-    </div>
-    ${(r.cheques&&r.cheques.length)?`<table style="width:100%;border-collapse:collapse;margin-bottom:10px;font-size:11px">
-      <thead><tr style="background:#f1f5f9"><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:left">Cheque N°</th><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:left">Banco</th><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:left">Vto.</th><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:right">Importe</th></tr></thead>
-      <tbody>${r.cheques.map(c=>`<tr><td style="border:1px solid #cbd5e1;padding:4px 6px">${esc(c.nroCheque||'')}</td><td style="border:1px solid #cbd5e1;padding:4px 6px">${esc(c.banco||'')}</td><td style="border:1px solid #cbd5e1;padding:4px 6px">${c.fechaPago?fmtDate(c.fechaPago):'—'}</td><td style="border:1px solid #cbd5e1;padding:4px 6px;text-align:right">${fmt$(c.importe||0)}</td></tr>`).join('')}</tbody></table>`:''}
-    ${(r.otros&&r.otros.length)?`<table style="width:100%;border-collapse:collapse;margin-bottom:10px;font-size:11px">
-      <thead><tr style="background:#f1f5f9"><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:left">Otros medios</th><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:right">Importe</th></tr></thead>
-      <tbody>${r.otros.map(o=>`<tr><td style="border:1px solid #cbd5e1;padding:4px 6px">${esc(o.label||'')}</td><td style="border:1px solid #cbd5e1;padding:4px 6px;text-align:right">${fmt$(o.importe||0)}</td></tr>`).join('')}</tbody></table>`:''}
-    <div style="background:#166534;color:#fff;padding:10px 14px;border-radius:6px;display:flex;justify-content:space-between;font-size:15px;font-weight:bold;margin-bottom:24px">
-      <span>TOTAL RECIBIDO</span><span>${fmt$(r.monto)}</span></div>
-    ${r.obs?`<div style="font-size:11px;color:#64748b;margin-bottom:16px">Observaciones: ${esc(r.obs)}</div>`:''}
-    <table style="width:100%;margin-top:36px;font-size:11px"><tr>
+    ${r.obs?`<div style="font-size:11px;color:#64748b;margin-top:8px">Observaciones: ${esc(r.obs)}</div>`:''}
+    <table style="width:100%;margin-top:40px;font-size:11px"><tr>
       <td style="text-align:center;width:45%"><div style="border-top:1px solid #94a3b8;padding-top:4px">Firma y aclaración</div></td>
       <td style="width:10%"></td>
       <td style="text-align:center;width:45%"><div style="border-top:1px solid #94a3b8;padding-top:4px">Recibí conforme</div></td>
-    </tr></table></div>`;
+    </tr></table>
+    <div style="text-align:center;font-size:9px;color:#94a3b8;margin-top:16px">Comprobante generado con AgroCore.ar</div>
+  </div>`;
 }
 async function _recBuildPDF(r){
   const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
   if(!jsPDFCtor){ toast('Todavía se está cargando la librería de PDF…','warn'); return null; }
   const emp=_opEmpresa();
+  const bigName = emp.fantasia || emp.nombre || 'Empresa';
   let _logoData=''; if(emp.logoUrl){ try{ _logoData=await _urlToDataURL(emp.logoUrl); }catch(e){} }
   const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'});
-  const W=doc.internal.pageSize.getWidth(); const M=40; let y=44;
-  doc.setDrawColor(51,65,85); doc.setLineWidth(0.8); doc.rect(M,y,330,54); doc.rect(M+330,y,W-M-M-330,54);
-  let _recTx = M+6;
-  if(_logoData){ try{ const p=doc.getImageProperties(_logoData); const rr=Math.min(42/p.width, 38/p.height); const w=p.width*rr, h=p.height*rr; doc.addImage(_logoData,(p.fileType||'PNG').toUpperCase(), M+5, y+(54-h)/2, w, h, undefined, 'FAST'); _recTx = M+5+w+6; }catch(e){} }
-  doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.text(emp.nombre, _recTx+((330-(_recTx-M))/2), y+16, {align:'center'});
-  doc.setFont('helvetica','normal'); doc.setFontSize(8);
-  if(emp.direccion) doc.text('Direccion: '+emp.direccion+(emp.localidad?' - '+emp.localidad:''), _recTx, y+32);
-  doc.text('IVA: '+(emp.iva||'Resp. Inscripto')+(emp.cuit?'   CUIT: '+emp.cuit:''), _recTx, y+46);
-  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('RECIBO', M+340, y+16);
-  doc.setFont('helvetica','normal'); doc.setFontSize(8); let ry=y+30;
-  if(r.numero){ doc.text('Numero: '+r.numero, M+340, ry); ry+=11; }
-  doc.text('Fecha: '+fmtDate(r.fecha), M+340, ry);
-  y+=68; doc.setFontSize(9);
-  doc.setFont('helvetica','bold'); doc.text('Recibi de: ', M, y); doc.setFont('helvetica','normal'); doc.text(String(r.cliente||'-')+(r.clienteCuit?'  CUIT: '+r.clienteCuit:''), M+56, y); y+=16;
-  doc.setDrawColor(148,163,184); doc.setLineWidth(0.5); doc.line(M,y,W-M,y); y+=16;
-  doc.text('La suma de '+fmt$(r.monto)+' ('+_opTextoLetras(r.monto)+').', M, y, {maxWidth:W-2*M}); y+=16;
-  const comps='En concepto de: '+((r.comprobantes||[]).map(c=>c.detalle).join('  ·  ')||'Cobro a cuenta');
-  const compL=doc.splitTextToSize(comps, W-2*M); doc.text(compL, M, y); y+=compL.length*11+4;
-  doc.text('Forma de cobro: '+_opMetodoDetalle({metodo:r.metodo, bancoNombre:r.bancoNombre, chequeInfo:r.chequeInfo, caja:r.caja}), M, y); y+=18;
-  if (r.cheques && r.cheques.length){
-    doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text('Cheques entregados:', M, y); y+=12; doc.setFont('helvetica','normal');
-    for (const c of r.cheques){ doc.text('N° '+(c.nroCheque||'')+'  '+(c.banco||'')+(c.fechaPago?'  vto '+fmtDate(c.fechaPago):''), M+6, y); doc.text(fmt$(c.importe||0), W-M-12, y, {align:'right'}); y+=11; }
-    y+=6; doc.setFontSize(9);
-  }
-  if (r.otros && r.otros.length){
-    doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.text('Otros medios:', M, y); y+=12; doc.setFont('helvetica','normal');
-    for (const o of r.otros){ doc.text(String(o.label||''), M+6, y); doc.text(fmt$(o.importe||0), W-M-12, y, {align:'right'}); y+=11; }
-    y+=6; doc.setFontSize(9);
-  }
-  doc.setFillColor(22,101,52); doc.rect(M,y,W-2*M,26,'F'); doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(12);
-  doc.text('TOTAL RECIBIDO', M+12, y+17); doc.text(fmt$(r.monto), W-M-12, y+17, {align:'right'}); doc.setTextColor(0,0,0); y+=54;
-  doc.setDrawColor(150); doc.line(60,y,240,y); doc.line(W-240,y,W-60,y); y+=12; doc.setFont('helvetica','normal'); doc.setFontSize(8);
-  doc.text('Firma y aclaracion',150,y,{align:'center'}); doc.text('Recibi conforme',W-150,y,{align:'center'});
+  const W=doc.internal.pageSize.getWidth(); const M=40; const CW=W-2*M; const impX=M+CW-12;
+  const frameTop=44; let y=frameTop;
+  doc.setDrawColor(51,65,85); doc.setLineWidth(1);
+  // Franja ORIGINAL
+  doc.rect(M,y,CW,18); doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.text('ORIGINAL', M+CW/2, y+13, {align:'center'}); y+=18;
+  // Encabezado: 3 columnas (empresa | R | datos del comprobante)
+  const hTop=y, hH=72, col1=CW*0.42, col2=56, col3=CW-col1-col2;
+  doc.rect(M,hTop,CW,hH); doc.line(M+col1,hTop,M+col1,hTop+hH); doc.line(M+col1+col2,hTop,M+col1+col2,hTop+hH);
+  let tx=M+10;
+  if(_logoData){ try{ const p=doc.getImageProperties(_logoData); const rr=Math.min(40/p.width,36/p.height); const w=p.width*rr,h=p.height*rr; doc.addImage(_logoData,(p.fileType||'PNG').toUpperCase(), M+8, hTop+8, w, h, undefined,'FAST'); tx=M+8+w+8; }catch(e){} }
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text(bigName, M+col1/2, hTop+22, {align:'center'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(7.5); let cy=hTop+37;
+  if(emp.razonSocial){ doc.text('Razón Social: '+emp.razonSocial, M+8, cy); cy+=10; }
+  if(emp.direccion){ doc.text('Domicilio: '+emp.direccion+(emp.localidad?' - '+emp.localidad:''), M+8, cy); cy+=10; }
+  doc.text('IVA: '+(emp.iva||'Resp. Inscripto'), M+8, cy);
+  doc.setFont('helvetica','bold'); doc.setFontSize(26); doc.text('R', M+col1+col2/2, hTop+32, {align:'center'});
+  doc.setFontSize(7); doc.text('RECIBO', M+col1+col2/2, hTop+44, {align:'center'});
+  const c3x=M+col1+col2+8;
+  doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.text('RECIBO DE COBRO', c3x, hTop+18);
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); let ry=hTop+33;
+  if(r.numero){ doc.text('Comp. Nro: '+r.numero, c3x, ry); ry+=11; }
+  doc.text('Fecha: '+fmtDate(r.fecha), c3x, ry); ry+=11;
+  if(emp.cuit){ doc.text('CUIT: '+emp.cuit, c3x, ry); ry+=11; }
+  doc.setTextColor(120); doc.text('Documento no fiscal', c3x, ry); doc.setTextColor(0);
+  y=hTop+hH;
+  // Bloque cliente
+  const clH = 8 + 11 + (r.clienteDomicilio?11:0) + (r.clienteIva?11:0);
+  doc.rect(M,y,CW,clH); doc.setFontSize(8.5); let yy=y+13;
+  doc.setFont('helvetica','bold'); doc.text('Recibí de:', M+8, yy); doc.setFont('helvetica','normal');
+  doc.text(String(r.cliente||'—')+(r.clienteCuit?'   CUIT: '+r.clienteCuit:''), M+56, yy); yy+=11;
+  if(r.clienteDomicilio){ doc.text('Domicilio: '+r.clienteDomicilio, M+8, yy); yy+=11; }
+  if(r.clienteIva){ doc.text('Condición frente al IVA: '+r.clienteIva, M+8, yy); yy+=11; }
+  y+=clH;
+  // Tabla de detalle
+  const thH=18; doc.setFillColor(241,245,249); doc.rect(M,y,CW,thH,'F'); doc.rect(M,y,CW,thH);
+  doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.text('Concepto', M+8, y+12); doc.text('Importe', impX, y+12, {align:'right'}); y+=thH;
+  doc.setFont('helvetica','normal');
+  const comps = (r.comprobantes&&r.comprobantes.length) ? r.comprobantes : [{detalle:'Cobro a cuenta', importe:r.monto}];
+  const detStart=y;
+  for(const c of comps){ const lines=doc.splitTextToSize(String(c.detalle||''), CW-130); doc.text(lines, M+8, y+12); if(c.importe!=null) doc.text(fmt$(c.importe), impX, y+12, {align:'right'}); y+=Math.max(16, lines.length*11+5); }
+  doc.rect(M,detStart,CW,y-detStart);
+  // Son + forma de cobro
+  doc.setFontSize(8); let fy=y+13;
+  doc.setFont('helvetica','bold'); doc.text('Son:', M+8, fy); doc.setFont('helvetica','normal'); doc.text(_opTextoLetras(r.monto)+'.', M+30, fy, {maxWidth:CW-40}); fy+=12;
+  doc.setFont('helvetica','bold'); doc.text('Forma de cobro:', M+8, fy); doc.setFont('helvetica','normal'); doc.text(_opMetodoDetalle({metodo:r.metodo, bancoNombre:r.bancoNombre, chequeInfo:r.chequeInfo, caja:r.caja}), M+86, fy, {maxWidth:CW-94}); fy+=12;
+  const medios=[]; (r.otros||[]).forEach(o=>medios.push({label:o.label,importe:o.importe})); (r.cheques||[]).forEach(c=>medios.push({label:'Cheque '+(c.banco||'')+' N° '+(c.nroCheque||''),importe:c.importe}));
+  for(const m of medios){ doc.text('• '+(m.label||''), M+12, fy); doc.text(fmt$(m.importe||0), impX, fy, {align:'right'}); fy+=11; }
+  y=fy+4;
+  // Total
+  doc.setFillColor(22,101,52); doc.rect(M,y,CW,24,'F'); doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(12);
+  doc.text('TOTAL RECIBIDO', M+12, y+16); doc.text(fmt$(r.monto), impX, y+16, {align:'right'}); doc.setTextColor(0,0,0); y+=24;
+  // Marco exterior
+  doc.setDrawColor(51,65,85); doc.setLineWidth(1.2); doc.rect(M, frameTop, CW, y-frameTop);
+  // Firmas + pie
+  y+=48; doc.setDrawColor(150); doc.setLineWidth(0.5); doc.line(M+20,y,M+200,y); doc.line(W-M-200,y,W-M-20,y); y+=12;
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.text('Firma y aclaración', M+110, y, {align:'center'}); doc.text('Recibí conforme', W-M-110, y, {align:'center'});
+  y+=26; doc.setTextColor(150); doc.setFontSize(8); doc.text('Comprobante generado con AgroCore.ar', W/2, y, {align:'center'}); doc.setTextColor(0);
   return doc;
 }
 function _recFilename(r){ return 'Recibo-'+String(r.cliente||'cli').replace(/[^\w]+/g,'_')+'.pdf'; }
@@ -25945,6 +26007,7 @@ async function pagoCobroConfirmar(modo) {
       // Nombre de una cuenta bancaria por id (para detallar transferencias en el recibo).
       const _bcoNombre = (id)=>{ const b=(state.cache.bancoCuentas||[]).find(x=>x.id===id); return b?`${b.banco}${b.numero?' '+b.numero:''}`:''; };
       const rec = { numero:_rsp?.data?.numero||null, cliente: cli.razonSocial||'', clienteCuit: cli.cuit||'', clienteEmail: cli.email||'', clienteTel: cli.telefono||'',
+        clienteDomicilio: (cli.direccion||'')+(cli.localidad?' - '+cli.localidad:''), clienteIva: cli.condicionIva||cli.condicionIVA||'',
         fecha, metodo, monto: montoRec, obs, caja: body.cajaOrigen||'', bancoNombre:'', chequeInfo:'', cheques: [], otros: [], comprobantes: recComps,
         retenciones: (body.retenciones||[]).map(r=>({ impuesto:r.impuesto, concepto:(RET_IMPUESTOS[r.impuesto]||r.impuesto)+(r.regimen?(' · '+r.regimen):''), regimen:r.regimen, jurisdiccion:r.jurisdiccion, baseImponible:r.baseImponible, alicuota:r.alicuota, importe:r.importe, numeroCertificado:r.numeroCertificado })),
         retencionIds: _rsp?.data?.retencionIds || [] };
