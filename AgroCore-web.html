@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🔁 v2.499.31 — Los cambios de permisos se aplican solos (sin re-loguear)',
+      desc:'Cuando un admin le cambia los <b>permisos</b> a un usuario, antes el cambio recién tomaba efecto cuando ese usuario <b>volvía a entrar</b> (por eso parecía que "no tenía permiso" aunque ya se lo habías dado). Ahora, al <b>volver a la pestaña</b> del sistema, AgroCore <b>relee los permisos solo</b> y actualiza el menú y los accesos al instante (te avisa con "Tus permisos se actualizaron"). Igual podés forzarlo con <b>Ctrl+F5</b>. Además, en <b>Roles y permisos</b> agregamos un recordatorio de esto. <i>(El permiso para "Cargar labores" se da con el área <b>Producción: Crear</b> — si el usuario ya lo tenía y no podía, era por esto: que refresque y listo.)</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'14/12/2026',
       titulo:'🔐 v2.499.30 — Permisos por pantalla: marcar la pantalla ya alcanza para entrar',
       desc:'Completa el arreglo de permisos de la 2.499.29. El problema de fondo: cuando en un rol marcabas una <b>pantalla del menú</b> (ej. Viajes y fletes), eso la hacía <b>visible</b> pero el <b>backend</b> seguía pidiendo el permiso del <b>área</b> y te tiraba <b>"Permiso denegado"</b> al abrirla. Ahora, marcar una pantalla del menú <b>también habilita la lectura de su área</b> (abrir la pantalla), tanto en el sistema como en el servidor. Las acciones de <b>Crear / Editar / Eliminar</b> siguen controlándose por área, como antes. <i>No hace falta re-guardar los roles: los que ya tenías con pantallas marcadas pasan a funcionar solos al actualizar.</i>' },
@@ -15160,6 +15163,7 @@ async function rolForm(id=null) {
         <div><label class="label">Etiqueta *</label><input id="f-lbl" class="input" value="${esc(it.label||'')}" /></div>
         <div class="col-span-2"><label class="label">Descripción</label><input id="f-desc" class="input" value="${esc(it.description||'')}" /></div>
       </div>
+      <div class="text-[12px] bg-amber-50 border border-amber-200 rounded-lg p-2 mb-3 text-amber-800">💡 Los cambios de permisos se aplican cuando el usuario <b>vuelve a entrar o refresca</b> la página (Ctrl+F5). Si acabás de darle un permiso y todavía no lo ve, pedile que refresque.</div>
       <div class="border rounded-lg p-3 max-h-96 overflow-y-auto mb-3">
         <label class="flex items-center gap-2 mb-3 font-semibold pb-2 border-b border-slate-200">
           <input type="checkbox" data-perm="*:*" ${perms.has('*:*')?'checked':''}/>
@@ -47716,6 +47720,30 @@ window.addEventListener('DOMContentLoaded', () => {
     logout(true);
   });
 });
+
+// Refresca los permisos del usuario sin tener que cerrar sesión: cuando un admin le cambia
+// el rol, al volver a la pestaña (o cada tanto) el sistema relee /api/auth/me y actualiza el
+// menú y los accesos. Antes había que volver a entrar para que el cambio tuviera efecto.
+let _lastPermRefresh = 0;
+async function refreshUserPerms() {
+  if (!state.token || !state.user) return;
+  if (Date.now() - _lastPermRefresh < 30000) return;   // como máximo cada 30 s
+  _lastPermRefresh = Date.now();
+  try {
+    const me = await api('/api/auth/me');
+    if (!me || !me.user) return;
+    const antes = JSON.stringify(currentMembership()?.role?.permissions || []);
+    state.user = me.user;
+    try { AuthStore.setUser(me.user); } catch (_) {}
+    const despues = JSON.stringify(currentMembership()?.role?.permissions || []);
+    if (antes !== despues) {
+      try { renderNav(); } catch (_) {}
+      try { toast('Tus permisos se actualizaron', 'info', 2500); } catch (_) {}
+    }
+  } catch (_) { /* sin conexión: no romper */ }
+}
+window.addEventListener('focus', refreshUserPerms);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshUserPerms(); });
 
 // ============================================================
 // LOGÍSTICA — Transportistas, Choferes, Camiones (v0.8.2)
