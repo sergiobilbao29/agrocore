@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
+      titulo:'🧭 v2.499.32 — Roles y permisos: pantalla más clara y simple',
+      desc:'Rediseñamos <b>Roles y permisos</b> para que dar accesos sea fácil y sin errores. Ahora hay <b>plantillas rápidas</b> (👁️ Solo lectura · ✍️ Operativo · 🛠️ Administrativo · ✕ Limpiar) que arman el rol en un clic. El centro es una sola grilla: <b>"¿Qué puede hacer en cada parte del sistema?"</b> con <b>Ver / Crear / Editar / Eliminar</b> por cada parte (y debajo, las pantallas que incluye) — con <b>Ver</b> ya la ve y entra. Todo lo complicado (ocultar pantallas puntuales, permisos finos, categorías de stock y campañas) quedó plegado en <b>"⚙️ Opciones avanzadas"</b>, que normalmente no hace falta tocar. El modelo de permisos por detrás es el mismo; solo cambió la forma de configurarlo.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
       titulo:'🔁 v2.499.31 — Los cambios de permisos se aplican solos (sin re-loguear)',
       desc:'Cuando un admin le cambia los <b>permisos</b> a un usuario, antes el cambio recién tomaba efecto cuando ese usuario <b>volvía a entrar</b> (por eso parecía que "no tenía permiso" aunque ya se lo habías dado). Ahora, al <b>volver a la pestaña</b> del sistema, AgroCore <b>relee los permisos solo</b> y actualiza el menú y los accesos al instante (te avisa con "Tus permisos se actualizaron"). Igual podés forzarlo con <b>Ctrl+F5</b>. Además, en <b>Roles y permisos</b> agregamos un recordatorio de esto. <i>(El permiso para "Cargar labores" se da con el área <b>Producción: Crear</b> — si el usuario ya lo tenía y no podía, era por esto: que refresque y listo.)</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'14/12/2026',
@@ -15164,35 +15167,22 @@ async function rolForm(id=null) {
         <div class="col-span-2"><label class="label">Descripción</label><input id="f-desc" class="input" value="${esc(it.description||'')}" /></div>
       </div>
       <div class="text-[12px] bg-amber-50 border border-amber-200 rounded-lg p-2 mb-3 text-amber-800">💡 Los cambios de permisos se aplican cuando el usuario <b>vuelve a entrar o refresca</b> la página (Ctrl+F5). Si acabás de darle un permiso y todavía no lo ve, pedile que refresque.</div>
+      <!-- Plantillas rápidas: arman el rol en un clic (después podés ajustar) -->
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <span class="text-xs font-semibold text-slate-600">⚡ Plantillas rápidas:</span>
+        <button type="button" class="btn btn-secondary text-xs" onclick="rolPlantilla('lectura')" title="Ver todo, sin poder crear/editar/eliminar">👁️ Solo lectura</button>
+        <button type="button" class="btn btn-secondary text-xs" onclick="rolPlantilla('operativo')" title="Ver, crear y editar en las partes operativas (no toca Usuarios/Roles/Empresas)">✍️ Operativo (carga diaria)</button>
+        <button type="button" class="btn btn-secondary text-xs" onclick="rolPlantilla('admin')" title="Ver/Crear/Editar/Eliminar en todo lo operativo; Administración del sistema solo lectura">🛠️ Administrativo</button>
+        <button type="button" class="btn btn-ghost text-xs text-red-600" onclick="rolPlantilla('limpiar')" title="Destilda todos los permisos">✕ Limpiar</button>
+      </div>
       <div class="border rounded-lg p-3 max-h-96 overflow-y-auto mb-3">
         <label class="flex items-center gap-2 mb-3 font-semibold pb-2 border-b border-slate-200">
           <input type="checkbox" data-perm="*:*" ${perms.has('*:*')?'checked':''}/>
           <span>🔓 Acceso total (todos los permisos)</span>
         </label>
 
-        <div class="text-sm font-bold text-slate-800 mb-1">👁️ Pantallas del menú que puede ver</div>
-        <div class="text-[11px] text-slate-500 mb-2">Marcá <b>exactamente</b> las pantallas del menú de la izquierda que este rol ve. Si no marcás <b>ninguna</b>, la visibilidad se rige por los permisos por área de más abajo (comportamiento clásico).</div>
-        <label class="flex items-center gap-2 mb-2 text-xs text-slate-700 cursor-pointer">
-          <input type="checkbox" onchange="rolMenuTodos(this)" ${_todosMenu.length && _todosMenu.every(m=>perms.has('menu:'+m.id))?'checked':''}/>
-          <b>Ver todo el menú</b>
-        </label>
-        ${MENU_SECTIONS.filter(s => (_menuPorSeccion[s]||[]).length).map(sec => `
-          <div class="mb-2">
-            <div class="flex items-center justify-between border-b border-slate-100 pb-0.5 mb-1">
-              <div class="text-xs font-bold text-slate-700">${esc(sec)}</div>
-              <label class="flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer"><input type="checkbox" onchange="rolMenuSeccion(this)" data-sec-mods="${_menuPorSeccion[sec].map(m=>'menu:'+m.id).join(',')}" ${_menuPorSeccion[sec].every(m=>perms.has('menu:'+m.id))?'checked':''}/> toda la sección</label>
-            </div>
-            <div class="grid grid-cols-2 gap-x-3 gap-y-0.5">
-              ${_menuPorSeccion[sec].map(m => `
-                <label class="flex items-center gap-2 text-sm py-0.5">
-                  <input type="checkbox" class="rol-menu" data-perm="menu:${m.id}" ${perms.has('menu:'+m.id)?'checked':''}/>
-                  <span>${m.icon} ${esc(m.label)}</span>
-                </label>`).join('')}
-            </div>
-          </div>`).join('')}
-
-        <div class="text-sm font-bold text-slate-800 mt-4 mb-1 pt-3 border-t border-slate-200">🔧 Permisos por área (Ver / Crear / Editar / Eliminar)</div>
-        <div class="text-[11px] text-slate-500 mb-2">Definen qué <b>acciones</b> puede hacer. El check <b>Ver</b> de un área solo importa si arriba <b>no</b> marcaste pantallas puntuales.</div>
+        <div class="text-sm font-bold text-slate-800 mb-1">🔧 ¿Qué puede hacer en cada parte del sistema?</div>
+        <div class="text-[11px] text-slate-500 mb-2">Marcá <b>Ver / Crear / Editar / Eliminar</b> en cada parte. <b>Ver</b> = puede entrar y ver esa parte (y sus pantallas); las otras habilitan las acciones. Debajo de cada nombre están las pantallas que incluye.</div>
         ${PERM_AREA_GROUPS.map(grupo => {
           // Áreas del grupo que realmente tienen módulos controlables.
           const areas = grupo.areas.filter(a => (_modsPorArea[a] || []).length);
@@ -15230,45 +15220,68 @@ async function rolForm(id=null) {
               </table>
             </div>`;
         }).join('')}
-        <div class="text-[10px] text-slate-500 mt-2 italic">Cada fila es un permiso real del sistema; abajo del nombre están las pantallas que habilita. Marcá <b>Ver / Crear / Editar / Eliminar</b> según lo que quieras permitir.</div>
+        <div class="text-[10px] text-slate-500 mt-2 italic">Debajo del nombre de cada parte están las pantallas que incluye. Marcá <b>Ver / Crear / Editar / Eliminar</b> según lo que quieras permitir.</div>
       </div>
-      <div class="label">Permisos finos (opcionales — restringen aún más dentro de un área)</div>
-      <div class="border rounded-lg p-3 max-h-72 overflow-y-auto bg-slate-50">
-        <p class="text-[11px] text-slate-500 mb-3">💡 Si <b>NO marcás ninguno</b> en un grupo, el rol hereda el permiso del área (ej: "Producción: Crear" cubre ambos). Si marcás al menos uno, solo esos quedan habilitados dentro de ese grupo.</p>
-        ${SUB_PERMS.map(g => `
-          <div class="mb-3 pb-3 border-b border-slate-200 last:border-b-0">
-            <div class="text-xs font-semibold text-slate-700 mb-2">${esc(g.group)}</div>
-            <div class="grid grid-cols-2 gap-1">
-              ${g.items.map(it => `
-                <label class="flex items-center gap-2 text-sm py-1">
-                  <input type="checkbox" data-perm="${it.key}" ${perms.has(it.key)?'checked':''}/>
-                  <span>${esc(it.label)}</span>
-                </label>`).join('')}
-            </div>
-          </div>`).join('')}
-      </div>
-      <div class="label mt-3">Categorías de stock que puede ver</div>
-      <div class="border rounded-lg p-3 bg-slate-50">
-        <p class="text-[11px] text-slate-500 mb-2">💡 Si <b>no marcás ninguna</b>, el rol ve <b>todo</b> el stock. Si marcás algunas, en Stock solo verá esas (ej: Insumos sí, Animales no). La lista sale de <b>Categorías y Familias</b>, así que se actualiza sola cuando agregás o cambiás categorías.</p>
-        <div class="grid grid-cols-3 gap-1">
-          ${_catStockOpts.map(([val,lbl]) => `
-            <label class="flex items-center gap-2 text-sm py-1">
-              <input type="checkbox" class="rol-stockcat" value="${esc(val)}" ${(it.stockCategorias||[]).map(x=>String(x).toLowerCase()).includes(String(val).toLowerCase())?'checked':''}/>
-              <span>${esc(lbl)}</span>
-            </label>`).join('')}
+
+      <details class="border rounded-lg mb-3 bg-slate-50">
+        <summary class="px-3 py-2 cursor-pointer select-none font-semibold text-slate-700 text-sm">⚙️ Opciones avanzadas <span class="text-[11px] text-slate-400 font-normal">(normalmente no hace falta tocarlas)</span></summary>
+        <div class="p-3 pt-1">
+          <div class="text-xs font-bold text-slate-700 mb-1">👁️ Mostrar solo algunas pantallas (opcional)</div>
+          <div class="text-[11px] text-slate-500 mb-2">Con lo de arriba ya se ve cada parte habilitada. Usá esto <b>solo</b> para <b>ocultar pantallas puntuales</b> dentro de una parte que el rol sí puede ver (ej. ve Stock pero no Animales). Si no marcás ninguna, se ve todo lo habilitado arriba.</div>
+          <label class="flex items-center gap-2 mb-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" onchange="rolMenuTodos(this)" ${_todosMenu.length && _todosMenu.every(m=>perms.has('menu:'+m.id))?'checked':''}/>
+            <b>Marcar todas las pantallas</b>
+          </label>
+          ${MENU_SECTIONS.filter(s => (_menuPorSeccion[s]||[]).length).map(sec => `
+            <div class="mb-2">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-0.5 mb-1">
+                <div class="text-xs font-bold text-slate-700">${esc(sec)}</div>
+                <label class="flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer"><input type="checkbox" onchange="rolMenuSeccion(this)" data-sec-mods="${_menuPorSeccion[sec].map(m=>'menu:'+m.id).join(',')}" ${_menuPorSeccion[sec].every(m=>perms.has('menu:'+m.id))?'checked':''}/> toda la sección</label>
+              </div>
+              <div class="grid grid-cols-2 gap-x-3 gap-y-0.5">
+                ${_menuPorSeccion[sec].map(m => `
+                  <label class="flex items-center gap-2 text-sm py-0.5">
+                    <input type="checkbox" class="rol-menu" data-perm="menu:${m.id}" ${perms.has('menu:'+m.id)?'checked':''}/>
+                    <span>${m.icon} ${esc(m.label)}</span>
+                  </label>`).join('')}
+              </div>
+            </div>`).join('')}
+
+          <div class="text-xs font-bold text-slate-700 mt-4 mb-1 pt-3 border-t border-slate-200">🔩 Permisos finos (restringen dentro de una parte)</div>
+          <p class="text-[11px] text-slate-500 mb-3">💡 Si <b>NO marcás ninguno</b> en un grupo, el rol usa el permiso de la parte (ej: "Producción: Crear" cubre ambos). Si marcás al menos uno, <b>solo esos</b> quedan habilitados dentro de ese grupo.</p>
+          ${SUB_PERMS.map(g => `
+            <div class="mb-3 pb-3 border-b border-slate-200 last:border-b-0">
+              <div class="text-xs font-semibold text-slate-700 mb-2">${esc(g.group)}</div>
+              <div class="grid grid-cols-2 gap-1">
+                ${g.items.map(it => `
+                  <label class="flex items-center gap-2 text-sm py-1">
+                    <input type="checkbox" data-perm="${it.key}" ${perms.has(it.key)?'checked':''}/>
+                    <span>${esc(it.label)}</span>
+                  </label>`).join('')}
+              </div>
+            </div>`).join('')}
+
+          <div class="text-xs font-bold text-slate-700 mt-4 mb-1 pt-3 border-t border-slate-200">📦 Categorías de stock que puede ver</div>
+          <p class="text-[11px] text-slate-500 mb-2">💡 Si <b>no marcás ninguna</b>, el rol ve <b>todo</b> el stock. Si marcás algunas, en Stock solo verá esas (ej: Insumos sí, Animales no). La lista sale de <b>Categorías y Familias</b>.</p>
+          <div class="grid grid-cols-3 gap-1">
+            ${_catStockOpts.map(([val,lbl]) => `
+              <label class="flex items-center gap-2 text-sm py-1">
+                <input type="checkbox" class="rol-stockcat" value="${esc(val)}" ${(it.stockCategorias||[]).map(x=>String(x).toLowerCase()).includes(String(val).toLowerCase())?'checked':''}/>
+                <span>${esc(lbl)}</span>
+              </label>`).join('')}
+          </div>
+
+          <div class="text-xs font-bold text-slate-700 mt-4 mb-1 pt-3 border-t border-slate-200">🌾 Campañas que puede ver <span class="text-[10px] text-slate-400 font-normal">(roles tipo "Socio")</span></div>
+          <p class="text-[11px] text-slate-500 mb-2">💡 Si <b>no marcás ninguna</b>, el rol ve <b>todas</b> las campañas. Si marcás algunas, solo verá <b>esas campañas</b> y sus <b>insumos, labores, viajes y movimientos de stock</b>.</p>
+          ${_campOpts.length ? `<div class="grid grid-cols-2 gap-1 max-h-52 overflow-y-auto">
+            ${_campOpts.map(c => `
+              <label class="flex items-center gap-2 text-sm py-1">
+                <input type="checkbox" class="rol-campana" value="${esc(c.id)}" ${_campSel.has(String(c.id))?'checked':''}/>
+                <span>${esc(c.nombre||c.cultivo||'Campaña')}${c.ciclo?` · <span class="text-slate-400">${esc(c.ciclo)}</span>`:''}</span>
+              </label>`).join('')}
+          </div>` : `<div class="text-xs text-slate-400">No hay campañas cargadas todavía.</div>`}
         </div>
-      </div>
-      <div class="label mt-3">Campañas que puede ver <span class="text-[10px] text-slate-400 font-normal">(opcional · roles tipo "Socio")</span></div>
-      <div class="border rounded-lg p-3 bg-slate-50">
-        <p class="text-[11px] text-slate-500 mb-2">💡 Si <b>no marcás ninguna</b>, el rol ve <b>todas</b> las campañas. Si marcás algunas, solo verá <b>esas campañas</b> y sus <b>insumos, labores, viajes y movimientos de stock</b>.</p>
-        ${_campOpts.length ? `<div class="grid grid-cols-2 gap-1 max-h-52 overflow-y-auto">
-          ${_campOpts.map(c => `
-            <label class="flex items-center gap-2 text-sm py-1">
-              <input type="checkbox" class="rol-campana" value="${esc(c.id)}" ${_campSel.has(String(c.id))?'checked':''}/>
-              <span>${esc(c.nombre||c.cultivo||'Campaña')}${c.ciclo?` · <span class="text-slate-400">${esc(c.ciclo)}</span>`:''}</span>
-            </label>`).join('')}
-        </div>` : `<div class="text-xs text-slate-400">No hay campañas cargadas todavía.</div>`}
-      </div>`,
+      </details>`,
     footer: `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
              <button class="btn btn-primary" onclick='rolSave(${JSON.stringify(id)})'>${id?'Guardar':'Crear'}</button>`
   });
@@ -15317,6 +15330,39 @@ function rolMenuTodos(el) {
 function rolMenuSeccion(el) {
   const keys = (el.dataset.secMods || '').split(',').filter(Boolean);
   keys.forEach(k => { const cb = document.querySelector('input.rol-menu[data-perm="'+k+'"]'); if (cb) cb.checked = el.checked; });
+}
+// Plantillas rápidas: arman el rol en un clic marcando los permisos por área.
+// - lectura: Ver en todas las partes. - operativo: Ver/Crear/Editar en lo operativo
+//   (no toca Usuarios/Roles/Empresas). - admin: todo lo operativo con Ver/Crear/Editar/
+//   Eliminar, y la Administración del sistema solo lectura. - limpiar: destilda todo.
+function rolPlantilla(tipo) {
+  const ADMIN = ['usuarios','roles','empresas'];   // administración del sistema
+  if (tipo === 'limpiar') {
+    document.querySelectorAll('#modal input[data-perm]').forEach(cb => cb.checked = false);
+    if (typeof rolPermRefreshGrupos === 'function') rolPermRefreshGrupos();
+    return;
+  }
+  // Áreas presentes en la grilla (de los checkboxes data-perm="area:accion").
+  const areas = [...new Set([...document.querySelectorAll('input[data-perm]')]
+    .map(cb => { const m = /^([a-z]+):(read|create|update|delete|\*)$/.exec(cb.dataset.perm || ''); return m ? m[1] : null; })
+    .filter(Boolean))];
+  const setArea = (area, acts) => {
+    ['read','create','update','delete'].forEach(ac => {
+      const cb = document.querySelector('input[data-perm="'+area+':'+ac+'"]');
+      if (cb) cb.checked = acts.includes(ac);
+    });
+    const todo = document.querySelector('input[data-perm="'+area+':*"]');
+    if (todo) todo.checked = ['read','create','update','delete'].every(a => acts.includes(a));
+  };
+  // Primero limpiamos los permisos de área para partir de cero.
+  areas.forEach(a => setArea(a, []));
+  const total = document.querySelector('input[data-perm="*:*"]'); if (total) total.checked = false;
+  areas.forEach(a => {
+    if (tipo === 'lectura') setArea(a, ['read']);
+    else if (tipo === 'operativo') setArea(a, ADMIN.includes(a) ? [] : ['read','create','update']);
+    else if (tipo === 'admin') setArea(a, ADMIN.includes(a) ? ['read'] : ['read','create','update','delete']);
+  });
+  if (typeof rolPermRefreshGrupos === 'function') rolPermRefreshGrupos();
 }
 
 async function rolSave(id) {
