@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.36';
+const AGROCORE_VERSION = '2.499.37';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -5536,6 +5536,37 @@ app.get('/api/aplicaciones', requireCompany, requirePermission('produccion:read'
     res.json({ ok: true, data });
   } catch (e) { next(e); }
 });
+
+// Lista MINIMA de empleados para asignar como RESPONSABLE de una labor. NO expone datos
+// sensibles (sueldos, DNI, liquidaciones): solo nombre, tipo y el % de cobro de la labor.
+// Por eso NO requiere permiso de Empleados (rrhh), que sí da acceso a datos sensibles.
+//   - Con rrhh:read o produccion:labor_otros_empleados:read (o produccion:* / superAdmin):
+//     ve TODOS los empleados activos de la empresa.
+//   - Sin ese permiso: ve SOLO su propio empleado vinculado (User.empleadoId). Si no tiene
+//     ninguno vinculado, la lista viene vacía (igual puede cargar la labor sin responsable).
+app.get('/api/empleados-labor', requireCompany,
+  requireAnyPermission('produccion:read','produccion:create','produccion:labor_simple:create','produccion:labor_avanzada:create'),
+  async (req, res, next) => {
+  try {
+    const puedeTodos = !!req.user?.superAdmin
+      || _permOk(req, 'rrhh:read')
+      || _permOk(req, 'produccion:labor_otros_empleados:read');
+    let where;
+    if (puedeTodos) {
+      where = { companyId: req.companyId, activo: { not: false } };
+    } else {
+      const propio = req.user?.empleadoId || null;
+      where = propio ? { companyId: req.companyId, id: propio } : { companyId: req.companyId, id: '__sin_empleado__' };
+    }
+    const emps = await prisma.empleado.findMany({
+      where,
+      orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }],
+      select: { id: true, nombre: true, apellido: true, tipo: true, cobraPorcentaje: true, porcentajeDefault: true, activo: true },
+    });
+    res.json({ ok: true, data: emps, puedeTodos });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/aplicaciones', requireCompany, requirePermission('produccion:create'), async (req, res, next) => {
   try {
     const schema = z.object({

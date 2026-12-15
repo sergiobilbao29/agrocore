@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'👤 v2.499.37 — Cargar labores: cada uno se asigna a sí mismo; asignar a otros es un permiso aparte',
+      desc:'Para cargar labores ya <b>no hace falta</b> dar acceso a <b>Empleados</b> (que tiene datos sensibles como sueldos). Ahora quien carga una labor puede elegirse <b>a sí mismo</b> como responsable (según el empleado vinculado a su usuario), sin ver el resto del personal. Para que un rol pueda asignar <b>a otros empleados</b> en las labores, hay un permiso nuevo y específico: <b>Roles y permisos → Opciones avanzadas → “Asignar otros empleados en labores”</b> (este permiso solo muestra nombres para la labor, <b>no</b> abre la pantalla de Empleados). <i>Tip: para que a cada usuario le aparezca su propia persona, vinculá su usuario con su empleado en el alta del usuario.</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
       titulo:'🚜 v2.499.36 — Cargar una Labor ya no exige permiso de Empleados',
       desc:'Si un usuario tenía permiso para cargar <b>Insumos y labores</b> pero <b>no</b> tenía habilitado <b>Empleados</b>, al abrir <b>+ Labor</b> le salía "Permiso denegado" y no podía cargarla (los insumos sí andaban). Pasaba porque el formulario de labor pedía la lista de empleados para el responsable y, sin ese permiso, se cortaba todo. Corregido: ahora si no tenés permiso de Empleados, la labor <b>se carga igual</b> (el selector de responsable queda vacío). Para asignar el empleado que la hizo, habilitá también <b>Empleados</b> en el rol.' },
@@ -15035,6 +15038,10 @@ const SUB_PERMS = [
   { group: 'Producción · Labores', items: [
     { key: 'produccion:labor_avanzada:create',label: 'Cargar labores (con % cobro empleado y servicio a terceros)' },
     { key: 'produccion:labor_avanzada:update',label: 'Modificar precios y % en labores' },
+  ], parent: 'produccion' },
+  // PRODUCCIÓN — asignar empleados en labores (sin acceso a la pantalla de Empleados)
+  { group: 'Producción · Empleados en labores', items: [
+    { key: 'produccion:labor_otros_empleados:read', label: 'Asignar OTROS empleados en labores (sin este permiso, solo puede asignarse a sí mismo; no da acceso a los datos de Empleados)' },
   ], parent: 'produccion' },
   // STOCK — cerealeras
   { group: 'Stock · Cerealeras y depósitos', items: [
@@ -32192,18 +32199,21 @@ async function laborForm(avanzada = false, campanaId = null, edit = null, servic
   try {
     const [c, e, p, cl] = await Promise.all([
       state.cache.campanas ? Promise.resolve({data: state.cache.campanas}) : api('/api/campanas'),
-      // Empleados es opcional: si el usuario no tiene permiso de RRHH/Empleados, la labor se
-      // puede cargar igual (sin asignar responsable) en vez de bloquear todo el formulario.
-      api('/api/empleados').catch(()=>({data: state.cache.empleados||[]})),
+      // Lista mínima de empleados para el responsable (sin datos sensibles): NO necesita
+      // permiso de Empleados. Sin permiso específico trae solo el empleado propio; con
+      // produccion:labor_otros_empleados (o RRHH) trae todos. Si falla, la labor igual carga.
+      api('/api/empleados-labor').catch(()=>({data: state.cache.empleados||[], puedeTodos:false})),
       api('/api/productos').catch(()=>({data: state.cache.productos||[]})),
       api('/api/clientes').catch(()=>({data: state.cache.clientes||[]})),
     ]);
+    state._laPuedeTodosEmp = (e && e.puedeTodos !== undefined) ? !!e.puedeTodos : true;
     // No se cargan labores en campañas finalizadas (salvo la ya seleccionada, al editar).
     campanas = (c.data || []).filter(x => x.estado !== 'finalizada' || x.id === campanaId);
     empleados = (e.data || []).filter(x => x.activo !== false);
     productos = (p.data || []).filter(x => x.activo !== false);
     state.cache.clientes = (cl.data || state.cache.clientes || []).filter(x => x.activo !== false);
-    state.cache.empleados = empleados;
+    // Ojo: NO cacheamos en state.cache.empleados porque esta lista es MÍNIMA (sin datos
+    // sensibles) y la pantalla de Empleados espera la lista completa.
     state.cache.productos = productos;
     // Cargar el catálogo de labores si no está en cache (para que el "Tipo de labor"
     // ofrezca TODAS las labores del catálogo, no solo las ya usadas).
@@ -32239,6 +32249,7 @@ async function laborForm(avanzada = false, campanaId = null, edit = null, servic
           <div class="text-xs text-blue-800 font-semibold">💰 Precio / costo de la labor${!puedeEditarCobro?' <span class="text-[10px] text-blue-600 font-normal">(solo lectura)</span>':''}</div>
           <button type="button" class="btn btn-secondary text-xs" onclick="laAddEmp()">+ Empleado</button>
         </div>
+        ${!state._laPuedeTodosEmp ? `<div class="text-[11px] text-blue-700 bg-blue-100 border border-blue-200 rounded px-2 py-1 mb-2">👤 Solo podés asignarte a <b>vos mismo</b> como responsable. Para asignar a otros empleados, pedí el permiso <b>“Asignar otros empleados en labores”</b> (en Roles y permisos → Opciones avanzadas).${empleados.length?'':' <span class="text-blue-600">Tu usuario todavía no está vinculado a un empleado; podés cargar la labor sin responsable.</span>'}</div>` : ''}
         <div class="grid grid-cols-3 gap-3 items-end mb-2">
           <div><label class="label">Tipo precio</label>
             <select id="la-tp" class="input" onchange="laRecalc()" ${lock}>
