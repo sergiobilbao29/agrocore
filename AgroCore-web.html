@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
+      titulo:'🚜 v2.499.36 — Cargar una Labor ya no exige permiso de Empleados',
+      desc:'Si un usuario tenía permiso para cargar <b>Insumos y labores</b> pero <b>no</b> tenía habilitado <b>Empleados</b>, al abrir <b>+ Labor</b> le salía "Permiso denegado" y no podía cargarla (los insumos sí andaban). Pasaba porque el formulario de labor pedía la lista de empleados para el responsable y, sin ese permiso, se cortaba todo. Corregido: ahora si no tenés permiso de Empleados, la labor <b>se carga igual</b> (el selector de responsable queda vacío). Para asignar el empleado que la hizo, habilitá también <b>Empleados</b> en el rol.' },
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
       titulo:'📊 v2.499.35 — Los totales de Ventas y Compras ahora restan las Notas de Crédito',
       desc:'En <b>Movimientos de ventas</b> y <b>Movimientos de compras</b>, los indicadores de arriba (<b>Total acumulado</b>, <b>Mes</b> e <b>IVA</b>) sumaban todos los comprobantes por igual, así que las <b>Notas de Crédito</b> inflaban el total en vez de restarlo. Corregido: ahora las <b>NC restan</b>, las <b>facturas y Notas de Débito suman</b> y las <b>anuladas no cuentan</b>, de modo que el total refleja el valor neto real. <i>El listado y cada comprobante no cambian; solo se corrigió el cálculo de los totales.</i>' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
@@ -32189,8 +32192,10 @@ async function laborForm(avanzada = false, campanaId = null, edit = null, servic
   try {
     const [c, e, p, cl] = await Promise.all([
       state.cache.campanas ? Promise.resolve({data: state.cache.campanas}) : api('/api/campanas'),
-      api('/api/empleados'),
-      api('/api/productos'),
+      // Empleados es opcional: si el usuario no tiene permiso de RRHH/Empleados, la labor se
+      // puede cargar igual (sin asignar responsable) en vez de bloquear todo el formulario.
+      api('/api/empleados').catch(()=>({data: state.cache.empleados||[]})),
+      api('/api/productos').catch(()=>({data: state.cache.productos||[]})),
       api('/api/clientes').catch(()=>({data: state.cache.clientes||[]})),
     ]);
     // No se cargan labores en campañas finalizadas (salvo la ya seleccionada, al editar).
