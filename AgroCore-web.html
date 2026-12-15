@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
+      titulo:'🧾 v2.499.33 — Cobrar un abono ahora genera el Recibo en Movimientos de ventas',
+      desc:'Cuando cobrabas la cuota de un cliente desde <b>Abonos / Clientes</b> (botón 💰 Cobrar), el cobro quedaba bien en la <b>cuenta corriente</b> (saldo en cero) pero <b>no generaba el Recibo</b> que aparece en <b>Movimientos de ventas</b> — porque al terminar volvía a la pantalla de Abonos antes de crearlo. Arreglado: ahora el cobro desde Abonos <b>genera el Recibo igual</b> (y figura en Movimientos de ventas) y recién después vuelve a Abonos. <i>Nota: los abonos que cobraste antes de esta versión ya quedaron bien en la cuenta corriente, pero no tienen Recibo; si querés que figure, deshacé ese cobro y volvé a registrarlo.</i>' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'14/12/2026',
       titulo:'🧭 v2.499.32 — Roles y permisos: pantalla más clara y simple',
       desc:'Rediseñamos <b>Roles y permisos</b> para que dar accesos sea fácil y sin errores. Ahora hay <b>plantillas rápidas</b> (👁️ Solo lectura · ✍️ Operativo · 🛠️ Administrativo · ✕ Limpiar) que arman el rol en un clic. El centro es una sola grilla: <b>"¿Qué puede hacer en cada parte del sistema?"</b> con <b>Ver / Crear / Editar / Eliminar</b> por cada parte (y debajo, las pantallas que incluye) — con <b>Ver</b> ya la ve y entra. Todo lo complicado (ocultar pantallas puntuales, permisos finos, categorías de stock y campañas) quedó plegado en <b>"⚙️ Opciones avanzadas"</b>, que normalmente no hace falta tocar. El modelo de permisos por detrás es el mismo; solo cambió la forma de configurarlo.' },
@@ -25874,8 +25877,11 @@ async function pagoCobroConfirmar(modo) {
       ? (esPago ? '💸 Pago' : '💰 Cobro') + ` registrado por ${fmt$(monto)} (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt})`
       : `🔗 Notas de crédito vinculadas (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt}) — sin movimiento de plata`;
     toast(_msg, 'success');
-    if (!esPago && _volverAAbonosSiCorresponde()) return;
-    pages.ctasCtes();
+    // Si el cobro vino de Abonos/Clientes, al terminar volvemos a esa pantalla — PERO
+    // primero dejamos que se genere el Recibo (bloque de abajo), para que SÍ figure en
+    // Movimientos de ventas (antes el return temprano lo salteaba).
+    const _volverAbono = !esPago && !!state._abonoReturn;
+    if (!_volverAbono) pages.ctasCtes();
     // Orden de pago: sólo cuando fue un PAGO con salida de plata.
     if (esPago && monto > 0.01) {
       const prov = (state.cache.proveedores||[]).find(p=>p.id===contactoId) || {};
@@ -25965,8 +25971,12 @@ async function pagoCobroConfirmar(modo) {
         rec._docId=rd?.data?.id||null;
         if (rd?.data?.numero) rec.numero = rd.data.numero; // número correlativo asignado por el sistema
       } catch(e){}
-      setTimeout(()=>reciboAbrir(rec), 150);
+      // Si vino de Abonos, volvemos a esa pantalla (el Recibo ya quedó creado); si no, lo abrimos.
+      if (_volverAbono) { try { _volverAAbonosSiCorresponde(); } catch(_){} }
+      else setTimeout(()=>reciboAbrir(rec), 150);
     }
+    // Abono cobrado solo con notas de crédito (sin plata): igual volvemos a Abonos.
+    if (_volverAbono && state._abonoReturn) { try { _volverAAbonosSiCorresponde(); } catch(_){} }
   } catch (e) { toast(e.message || 'Error al registrar', 'error'); }
 }
 
