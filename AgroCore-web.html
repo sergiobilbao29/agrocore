@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'🤝 v2.499.41 — Sociedades: cargar la labor con todos sus insumos de una vez (y socio por ítem)',
+      desc:'En <b>Sociedades / UTE</b>, el cargador "Cargar labor e insumos" ahora funciona como en las campañas: en una sola pantalla cargás la <b>labor</b> (ej. una pulverización) y <b>todos los líquidos/insumos</b> que se usaron, con el botón <b>"+ Agregar insumo"</b> — ya no hay que cargarlos uno por uno. Además, <b>cada ítem puede tener su propio "socio que lo aportó"</b> (la labor la puede aportar un socio y cada líquido otro), así la liquidación de cada socio da lo que realmente puso. Todo se carga en el campo, fecha y hectáreas que elegís arriba.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'🪪 v2.499.40 — El usuario se vincula con su empleado por CUIT (sirve en todas las empresas)',
       desc:'El <b>usuario</b> es general (puede estar en varias empresas) y los <b>empleados</b> son por empresa, así que un usuario vinculado al empleado de una empresa no se reconocía en las demás. Ahora el vínculo <b>usuario ↔ empleado</b> se resuelve <b>por CUIT</b>: alcanza con vincularlo una vez (en la empresa activa) y en <b>cualquier otra empresa</b> donde exista esa misma persona (mismo CUIT) se lo reconoce solo como su empleado — por ejemplo, para que al cargar una <b>labor</b> se autocomplete como responsable. En el alta del usuario la lista de empleados ahora muestra el <b>CUIT</b> al lado del nombre. <i>Para que funcione, el empleado tiene que tener cargado el CUIT en cada empresa.</i>' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
@@ -11147,105 +11150,125 @@ async function socCampoDel(id,linkId){
 async function socCargaForm(id, prefLink){
   let dt; try{ dt=(await api('/api/sociedades/'+id+'/carga-datos')).data; }catch(e){ return toast(e.message,'error'); }
   if(!dt.campos || !dt.campos.length) return toast('Primero agregá campos a la sociedad','warn');
-  state._socCarga=dt; state._socCargaId=id; state._socCargaTipo='insumo';
+  state._socCarga=dt; state._socCargaId=id;
   const hoy=new Date().toISOString().slice(0,10);
   const campoOpts=dt.campos.map(c=>`<option value="${esc(c.linkId)}">${c.esExterno?'📍 ':'🗺️ '}${esc(c.nombre)} · ${esc(c.empresa||'')}</option>`).join('');
-  openModal({ title:'➕ Cargar labor / insumo', size:'max-w-lg',
+  openModal({ title:'➕ Cargar labor e insumos', size:'max-w-2xl',
     body:`
       <label class="label text-xs">Campo (de la sociedad)</label>
       <select id="soc-cg-campo" class="input" onchange="socCargaCampoChange()">${campoOpts}</select>
       <div id="soc-cg-dest" class="text-[11px] text-emerald-700 mt-1"></div>
-      ${(dt.socios&&dt.socios.length)?`<div class="mt-2"><label class="label text-xs">Socio que lo aportó (opcional)</label>
-        <select id="soc-cg-socio" class="input"><option value="">— Sin asignar —</option>${dt.socios.map(s=>`<option value="${esc(s.id)}">${esc(s.nombre)}</option>`).join('')}</select>
-        <div class="text-[11px] text-slate-500 mt-1">Sirve para la liquidación: se suma a los aportes reales de ese socio.</div></div>`:''}
-      <div class="flex gap-2 my-3 text-xs">
-        <button type="button" class="btn btn-secondary text-xs flex-1" id="soc-cg-t-ins" onclick="socCargaTipo('insumo')">🧪 Insumo</button>
-        <button type="button" class="btn btn-ghost text-xs flex-1" id="soc-cg-t-lab" onclick="socCargaTipo('labor')">🚜 Labor</button>
-      </div>
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-2 gap-2 mt-2">
         <div><label class="label text-xs">Fecha</label><input id="soc-cg-fecha" type="date" class="input" value="${hoy}"/></div>
         <div><label class="label text-xs">Hectáreas aplicadas</label><input id="soc-cg-ha" type="number" step="0.01" class="input" placeholder="0"/></div>
       </div>
-      <!-- INSUMO -->
-      <div id="soc-cg-ins" class="mt-2">
-        <label class="label text-xs">Insumo del catálogo (opcional)</label>
-        <select id="soc-cg-prod" class="input" onchange="socCargaProdChange()"><option value="">— Sin producto (solo costo) —</option></select>
-        <div class="grid grid-cols-2 gap-2 mt-2">
-          <div><label class="label text-xs">Nombre / detalle</label><input id="soc-cg-item" class="input" placeholder="Ej: Glifosato"/></div>
-          <div><label class="label text-xs">Unidad</label><input id="soc-cg-unidad" class="input" placeholder="lt/ha, kg/ha…"/></div>
-          <div><label class="label text-xs">Cant. por ha</label><input id="soc-cg-unidadha" type="number" step="0.0001" class="input" placeholder="0"/></div>
-          <div><label class="label text-xs">Precio unitario</label><input id="soc-cg-precio" type="number" step="0.01" class="input" placeholder="0"/></div>
-          <div><label class="label text-xs">Moneda</label><select id="soc-cg-moneda-ins" class="input"><option value="USD">US$</option><option value="ARS">$ ARS</option></select></div>
-        </div>
-        <label class="flex items-center gap-2 mt-2 text-sm"><input type="checkbox" id="soc-cg-stock"/> Descontar del stock de la empresa dueña del campo</label>
-        <div class="text-[11px] text-slate-500 mt-1">Si tildás descontar stock, se descuenta la cantidad por ha × hectáreas del depósito de esa empresa. Si no, se registra sólo el costo.</div>
-      </div>
-      <!-- LABOR -->
-      <div id="soc-cg-lab" class="mt-2 hidden">
+      <!-- LABOR (opcional) -->
+      <div class="mt-3 p-2 rounded-lg border border-amber-200 bg-amber-50/50">
+        <div class="text-xs font-semibold text-amber-900 mb-1">🚜 Labor (opcional)</div>
         <div class="grid grid-cols-2 gap-2">
-          <div class="col-span-2"><label class="label text-xs">Tipo de labor</label><input id="soc-cg-labtipo" class="input" placeholder="Siembra, pulverización, cosecha…"/></div>
+          <div class="col-span-2"><label class="label text-xs">Tipo de labor <span class="text-slate-400 font-normal">(dejalo vacío si solo cargás insumos)</span></label><input id="soc-cg-labtipo" class="input" placeholder="Ej: Pulverización, Siembra, Cosecha…"/></div>
           <div><label class="label text-xs">Costo por ha</label><input id="soc-cg-costoha" type="number" step="0.01" class="input" placeholder="0"/></div>
           <div><label class="label text-xs">Moneda</label><select id="soc-cg-moneda" class="input"><option value="USD">US$</option><option value="ARS">$ ARS</option></select></div>
-          <div class="col-span-2"><label class="label text-xs">Empleado responsable (opcional)</label><select id="soc-cg-emp" class="input"><option value="">—</option></select></div>
+          <div><label class="label text-xs">Empleado responsable</label><select id="soc-cg-emp" class="input"><option value="">—</option></select></div>
+          ${(dt.socios&&dt.socios.length)?`<div><label class="label text-xs">Socio que aportó la labor</label><select id="soc-cg-lab-socio" class="input">${_socSocioOpts('')}</select></div>`:''}
         </div>
+      </div>
+      <!-- INSUMOS (varios, opcional) -->
+      <div class="mt-3">
+        <div class="flex items-center justify-between mb-1">
+          <div class="text-xs font-semibold text-emerald-900">🧪 Insumos / líquidos usados (podés cargar varios)</div>
+          <button type="button" class="btn btn-secondary text-xs" onclick="socInsAdd()">+ Agregar insumo</button>
+        </div>
+        <div id="soc-ins-rows"></div>
+        <div class="text-[11px] text-slate-500 mt-1">Cargá todos los líquidos de la labor de una vez. Cada insumo puede tener su propio <b>socio que lo aportó</b>. "Descontar stock" baja la cantidad (cant/ha × ha) del depósito de la empresa dueña del campo.</div>
       </div>
       <div class="mt-2"><label class="label text-xs">Observaciones</label><input id="soc-cg-obs" class="input"/></div>`,
     footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='socCargaSave(${JSON.stringify(id)})'>Guardar</button>` });
   if(prefLink){ const sc=document.getElementById('soc-cg-campo'); if(sc) sc.value=prefLink; }
   socCargaCampoChange();
+  socInsAdd();   // arranca con una fila de insumo lista
 }
-function socCargaTipo(t){ state._socCargaTipo=t;
-  document.getElementById('soc-cg-ins')?.classList.toggle('hidden', t!=='insumo');
-  document.getElementById('soc-cg-lab')?.classList.toggle('hidden', t!=='labor');
-  document.getElementById('soc-cg-t-ins')?.classList.toggle('btn-secondary', t==='insumo'); document.getElementById('soc-cg-t-ins')?.classList.toggle('btn-ghost', t!=='insumo');
-  document.getElementById('soc-cg-t-lab')?.classList.toggle('btn-secondary', t==='labor'); document.getElementById('soc-cg-t-lab')?.classList.toggle('btn-ghost', t!=='labor');
+// Opciones reutilizables para el cargador de la Sociedad.
+function _socSocioOpts(sel){ const dt=state._socCarga; const socs=(dt&&dt.socios)||[];
+  return `<option value="">— Sin asignar —</option>`+socs.map(s=>`<option value="${esc(s.id)}" ${sel===s.id?'selected':''}>${esc(s.nombre)}</option>`).join(''); }
+function _socCurCompanyId(){ const dt=state._socCarga; const linkId=document.getElementById('soc-cg-campo')?.value;
+  const c=((dt&&dt.campos)||[]).find(x=>x.linkId===linkId); return c?c.companyId:null; }
+function _socProdOpts(sel){ const dt=state._socCarga; const cid=_socCurCompanyId(); const prods=((dt&&dt.productosPorEmpresa)||{})[cid]||[];
+  return `<option value="">— Sin producto (solo costo) —</option>`+prods.map(p=>`<option value="${esc(p.id)}" data-unidad="${esc(p.unidad||'')}" data-nombre="${esc(p.nombre)}" ${sel===p.id?'selected':''}>${esc(p.nombre)}${p.unidad?(' ('+esc(p.unidad)+')'):''}</option>`).join(''); }
+function socInsRow(){
+  const conSocios=!!(state._socCarga&&state._socCarga.socios&&state._socCarga.socios.length);
+  return `<div class="soc-ins-row border border-slate-200 rounded-lg p-2 mb-2">
+    <div class="grid grid-cols-2 gap-2">
+      <div class="col-span-2"><label class="label text-[11px]">Insumo del catálogo (opcional)</label>
+        <select class="input text-sm soc-ins-prod" onchange="socInsProdChange(this)">${_socProdOpts('')}</select></div>
+      <div><label class="label text-[11px]">Nombre / detalle</label><input class="input text-sm soc-ins-item" placeholder="Ej: Glifosato"/></div>
+      <div><label class="label text-[11px]">Unidad</label><input class="input text-sm soc-ins-unidad" placeholder="lt/ha, kg/ha…"/></div>
+      <div><label class="label text-[11px]">Cant. por ha</label><input type="number" step="0.0001" class="input text-sm soc-ins-unidadha" placeholder="0"/></div>
+      <div><label class="label text-[11px]">Precio unitario</label><input type="number" step="0.01" class="input text-sm soc-ins-precio" placeholder="0"/></div>
+      <div><label class="label text-[11px]">Moneda</label><select class="input text-sm soc-ins-moneda"><option value="USD">US$</option><option value="ARS">$ ARS</option></select></div>
+      ${conSocios?`<div><label class="label text-[11px]">Socio que lo aportó</label><select class="input text-sm soc-ins-socio">${_socSocioOpts('')}</select></div>`:''}
+    </div>
+    <div class="flex items-center justify-between mt-1">
+      <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="soc-ins-stock"/> Descontar del stock</label>
+      <button type="button" class="btn btn-ghost btn-xs text-red-600" onclick="this.closest('.soc-ins-row').remove()">✕ quitar</button>
+    </div>
+  </div>`;
 }
+function socInsAdd(){ const b=document.getElementById('soc-ins-rows'); if(b) b.insertAdjacentHTML('beforeend', socInsRow()); }
+function socInsProdChange(sel){ const opt=sel.selectedOptions&&sel.selectedOptions[0]; if(!opt) return; const row=sel.closest('.soc-ins-row'); if(!row) return;
+  if(opt.value){ const it=row.querySelector('.soc-ins-item'); if(it&&!it.value) it.value=opt.getAttribute('data-nombre')||'';
+    const un=row.querySelector('.soc-ins-unidad'); if(un&&!un.value) un.value=opt.getAttribute('data-unidad')||'';
+    const st=row.querySelector('.soc-ins-stock'); if(st) st.checked=true; } }
 function socCargaCampoChange(){
   const dt=state._socCarga; if(!dt) return;
   const linkId=document.getElementById('soc-cg-campo')?.value;
   const c=(dt.campos||[]).find(x=>x.linkId===linkId); if(!c) return;
   const dest=document.getElementById('soc-cg-dest'); if(dest) dest.innerHTML=`Se cargará en: <b>${esc(c.empresa||'')}</b>${c.esExterno?' (campo externo)':''} · campaña ${dt.ciclo?('del ciclo '+esc(dt.ciclo)):'de la sociedad'}`;
-  // productos de esa empresa
-  const prods=(dt.productosPorEmpresa||{})[c.companyId]||[];
-  const psel=document.getElementById('soc-cg-prod'); if(psel) psel.innerHTML=`<option value="">— Sin producto (solo costo) —</option>`+prods.map(p=>`<option value="${esc(p.id)}" data-unidad="${esc(p.unidad||'')}" data-nombre="${esc(p.nombre)}">${esc(p.nombre)}${p.unidad?(' ('+esc(p.unidad)+')'):''}</option>`).join('');
-  // empleados de esa empresa
+  // empleados de esa empresa (responsable de la labor)
   const emps=(dt.empleadosPorEmpresa||{})[c.companyId]||[];
   const esel=document.getElementById('soc-cg-emp'); if(esel) esel.innerHTML=`<option value="">—</option>`+emps.map(e=>`<option value="${esc(e.id)}">${esc(e.nombre)}</option>`).join('');
-}
-function socCargaProdChange(){
-  const sel=document.getElementById('soc-cg-prod'); const opt=sel?.selectedOptions?.[0]; if(!opt) return;
-  if(opt.value){ const it=document.getElementById('soc-cg-item'); if(it&&!it.value) it.value=opt.getAttribute('data-nombre')||'';
-    const un=document.getElementById('soc-cg-unidad'); if(un&&!un.value) un.value=opt.getAttribute('data-unidad')||'';
-    const st=document.getElementById('soc-cg-stock'); if(st) st.checked=true; }
+  // refrescar los productos de cada fila de insumo (mantiene lo elegido si sigue existiendo)
+  document.querySelectorAll('#soc-ins-rows .soc-ins-prod').forEach(sel=>{ const cur=sel.value; sel.innerHTML=_socProdOpts(cur); });
 }
 async function socCargaSave(id){
   const linkId=document.getElementById('soc-cg-campo')?.value; if(!linkId) return toast('Elegí un campo','warn');
-  const tipo=state._socCargaTipo||'insumo';
   const fecha=document.getElementById('soc-cg-fecha')?.value||null;
   const ha=Number(document.getElementById('soc-cg-ha')?.value||0)||null;
   const obs=document.getElementById('soc-cg-obs')?.value.trim()||null;
-  const aporteSocioId=document.getElementById('soc-cg-socio')?.value||null;
-  let body;
-  if(tipo==='insumo'){
-    const item=(document.getElementById('soc-cg-item')?.value||'').trim();
-    const productoId=document.getElementById('soc-cg-prod')?.value||null;
-    if(!item && !productoId) return toast('Poné el insumo (nombre o producto)','warn');
-    body={ linkId, tipo:'insumo', item:item||(document.getElementById('soc-cg-prod')?.selectedOptions?.[0]?.getAttribute('data-nombre'))||'Insumo',
-      fecha, hectareasAplicadas:ha, productoId, subtipo:document.getElementById('soc-cg-unidad')?.value.trim()||null,
-      unidadHa:Number(document.getElementById('soc-cg-unidadha')?.value||0)||null, precioUnit:Number(document.getElementById('soc-cg-precio')?.value||0)||null,
-      monedaCosto:document.getElementById('soc-cg-moneda-ins')?.value||'USD',
-      descontarStock:!!document.getElementById('soc-cg-stock')?.checked, aporteSocioId, observaciones:obs };
-  } else {
-    const labtipo=(document.getElementById('soc-cg-labtipo')?.value||'').trim(); if(!labtipo) return toast('Poné el tipo de labor','warn');
-    body={ linkId, tipo:'labor', item:labtipo, fecha, hectareasAplicadas:ha,
-      costoHa:Number(document.getElementById('soc-cg-costoha')?.value||0)||null, monedaCosto:document.getElementById('soc-cg-moneda')?.value||'USD',
-      empleadoId:document.getElementById('soc-cg-emp')?.value||null, aporteSocioId, observaciones:obs };
+  const cargas=[];
+  // Labor (opcional): solo si pusieron el tipo de labor.
+  const labtipo=(document.getElementById('soc-cg-labtipo')?.value||'').trim();
+  if(labtipo){
+    cargas.push({ linkId, tipo:'labor', item:labtipo, fecha, hectareasAplicadas:ha,
+      costoHa:Number(document.getElementById('soc-cg-costoha')?.value||0)||null,
+      monedaCosto:document.getElementById('soc-cg-moneda')?.value||'USD',
+      empleadoId:document.getElementById('soc-cg-emp')?.value||null,
+      aporteSocioId:document.getElementById('soc-cg-lab-socio')?.value||null, observaciones:obs });
   }
-  try{ const r=await api('/api/sociedades/'+id+'/carga',{method:'POST',body:JSON.stringify(body)});
-    toast(tipo==='insumo'?('Insumo cargado'+(r.data?.descontoStock?' (stock descontado)':'')):'Labor cargada','success');
+  // Insumos (varios): cada fila con su propio socio aportante.
+  document.querySelectorAll('#soc-ins-rows .soc-ins-row').forEach(row=>{
+    const productoId=row.querySelector('.soc-ins-prod')?.value||null;
+    const item=(row.querySelector('.soc-ins-item')?.value||'').trim();
+    const prodNombre=row.querySelector('.soc-ins-prod')?.selectedOptions?.[0]?.getAttribute('data-nombre')||'';
+    if(!productoId && !item) return; // fila vacía: se saltea
+    cargas.push({ linkId, tipo:'insumo', item:item||prodNombre||'Insumo', fecha, hectareasAplicadas:ha,
+      productoId, subtipo:(row.querySelector('.soc-ins-unidad')?.value||'').trim()||null,
+      unidadHa:Number(row.querySelector('.soc-ins-unidadha')?.value||0)||null,
+      precioUnit:Number(row.querySelector('.soc-ins-precio')?.value||0)||null,
+      monedaCosto:row.querySelector('.soc-ins-moneda')?.value||'USD',
+      descontarStock:!!row.querySelector('.soc-ins-stock')?.checked,
+      aporteSocioId:row.querySelector('.soc-ins-socio')?.value||null, observaciones:obs });
+  });
+  if(!cargas.length) return toast('Cargá al menos una labor o un insumo','warn');
+  let ok=0, fail=0, lastErr='';
+  for(const b of cargas){
+    try{ await api('/api/sociedades/'+id+'/carga',{method:'POST',body:JSON.stringify(b)}); ok++; }
+    catch(e){ fail++; lastErr=e.message; }
+  }
+  if(ok){ toast(`Cargado: ${ok} ítem(s)`+(fail?` · ${fail} con error`:''), fail?'warn':'success');
     closeModal();
     if(state._socDetalleLink) socCampoDetalle(id, state._socDetalleLink); else socTablero(id);
-  }catch(e){ toast(e.message,'error'); }
+  } else { toast('No se pudo cargar: '+(lastErr||''),'error'); }
 }
 
 // ---- Detalle por campo: ver / editar / eliminar lo cargado ----
