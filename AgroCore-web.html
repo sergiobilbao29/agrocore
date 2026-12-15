@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
+      titulo:'🏭 v2.499.38 — Molienda: el desperdicio ahora sí se contabiliza en el stock',
+      desc:'En el <b>Parte de producción</b> de Molienda / Fábrica, el <b>desperdicio</b> (la salida marcada como "Merma") <b>no ingresaba al stock</b>, así que no quedaba registrado por ningún lado. Ahora el desperdicio <b>sí ingresa al stock</b> como un producto más, para que puedas ver cuánto desperdicio se generó — pero <b>sin costo</b>: no se le reparte el costo del lote (ese se sigue repartiendo solo entre expeller, aceite y demás coproductos reales). <i>Para que se contabilice, el desperdicio tiene que estar cargado como un artículo (ej. “Desperdicio”) en la fila de salida, con sus kilos y tildado “Merma”. Las moliendas viejas no cambian; aplica a las que cargues de ahora en más.</i>' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'👤 v2.499.37 — Cargar labores: cada uno se asigna a sí mismo; asignar a otros es un permiso aparte',
       desc:'Para cargar labores ya <b>no hace falta</b> dar acceso a <b>Empleados</b> (que tiene datos sensibles como sueldos). Ahora quien carga una labor puede elegirse <b>a sí mismo</b> como responsable (según el empleado vinculado a su usuario), sin ver el resto del personal. Para que un rol pueda asignar <b>a otros empleados</b> en las labores, hay un permiso nuevo y específico: <b>Roles y permisos → Opciones avanzadas → “Asignar otros empleados en labores”</b> (este permiso solo muestra nombres para la labor, <b>no</b> abre la pantalla de Empleados). <i>Tip: para que a cada usuario le aparezca su propia persona, vinculá su usuario con su empleado en el alta del usuario.</i>' },
@@ -34496,7 +34499,7 @@ function molSalRow(pre){ pre=pre||{};
     <td class="text-right text-slate-400 text-xs" title="Estimado según la fórmula (kg procesados × rendimiento)"><span data-sl="est" data-rend="${pre.rend!=null?pre.rend:''}">—</span></td>
     <td><input type="number" step="0.01" class="input text-sm text-right" data-sl="kg" style="width:100px" placeholder="kg real" value="${pre.kg!=null?pre.kg:''}" oninput="molParteCalc()"/></td>
     <td><select class="input text-sm" data-sl="dep" style="width:130px">${_molDepOpts(pre.depositoId)}</select></td>
-    <td class="text-center"><input type="checkbox" data-sl="merma" ${pre.esMerma?'checked':''} onchange="molParteCalc()" title="Es merma/desperdicio (no ingresa stock ni lleva costo)"/></td>
+    <td class="text-center"><input type="checkbox" data-sl="merma" ${pre.esMerma?'checked':''} onchange="molParteCalc()" title="Es desperdicio/merma: ingresa al stock como desperdicio pero SIN costo (no se le reparte el costo del lote)"/></td>
     <td class="text-center"><button class="btn btn-ghost btn-xs text-red-600" onclick="this.closest('tr').remove();molParteCalc()">✕</button></td></tr>`;
 }
 function molMpPickCosto(sel){ const tr=sel.closest('tr'); const cu=tr.querySelector('[data-mp="cu"]'); if(cu&&!cu.value){ const c=_molProdCosto(sel.value); if(c) cu.value=c; } }
@@ -34636,7 +34639,7 @@ function molParteForm() {
         <div class="flex items-center justify-between mb-1"><label class="label !mb-0">🏭 Productos obtenidos (kg reales)</label><button class="btn btn-ghost btn-xs" onclick="molAddSal()">+ Producto</button></div>
         <table class="table w-full text-sm"><thead><tr><th>Producto</th><th class="text-right">Estimado</th><th class="text-right">Kg real</th><th>Depósito destino</th><th class="text-center">Merma</th><th></th></tr></thead>
           <tbody id="mol-sal-body"></tbody></table>
-        <div class="text-[11px] text-slate-400 mt-1"><b>Estimado</b> = kg procesados × rendimiento de la fórmula (referencia); el <b>Kg real</b> lo cargás a mano con lo que salió. Marcá "Merma" en desperdicio: no ingresa stock ni lleva costo. El costo del lote se reparte entre los productos no-merma según sus kg.</div>
+        <div class="text-[11px] text-slate-400 mt-1"><b>Estimado</b> = kg procesados × rendimiento de la fórmula (referencia); el <b>Kg real</b> lo cargás a mano con lo que salió. Marcá "Merma" en el desperdicio: ingresa al stock como desperdicio pero SIN costo (no se le reparte el costo del lote). El costo del lote se reparte entre los productos no-merma según sus kg.</div>
       </div>
 
       ${optCC?`<div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">${optCC}</div>`:''}

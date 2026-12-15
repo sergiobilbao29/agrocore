@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.37';
+const AGROCORE_VERSION = '2.499.38';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -12887,15 +12887,19 @@ app.post('/api/partes-molienda', requireCompany, requirePermission('stock:create
             depositoId: e.depositoId || null, referencia: ref, observaciones: 'Molienda: ' + f.nombre + ' (materia prima)', userId: req.user?.id || null,
           } });
         }
-        // Ingreso de cada producto obtenido que NO es merma (expeller, aceite, etc.)
+        // Ingreso de cada producto obtenido (expeller, aceite, etc.). El desperdicio/merma
+        // TAMBIÉN ingresa al stock (para poder contabilizarlo como desperdicio), pero SIN
+        // costo: no se le reparte el costo del lote (precio/total quedan en 0).
         for (const r of resultados) {
-          if (r.esMerma || r.kg <= 0) continue;
+          if (r.kg <= 0) continue;
           await tx.movimiento.create({ data: {
             companyId: req.companyId, productoId: r.productoId, fecha: fecha2, tipo: 'ingreso', motivo: 'molienda',
             cantidad: r.kg, precio: r.costoKg || null, total: r.costoTotal || null,
-            depositoId: r.depositoDestinoId || null, referencia: ref, observaciones: 'Molienda ' + f.nombre, userId: req.user?.id || null,
+            depositoId: r.depositoDestinoId || null, referencia: ref,
+            observaciones: 'Molienda ' + f.nombre + (r.esMerma ? ' (desperdicio)' : ''), userId: req.user?.id || null,
           } });
-          try { await tx.producto.update({ where: { id: r.productoId }, data: { costoFabricacionKg: r.costoKg } }); } catch (_) {}
+          // El costo de fabricación por kg se guarda solo en los coproductos reales (no en el desperdicio).
+          if (!r.esMerma) { try { await tx.producto.update({ where: { id: r.productoId }, data: { costoFabricacionKg: r.costoKg } }); } catch (_) {} }
         }
         // Egreso de GASOIL (costo indirecto en litros con artículo + depósito): descuenta
         // del stock de la cisterna, valorizado al precio cargado (última compra).
