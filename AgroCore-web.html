@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'🔁 v2.499.42 — Cuenta de canje: detalle por ticket para ver de dónde salen los números',
+      desc:'En la ficha del contacto, la <b>Cuenta de canje</b> ahora tiene un desplegable <b>"Ver detalle por ticket"</b> que muestra, ticket por ticket, cuánto <b>grano entregó</b>, con qué <b>% de canje</b>, cuánto <b>le corresponde</b> y cuánto <b>retiró</b>, con los totales abajo. Sirve para auditar el cálculo: "Le corresponde" = grano entregado × % de canje de cada ticket; "Retiró" = los kg del producto que se llevó. Si algún número no cierra, casi siempre es porque un ticket quedó con un <b>% de canje distinto</b> al del acuerdo — ahí lo ves y lo corregís editando ese ticket.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'🤝 v2.499.41 — Sociedades: cargar la labor con todos sus insumos de una vez (y socio por ítem)',
       desc:'En <b>Sociedades / UTE</b>, el cargador "Cargar labor e insumos" ahora funciona como en las campañas: en una sola pantalla cargás la <b>labor</b> (ej. una pulverización) y <b>todos los líquidos/insumos</b> que se usaron, con el botón <b>"+ Agregar insumo"</b> — ya no hay que cargarlos uno por uno. Además, <b>cada ítem puede tener su propio "socio que lo aportó"</b> (la labor la puede aportar un socio y cada líquido otro), así la liquidación de cada socio da lo que realmente puso. Todo se carga en el campo, fecha y hectáreas que elegís arriba.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
@@ -23289,6 +23292,20 @@ async function fichaComercialVer(){
         <div><div class="text-[11px] text-slate-500">${saldoExp>=0?'Por retirar':'Retiró de más'}</div><div class="font-bold ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(Math.abs(saldoExp))}</div></div>
       </div>
       <div class="text-[11px] text-slate-400 mt-2">${saldoExp>=0?`Le quedan <b>${_kg(saldoExp)}</b> de ${esc(prodNom)} por retirar.`:`Retiró <b>${_kg(Math.abs(saldoExp))}</b> de ${esc(prodNom)} de más (debe compensar con grano).`}</div>
+      <details class="mt-2">
+        <summary class="text-[11px] text-violet-700 cursor-pointer">Ver detalle por ticket (cómo se arma el cálculo)</summary>
+        <div class="overflow-x-auto mt-1"><table class="table w-full text-[11px]"><thead><tr>
+          <th>Fecha</th><th>N°</th><th class="text-right">Grano entregado</th><th class="text-right">%</th><th class="text-right">Le corresponde</th><th class="text-right">Retiró</th></tr></thead>
+          <tbody>${_cj.slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(t=>{
+            const entr=Number(t.kgNetoFinal)||0; const pc=Number(t.canjePorc)||0; const corr=entr*pc/100; const ret=Number(t.canjeKg)||0;
+            return `<tr><td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${esc(t.nroTicket||'—')}</td>
+              <td class="text-right">${entr?_kg(entr):'—'}</td><td class="text-right">${pc?pc+'%':'—'}</td>
+              <td class="text-right text-violet-700">${corr?_kg(corr):'—'}</td><td class="text-right text-blue-700">${ret?_kg(ret):'—'}</td></tr>`;
+          }).join('')}</tbody>
+          <tfoot><tr class="font-semibold border-t"><td colspan="2">Totales</td><td class="text-right">${_kg(entregadoGrano)}</td><td></td><td class="text-right text-violet-700">${_kg(correspExp)}</td><td class="text-right text-blue-700">${_kg(retiradoExp)}</td></tr></tfoot>
+        </table></div>
+        <div class="text-[10px] text-slate-400 mt-1">"Le corresponde" = grano entregado × % de canje de cada ticket. "Retiró" = kg del producto que se llevó (campo "retira" del ticket de canje). Si el % no es el de tu acuerdo, editá el ticket y corregilo.</div>
+      </details>
     </div>`;
   }
   const ticketsBox = _tks.length ? `<div class="kpi mb-3">
