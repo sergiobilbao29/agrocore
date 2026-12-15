@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.42';
+const AGROCORE_VERSION = '2.499.43';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24855,6 +24855,62 @@ app.post('/api/resumenes-tarjeta/:id/deshacer-pago', requireCompany, requirePerm
   } catch (e) { next(e); }
 });
 
+// Pagar un GASTO/VENCIMIENTO de tarjeta cargado a mano (sin resumen importado): genera el
+// egreso real (banco/caja), baja el saldo gastado de la tarjeta (reintegro en su "caja") y
+// marca ese vencimiento como pagado para que salga de la Agenda. Es el equivalente a pagar
+// una cuota de crédito, pero para la tarjeta.
+app.post('/api/tarjetas/gasto/:id/pagar', requireCompany, requirePermission('finanzas:create'), async (req, res, next) => {
+  try {
+    const g = await prisma.efectivo.findFirst({ where: { id: req.params.id, companyId: req.companyId, tipo: 'egreso' } });
+    if (!g) return res.status(404).json({ ok: false, error: 'Gasto de tarjeta no encontrado' });
+    if (g.vencimientoPagadoEn) return res.status(400).json({ ok: false, error: 'Este vencimiento ya figura pagado. Deshacé el pago primero si querés rehacerlo.' });
+    const metodo = String(req.body?.metodo || 'transferencia');
+    const moneda = (g.moneda === 'USD') ? 'USD' : 'ARS';
+    const importe = Number(req.body?.importe || 0);
+    if (!importe || importe <= 0) return res.status(400).json({ ok: false, error: 'Falta el importe a pagar.' });
+    const fecha = req.body?.fecha ? new Date(req.body.fecha) : new Date();
+    const caja = req.body?.caja ? String(req.body.caja) : null;
+    const bancoCuentaId = req.body?.bancoCuentaId ? String(req.body.bancoCuentaId) : null;
+    const tjNombre = (g.caja || 'Tarjeta').trim();
+    const vtoTxt = g.vencimiento ? ' (vto ' + new Date(g.vencimiento).toLocaleDateString('es-AR') + ')' : '';
+    const concepto = `Pago tarjeta ${tjNombre}${vtoTxt}`;
+    const out = await prisma.$transaction(async (tx) => {
+      let movEfectivoId = null, movBancoId = null;
+      // Egreso real (sale la plata de la cuenta/caja elegida).
+      if (metodo === 'efectivo') {
+        if (!caja) throw new Error('Elegí la caja de efectivo.');
+        const ef = await tx.efectivo.create({ data: { companyId: req.companyId, fecha, tipo: 'egreso', concepto, monto: importe, moneda, caja, clasificacion: 'empresa', referencia: 'TJGPAGO-' + g.id } });
+        movEfectivoId = ef.id;
+      } else if (metodo === 'transferencia' || metodo === 'debito') {
+        if (!bancoCuentaId) throw new Error('Elegí la cuenta bancaria.');
+        const cuenta = await tx.bancoCuenta.findFirst({ where: { id: bancoCuentaId, companyId: req.companyId } });
+        if (!cuenta) throw new Error('Cuenta bancaria no encontrada.');
+        const bm = await tx.bancoMovimiento.create({ data: { companyId: cuenta.companyId, cuentaId: bancoCuentaId, fecha, tipo: metodo === 'transferencia' ? 'transferencia_out' : 'debito', concepto, monto: importe, contraparte: tjNombre, referencia: 'TJGPAGO-' + g.id, userId: req.user?.id || null } });
+        movBancoId = bm.id;
+      } else { throw new Error('Método de pago no válido.'); }
+      // Reintegro en la "caja" de la tarjeta: baja el saldo gastado.
+      await tx.efectivo.create({ data: { companyId: req.companyId, fecha, tipo: 'ingreso', concepto: 'Pago de tarjeta', monto: importe, moneda, caja: tjNombre, clasificacion: 'empresa', referencia: 'TJG-' + g.id, observaciones: 'Pago del vencimiento de la tarjeta' } });
+      // Marca el vencimiento como pagado (sale de la Agenda).
+      const upd = await tx.efectivo.update({ where: { id: g.id }, data: { vencimientoPagadoEn: fecha } });
+      return { movEfectivoId, movBancoId, gasto: upd };
+    });
+    res.json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
+// Deshacer el pago de un vencimiento de tarjeta (borra los movimientos y vuelve a pendiente).
+app.post('/api/tarjetas/gasto/:id/deshacer-pago', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
+  try {
+    const g = await prisma.efectivo.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!g) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    await prisma.$transaction(async (tx) => {
+      await tx.efectivo.deleteMany({ where: { companyId: req.companyId, referencia: { in: ['TJGPAGO-' + g.id, 'TJG-' + g.id] } } });
+      await tx.bancoMovimiento.deleteMany({ where: { companyId: req.companyId, referencia: 'TJGPAGO-' + g.id } });
+      await tx.efectivo.update({ where: { id: g.id }, data: { vencimientoPagadoEn: null } });
+    });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 // Paso 1: subir el resumen (PDF, Excel o CSV) y obtener la vista previa (no crea nada).
 app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermission('finanzas:create'), async (req, res, next) => {
   try {
@@ -31352,7 +31408,7 @@ async function _construirRecordatoriosAuto(companyId, opts = {}) {
 
   // O) Gastos de tarjeta de crédito con fecha de vencimiento de pago
   const gastosTarjeta = await prisma.efectivo.findMany({
-    where: { companyId, tipo: 'egreso', vencimiento: { not: null, lte: limiteFuturo } },
+    where: { companyId, tipo: 'egreso', vencimiento: { not: null, lte: limiteFuturo }, vencimientoPagadoEn: null },
     orderBy: { vencimiento: 'asc' },
   });
   for (const g of gastosTarjeta) {

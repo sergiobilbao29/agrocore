@@ -1317,6 +1317,7 @@ model Efectivo {
   observaciones String?
   // --- Gasto de tarjeta de crédito (ficha enriquecida; caja = nombre de la tarjeta) ---
   vencimiento   DateTime?  // fecha de vencimiento del pago de la tarjeta (va a la Agenda)
+  vencimientoPagadoEn DateTime? // v2.499.43: cuando se pagó ese vencimiento de tarjeta (sale de la Agenda)
   interes       Float?     // intereses $ del gasto de tarjeta
   articuloTipo  String?    // qué se pagó: categoria | producto | cuota | libre
   articuloRefId String?    // id del artículo vinculado (categoría de gasto / producto / cuota de crédito)

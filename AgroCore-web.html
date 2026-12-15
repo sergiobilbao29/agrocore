@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'💳 v2.499.43 — Pagar el vencimiento de la tarjeta en un paso (como las cuotas de crédito)',
+      desc:'En la tarjeta de crédito, cada <b>vencimiento</b> que cargás a mano ahora tiene un botón <b>"💵 Pagar"</b>: elegís <b>cómo lo pagás</b> (transferencia/débito con una cuenta bancaria, o efectivo con una caja), la fecha y el importe, y en un solo paso se hace todo — <b>sale la plata de la cuenta/caja</b> elegida, <b>baja el saldo gastado</b> de la tarjeta y el <b>vencimiento queda marcado como pagado y sale de la Agenda</b>. Igual que cuando marcás pagada una cuota de un crédito bancario. Si te equivocás, el botón <b>↩️</b> deshace el pago. <i>Antes, si pagabas la tarjeta desde Movimientos diarios, te descontaba del banco pero la tarjeta seguía figurando impaga; ahora queda todo conciliado. TRAE MIGRACIÓN.</i>' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'🔁 v2.499.42 — Cuenta de canje: detalle por ticket para ver de dónde salen los números',
       desc:'En la ficha del contacto, la <b>Cuenta de canje</b> ahora tiene un desplegable <b>"Ver detalle por ticket"</b> que muestra, ticket por ticket, cuánto <b>grano entregó</b>, con qué <b>% de canje</b>, cuánto <b>le corresponde</b> y cuánto <b>retiró</b>, con los totales abajo. Sirve para auditar el cálculo: "Le corresponde" = grano entregado × % de canje de cada ticket; "Retiró" = los kg del producto que se llevó. Si algún número no cierra, casi siempre es porque un ticket quedó con un <b>% de canje distinto</b> al del acuerdo — ahí lo ves y lo corregís editando ese ticket.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
@@ -47280,9 +47283,11 @@ function tarjetaMovRender() {
               <td><b>${esc(m.concepto||'—')}</b>${artBadge?`<div class="mt-0.5">${artBadge}</div>`:''}${obs?`<div class="text-[11px] text-slate-500">${esc(obs)}</div>`:''}</td>
               <td class="text-right font-semibold ${esPago?'text-green-700':'text-red-700'}">${esPago?'−':'+'} ${fmtMon(m.moneda||'ARS', m.monto)}</td>
               <td class="text-right text-xs ${m.interes?'text-amber-700':'text-slate-400'}">${m.interes?fmtMon('ARS', m.interes):'—'}</td>
-              <td class="whitespace-nowrap text-xs ${vencido?'text-rose-700 font-semibold':'text-slate-600'}">${m.vencimiento?(vencido?'⏰ ':'')+fmtDate(m.vencimiento):'—'}</td>
+              <td class="whitespace-nowrap text-xs ${m.vencimientoPagadoEn?'text-emerald-700':(vencido?'text-rose-700 font-semibold':'text-slate-600')}">${m.vencimiento?(m.vencimientoPagadoEn?'✓ pagado':((vencido?'⏰ ':'')+fmtDate(m.vencimiento))):'—'}</td>
               <td class="text-right text-xs">${fmtMon(m.moneda||'ARS', m._acum)}</td>
               <td class="text-right whitespace-nowrap">
+                ${(can('finanzas:create')&&!esPago&&m.vencimiento&&!m.vencimientoPagadoEn)?`<button class="btn btn-ghost text-xs text-emerald-700" title="Pagar este vencimiento: sale la plata de la cuenta/caja que elijas y baja el saldo de la tarjeta" onclick='tarjetaGastoPagar(${JSON.stringify(m.id)},${JSON.stringify(state._tjCardId)})'>💵 Pagar</button>`:''}
+                ${(can('finanzas:update')&&m.vencimientoPagadoEn)?`<button class="btn btn-ghost text-xs" title="Deshacer el pago de este vencimiento" onclick='tarjetaGastoDeshacerPago(${JSON.stringify(m.id)},${JSON.stringify(state._tjCardId)})'>↩️</button>`:''}
                 ${(can('finanzas:update')&&esGastoTj)?`<button class="btn btn-ghost text-xs" title="Editar gasto" onclick='tarjetaGastoForm(${JSON.stringify(state._tjCardId)},${JSON.stringify(m.id)})'>✏️</button>`:''}
                 ${can('finanzas:delete')?`<button class="btn btn-ghost text-xs text-red-600" title="Eliminar movimiento" onclick='tarjetaMovDel(${JSON.stringify(m.id)})'>🗑️</button>`:''}
               </td>
@@ -47734,6 +47739,67 @@ async function tarjetaResumenPagarConfirm(resumenId, cardId) {
     delete state.cache.bancoMovs;
     toast('Pago del resumen registrado','success'); closeModal(); tarjetaVerMovs(cardId);
   } catch (e) { toast(e.message,'error'); }
+}
+// --- Pagar un vencimiento de tarjeta cargado a mano (sin resumen importado) ---
+async function tarjetaGastoPagar(gastoId, cardId) {
+  const g = (state._tjMovsAll||[]).find(x => x.id === gastoId);
+  if (!g) return toast('Movimiento no encontrado','error');
+  const moneda = (g.moneda === 'USD') ? 'USD' : 'ARS';
+  const totalSug = (Number(g.monto||0) + (moneda==='ARS' ? Number(g.interes||0) : 0));
+  let lista = [];
+  try { lista = (state.cache.bancoCuentas||[]); if (!lista.length) lista = (await api('/api/banco-cuentas')).data || []; state.cache.bancoCuentas = lista; } catch {}
+  const cuentas = (lista||[]).filter(c=>c.activo!==false && (c.moneda||'ARS')===moneda);
+  const hoy = new Date().toISOString().slice(0,10);
+  openModal({
+    title: '💵 Pagar vencimiento de tarjeta', size:'max-w-lg',
+    body: `
+      <div class="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2 mb-3">${esc(g.concepto||'Gasto de tarjeta')}${g.vencimiento?` · vence ${fmtDate(g.vencimiento)}`:''} · <b>${fmtMon(moneda, totalSug)}</b></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="col-span-2"><label class="label">Medio de pago *</label>
+          <select id="tjg-metodo" class="input" onchange="tarjetaGastoPagoMedio()">
+            <option value="transferencia">🏦 Transferencia bancaria</option>
+            <option value="debito">🏦 Débito en cuenta</option>
+            <option value="efectivo">💵 Efectivo (caja)</option>
+          </select>
+        </div>
+        <div class="col-span-2" id="tjg-banco-wrap"><label class="label">Cuenta bancaria (${moneda}) *</label>
+          <select id="tjg-banco" class="input">${cuentas.map(c=>`<option value="${c.id}">${c.esBilleteraVirtual?'📲':'🏛️'} ${esc(c.nombre||c.banco)}${c.alias?' · '+esc(c.alias):''}</option>`).join('')||'<option value="">— Sin cuentas en '+moneda+' —</option>'}</select>
+        </div>
+        <div class="col-span-2 hidden" id="tjg-caja-wrap"><label class="label">Caja de efectivo *</label>${catSelect('tjg-caja','Caja','',{placeholder:'— Elegir caja —'})}</div>
+        <div><label class="label">Fecha *</label><input id="tjg-fecha" type="date" class="input" value="${hoy}"/></div>
+        <div><label class="label">Importe (${moneda}) *</label><input id="tjg-importe" type="number" step="0.01" class="input" value="${totalSug||''}"/></div>
+      </div>
+      <div class="text-[11px] text-slate-500 mt-3">Sale la plata de la cuenta/caja elegida y baja el <b>saldo gastado</b> de la tarjeta. El vencimiento queda marcado como pagado y sale de la Agenda.</div>`,
+    footer: `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+             <button class="btn btn-primary" onclick='tarjetaGastoPagarConfirm(${JSON.stringify(gastoId)},${JSON.stringify(cardId)})'>💾 Registrar pago</button>`
+  });
+  tarjetaGastoPagoMedio();
+}
+function tarjetaGastoPagoMedio() {
+  const m = document.getElementById('tjg-metodo')?.value;
+  const bw = document.getElementById('tjg-banco-wrap'), cw = document.getElementById('tjg-caja-wrap');
+  const esEf = m === 'efectivo';
+  if (bw) bw.classList.toggle('hidden', esEf);
+  if (cw) cw.classList.toggle('hidden', !esEf);
+}
+async function tarjetaGastoPagarConfirm(gastoId, cardId) {
+  const metodo = document.getElementById('tjg-metodo')?.value || 'transferencia';
+  const importe = Number(document.getElementById('tjg-importe')?.value||0);
+  const fecha = document.getElementById('tjg-fecha')?.value;
+  if (!importe || importe<=0) return toast('Poné el importe','warn');
+  const body = { metodo, importe, fecha: fecha?new Date(fecha+'T12:00:00').toISOString():undefined };
+  if (metodo === 'efectivo') { body.caja = document.getElementById('tjg-caja')?.value || null; if (!body.caja) return toast('Elegí la caja','warn'); }
+  else { body.bancoCuentaId = document.getElementById('tjg-banco')?.value || null; if (!body.bancoCuentaId) return toast('Elegí la cuenta bancaria','warn'); }
+  try {
+    await api('/api/tarjetas/gasto/'+gastoId+'/pagar', { method:'POST', body: JSON.stringify(body) });
+    delete state.cache.bancoMovs;
+    toast('Pago de la tarjeta registrado','success'); closeModal(); tarjetaVerMovs(cardId);
+  } catch (e) { toast(e.message,'error'); }
+}
+async function tarjetaGastoDeshacerPago(gastoId, cardId) {
+  if (!confirm('¿Deshacer el pago de este vencimiento? Se borran los movimientos generados y vuelve a pendiente.')) return;
+  try { await api('/api/tarjetas/gasto/'+gastoId+'/deshacer-pago', { method:'POST', body:'{}' }); delete state.cache.bancoMovs; toast('Pago deshecho','success'); tarjetaVerMovs(cardId); }
+  catch (e) { toast(e.message,'error'); }
 }
 async function tarjetaResumenDeshacer(resumenId, cardId) {
   if (!confirm('¿Deshacer el pago de este resumen? Se borran los movimientos generados y vuelve a pendiente.')) return;
