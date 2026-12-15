@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.38';
+const AGROCORE_VERSION = '2.499.39';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -12701,7 +12701,8 @@ app.post('/api/formulas-molienda', requireCompany, requirePermission('stock:crea
       items: { create: items.map((i, idx) => ({
         companyId: req.companyId, productoId: i.productoId, rendimientoPct: Number(i.rendimientoPct),
         coefCosto: i.coefCosto != null && i.coefCosto !== '' ? Number(i.coefCosto) : null,
-        depositoDestinoId: i.depositoDestinoId || null, esMerma: !!i.esMerma, esEntrada: !!i.esEntrada, orden: idx,
+        depositoDestinoId: i.depositoDestinoId || null, esMerma: !!i.esMerma, esEntrada: !!i.esEntrada,
+        baseCalculoProductoId: (i.esEntrada && i.baseCalculoProductoId) ? String(i.baseCalculoProductoId) : null, orden: idx,
       })) },
     }, include: { items: true } });
     res.status(201).json({ ok: true, data: f });
@@ -12726,7 +12727,8 @@ app.put('/api/formulas-molienda/:id', requireCompany, requirePermission('stock:u
           await tx.formulaMoliendaItem.create({ data: {
             companyId: req.companyId, formulaId: f.id, productoId: i.productoId, rendimientoPct: Number(i.rendimientoPct),
             coefCosto: i.coefCosto != null && i.coefCosto !== '' ? Number(i.coefCosto) : null,
-            depositoDestinoId: i.depositoDestinoId || null, esMerma: !!i.esMerma, esEntrada: !!i.esEntrada, orden: idx,
+            depositoDestinoId: i.depositoDestinoId || null, esMerma: !!i.esMerma, esEntrada: !!i.esEntrada,
+            baseCalculoProductoId: (i.esEntrada && i.baseCalculoProductoId) ? String(i.baseCalculoProductoId) : null, orden: idx,
           } });
         }
       }
@@ -12789,12 +12791,16 @@ app.post('/api/partes-molienda', requireCompany, requirePermission('stock:create
             humEntrada: e.humEntrada != null ? Number(e.humEntrada) : null,
             humSalida: e.humSalida != null ? Number(e.humSalida) : null,
             secado: e.secado || null, calor: e.calor || null, velocidad: e.velocidad || null,
+            // Aditivo (ej. carbonato): se consume y descuenta stock, pero NO es materia prima
+            // que se muela, así que no cuenta como kg procesados ni suma merma de secado.
+            esAditivo: !!e.esAditivo,
             depositoId: e.depositoId || null, costoUnit: Number(e.costoUnit) || 0 };
         }).filter(e => e.productoId && e.kgEntrada > 0)
       : null;
-    // kg PROCESADOS = suma de kg de SALIDA (ya secos), que es lo que entra a la fórmula.
+    // kg PROCESADOS = suma de kg de SALIDA (ya secos) de las materias primas, que es lo que
+    // entra a la fórmula. Los aditivos (carbonato) NO cuentan como procesado.
     let kg = Number(d.kgProcesados) || 0;
-    if ((!kg || kg <= 0) && entradasIn && entradasIn.length) kg = _round2(entradasIn.reduce((a, e) => a + e.kgSalida, 0));
+    if ((!kg || kg <= 0) && entradasIn && entradasIn.length) kg = _round2(entradasIn.filter(e => !e.esAditivo).reduce((a, e) => a + e.kgSalida, 0));
     if (!d.formulaId || kg <= 0) return res.status(400).json({ ok: false, error: 'Elegí la fórmula y cargá los kilos procesados o las materias primas (mayor a 0)' });
     const f = await prisma.formulaMolienda.findFirst({ where: { id: d.formulaId, companyId: req.companyId }, include: { items: { orderBy: { orden: 'asc' } } } });
     if (!f) return res.status(404).json({ ok: false, error: 'Fórmula no encontrada' });
@@ -12867,7 +12873,7 @@ app.post('/api/partes-molienda', requireCompany, requirePermission('stock:create
       const entradasSnap = entradas.map(e => ({ productoId: e.productoId, nombre: pN[e.productoId] || '', kg: _round2(e.kg),
         kgEntrada: _round2(e.kgEntrada != null ? e.kgEntrada : e.kg), kgSalida: _round2(e.kgSalida != null ? e.kgSalida : e.kg),
         merma: _round2(e.merma || 0), humEntrada: e.humEntrada ?? null, humSalida: e.humSalida ?? null,
-        secado: e.secado || null, calor: e.calor || null, velocidad: e.velocidad || null,
+        secado: e.secado || null, calor: e.calor || null, velocidad: e.velocidad || null, esAditivo: !!e.esAditivo,
         depositoId: e.depositoId, costoUnit: e.costoUnit, costoTotal: _round2(e.kg * e.costoUnit) }));
       const parte2 = await prisma.$transaction(async (tx) => {
         const p = await tx.parteMolienda.create({ data: {

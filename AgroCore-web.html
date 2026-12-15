@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'🧪 v2.499.39 — Molienda: aditivos (ej. carbonato) como % del expeller, no de la soja',
+      desc:'Ahora un <b>aditivo</b> de la fórmula (como el <b>carbonato</b>) se puede calcular como un <b>porcentaje de un coproducto de salida</b> (ej. <b>6% del expeller</b>) en vez de un % del grano de origen. En la <b>fórmula</b> (Molienda / Fábrica → Fórmulas), en cada insumo de entrada hay una nueva opción <b>“base del %”</b>: por defecto es sobre los kg del grano, o elegís el coproducto (ej. Expeller). Al cargar el <b>Parte de producción</b>, cuando ponés los kilos de soja y los <b>kilos de expeller que salieron</b>, el carbonato se <b>calcula solo</b> (su fila aparece en celeste, sin cargar a mano) y se <b>descuenta del stock</b>; además <b>no cuenta como kg procesados</b> ni como merma de secado. <i>Para usarlo: editá la fórmula y ponele al carbonato la base “% de Expeller” con su porcentaje. TRAE MIGRACIÓN.</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
       titulo:'🏭 v2.499.38 — Molienda: el desperdicio ahora sí se contabiliza en el stock',
       desc:'En el <b>Parte de producción</b> de Molienda / Fábrica, el <b>desperdicio</b> (la salida marcada como "Merma") <b>no ingresaba al stock</b>, así que no quedaba registrado por ningún lado. Ahora el desperdicio <b>sí ingresa al stock</b> como un producto más, para que puedas ver cuánto desperdicio se generó — pero <b>sin costo</b>: no se le reparte el costo del lote (ese se sigue repartiendo solo entre expeller, aceite y demás coproductos reales). <i>Para que se contabilice, el desperdicio tiene que estar cargado como un artículo (ej. “Desperdicio”) en la fila de salida, con sus kilos y tildado “Merma”. Las moliendas viejas no cambian; aplica a las que cargues de ahora en más.</i>' },
@@ -34474,6 +34477,25 @@ function _molDepOpts(selId) {
 }
 function _molProdCosto(pid){ const p=(state.cache.productos||[]).find(x=>x.id===pid); return p? (p.ultimoCostoCompra||p.costoFabricacionKg||0):0; }
 function molMpRow(pre){ pre=pre||{};
+  // Fila de ADITIVO automático (ej. carbonato = 6% del expeller): los kg se calculan solos
+  // a partir de los kilos del coproducto base y NO se cargan a mano. Igual descuenta stock.
+  if(pre.esAditivo && pre.baseProductoId){
+    const baseN=((state.cache.productos||[]).find(p=>p.id===pre.baseProductoId)||{}).nombre||'salida';
+    return `<tr data-mpr data-mp-aditivo="1" data-mp-base="${esc(pre.baseProductoId)}" data-mp-pct="${pre.pct!=null?pre.pct:''}">
+      <td><select class="input text-sm" data-mp="prod" style="min-width:120px" onchange="molMpPickCosto(this);molParteCalc()">${_mpProdOpts(pre.productoId)}</select>
+          <div class="text-[10px] text-indigo-600 mt-0.5">⚙️ aditivo: ${pre.pct!=null?esc(String(pre.pct)):'—'}% de ${esc(baseN)}</div></td>
+      <td><input type="number" class="input text-sm text-right bg-indigo-50" data-mp="kgent" style="width:82px" value="${pre.kgEntrada!=null?pre.kgEntrada:''}" title="Se calcula solo: ${pre.pct!=null?esc(String(pre.pct)):''}% de los kg de ${esc(baseN)}" readonly/></td>
+      <td class="text-center text-slate-300 text-xs">—</td>
+      <td class="text-center text-slate-300 text-xs">—</td>
+      <td class="text-right text-slate-300 text-xs">auto</td>
+      <td class="text-center text-slate-300 text-xs">—</td>
+      <td class="text-center text-slate-300 text-xs">—</td>
+      <td class="text-center text-slate-300 text-xs">—</td>
+      <td class="text-right text-slate-300 text-xs">—</td>
+      <td><input type="number" step="0.0001" class="input text-sm text-right" data-mp="cu" style="width:82px" placeholder="$/kg" value="${pre.costoUnit!=null?pre.costoUnit:''}" oninput="molParteCalc()"/></td>
+      <td><select class="input text-sm" data-mp="dep" style="width:120px">${_molDepOpts(pre.depositoId)}</select></td>
+      <td class="text-center"><button class="btn btn-ghost btn-xs text-red-600" onclick="this.closest('tr').remove();molParteCalc()">✕</button></td></tr>`;
+  }
   return `<tr data-mpr>
     <td><select class="input text-sm" data-mp="prod" style="min-width:120px" onchange="molMpPickCosto(this);molParteCalc()">${_mpProdOpts(pre.productoId)}</select></td>
     <td><input type="number" step="0.01" class="input text-sm text-right" data-mp="kgent" style="width:82px" placeholder="kg" value="${pre.kgEntrada!=null?pre.kgEntrada:''}" oninput="molMpCalc(this)"/></td>
@@ -34508,21 +34530,37 @@ function molAddSal(){ const b=$('#mol-sal-body'); if(b) b.insertAdjacentHTML('be
 function molFormulaChange(){
   const f=(state._molFormulas||[]).find(x=>x.id===$('#mol-formula')?.value);
   const mb=$('#mol-mp-body'), sb=$('#mol-sal-body'); if(!f||!mb||!sb) return;
-  // Materias primas: origen + items de entrada
+  // Materias primas: origen + items de entrada (aditivos). Un aditivo con base de cálculo
+  // (ej. carbonato = 6% del expeller) se arma como fila automática.
   const mps=[{productoId:f.origenProductoId, costoUnit:_molProdCosto(f.origenProductoId), depositoId:null}];
-  (f.items||[]).filter(i=>i.esEntrada).forEach(i=>mps.push({productoId:i.productoId, costoUnit:_molProdCosto(i.productoId), depositoId:i.depositoDestinoId||null}));
+  (f.items||[]).filter(i=>i.esEntrada).forEach(i=>mps.push({productoId:i.productoId, costoUnit:_molProdCosto(i.productoId), depositoId:i.depositoDestinoId||null,
+    esAditivo:!!i.baseCalculoProductoId, baseProductoId:i.baseCalculoProductoId||null, pct:i.baseCalculoProductoId?Number(i.rendimientoPct):null }));
   mb.innerHTML = mps.map(m=>molMpRow(m)).join('');
   // Salidas: coproductos de la fórmula (no entradas)
   const sals=(f.items||[]).filter(i=>!i.esEntrada).map(i=>({productoId:i.productoId, esMerma:!!i.esMerma, depositoId:i.depositoDestinoId||null, rend:i.rendimientoPct}));
   sb.innerHTML = sals.map(s=>molSalRow(s)).join('');
   molParteCalc();
 }
+// Calcula y escribe los kg de cada aditivo automático (ej. carbonato = 6% del expeller),
+// leyendo del DOM los kg del coproducto base cargado en las salidas.
+function molCalcAditivos(){
+  const salRows=$$('#mol-sal-body tr[data-salr]');
+  const kgPorProd={};
+  salRows.forEach(tr=>{ const pid=tr.querySelector('[data-sl="prod"]')?.value||''; const kg=Number(tr.querySelector('[data-sl="kg"]')?.value||0);
+    if(pid&&kg>0) kgPorProd[pid]=(kgPorProd[pid]||0)+kg; });
+  $$('#mol-mp-body tr[data-mp-aditivo="1"]').forEach(tr=>{
+    const base=tr.getAttribute('data-mp-base')||''; const pct=Number(tr.getAttribute('data-mp-pct')||0);
+    const kgBase=kgPorProd[base]||0; const kg=(kgBase>0&&pct>0)?Math.round(kgBase*pct/100*100)/100:0;
+    const inp=tr.querySelector('[data-mp="kgent"]'); if(inp) inp.value = kg>0 ? kg : '';
+  });
+}
 function _molReadMp(){ return $$('#mol-mp-body tr[data-mpr]').map(tr=>{
+    const esAditivo=tr.getAttribute('data-mp-aditivo')==='1';
     const kgEntrada=Number(tr.querySelector('[data-mp="kgent"]')?.value||0);
     let kgSalida=Number(tr.querySelector('[data-mp="kgsal"]')?.value||0);
     if(!(kgSalida>0)) kgSalida=kgEntrada; // si no se carga salida, no hay merma de secado
-    return { productoId:tr.querySelector('[data-mp="prod"]')?.value||'',
-      kgEntrada, kgSalida, merma:Math.round(Math.max(0,kgEntrada-kgSalida)*100)/100,
+    return { productoId:tr.querySelector('[data-mp="prod"]')?.value||'', esAditivo,
+      kgEntrada, kgSalida, merma:esAditivo?0:Math.round(Math.max(0,kgEntrada-kgSalida)*100)/100,
       humEntrada:tr.querySelector('[data-mp="hument"]')?.value!==''?Number(tr.querySelector('[data-mp="hument"]')?.value||0):null,
       humSalida:tr.querySelector('[data-mp="humsal"]')?.value!==''?Number(tr.querySelector('[data-mp="humsal"]')?.value||0):null,
       secado:tr.querySelector('[data-mp="secado"]')?.value||null,
@@ -34534,10 +34572,13 @@ function _molReadMp(){ return $$('#mol-mp-body tr[data-mpr]').map(tr=>{
 function _molReadSal(){ return $$('#mol-sal-body tr[data-salr]').map(tr=>({ productoId:tr.querySelector('[data-sl="prod"]')?.value||'', kg:Number(tr.querySelector('[data-sl="kg"]')?.value||0), depositoId:tr.querySelector('[data-sl="dep"]')?.value||null, esMerma:!!tr.querySelector('[data-sl="merma"]')?.checked })).filter(s=>s.productoId&&s.kg>0); }
 function molParteCalc(){
   const box=$('#mol-preview'); if(!box) return;
+  // Antes de leer, recalculamos los aditivos automáticos (ej. carbonato = 6% del expeller).
+  molCalcAditivos();
   const mps=_molReadMp(), sals=_molReadSal();
   const costoProd=_molCostoProd();
-  const kgProc=mps.reduce((a,m)=>a+m.kgSalida,0);  // la fórmula se aplica sobre los kg de SALIDA (ya secos)
-  const mermaSec=mps.reduce((a,m)=>a+m.merma,0);   // merma de secado = Σ (kg entrada − kg salida)
+  // La fórmula se aplica sobre los kg de SALIDA de las materias primas (secas); los aditivos NO cuentan.
+  const kgProc=mps.filter(m=>!m.esAditivo).reduce((a,m)=>a+m.kgSalida,0);
+  const mermaSec=mps.filter(m=>!m.esAditivo).reduce((a,m)=>a+m.merma,0);   // merma de secado = Σ (kg entrada − kg salida)
   // Actualizar la columna "Estimado" de cada producto obtenido (kg procesados × rendimiento de la fórmula).
   $$('#mol-sal-body tr[data-salr]').forEach(tr=>{ const sp=tr.querySelector('[data-sl="est"]'); if(sp){ const rend=Number(sp.dataset.rend||0); sp.textContent = (rend>0 && kgProc>0) ? _molKg(Math.round(kgProc*rend/100*100)/100) : '—'; } });
   const costoMp=mps.reduce((a,m)=>a+m.kgEntrada*m.costoUnit,0);
@@ -34660,6 +34701,7 @@ function molParteForm() {
   const cib=$('#mol-ci-body'); if(cib && !cib.children.length){ [{concepto:'Luz',unidad:'kwh'},{concepto:'Gasoil secadora',unidad:'litro'},{concepto:'Personal',unidad:'peso'}].forEach(c=>molAddCi(c)); }
 }
 async function molParteSave() {
+  molCalcAditivos(); // asegura que los aditivos automáticos tengan sus kg actualizados
   const entradas=_molReadMp(), salidas=_molReadSal();
   // Merma de secado total = Σ (kg entrada − kg salida) de cada materia prima.
   const mermaSecTot = Math.round(entradas.reduce((a,m)=>a+(Number(m.merma)||0),0)*100)/100;
@@ -34865,13 +34907,19 @@ function molItemsRender() {
       <button class="col-span-1 text-red-500 text-sm" onclick="state._molEditItems.splice(${idx},1);molItemsRender();molItemsSuma()">✕</button>
     </div>`).join('') + `<div id="mf-suma" class="text-xs mt-1"></div>`;
   const boxE=$('#mf-entradas');
+  // Opciones de "base del %": kg procesados (origen) o un coproducto de salida (ej. expeller).
+  const _prodN=(id)=>((state.cache.productos||[]).find(p=>p.id===id)||{}).nombre||'';
+  const _salidas=(state._molEditItems||[]).filter(i=>!i.esEntrada && !i.esMerma && i.productoId);
+  const _baseOpts=(sel)=>`<option value="">% de kg procesados (grano)</option>`+
+    _salidas.map(s=>`<option value="${esc(s.productoId)}" ${sel===s.productoId?'selected':''}>% de ${esc(_prodN(s.productoId)||'coproducto')}</option>`).join('');
   if(boxE) boxE.innerHTML = its.map((it,idx)=> !it.esEntrada ? '' : `
-    <div class="grid grid-cols-12 gap-2 mb-2 items-center">
-      <select class="input col-span-6 text-sm" onchange="state._molEditItems[${idx}].productoId=this.value">${window._molOptAll(it.productoId)}</select>
-      <input type="number" step="0.001" class="input col-span-2 text-sm" placeholder="% kg" value="${it.rendimientoPct??''}" oninput="state._molEditItems[${idx}].rendimientoPct=this.value"/>
-      <select class="input col-span-3 text-sm" onchange="state._molEditItems[${idx}].depositoDestinoId=this.value">${window._molOptD(it.depositoDestinoId)}</select>
+    <div class="grid grid-cols-12 gap-2 mb-1 items-center">
+      <select class="input col-span-4 text-sm" onchange="state._molEditItems[${idx}].productoId=this.value">${window._molOptAll(it.productoId)}</select>
+      <select class="input col-span-3 text-sm" title="Sobre qué se calcula el %: los kg del grano procesado, o los kg de un coproducto (ej. carbonato = 6% del expeller)" onchange="state._molEditItems[${idx}].baseCalculoProductoId=this.value;molItemsRender()">${_baseOpts(it.baseCalculoProductoId||'')}</select>
+      <input type="number" step="0.001" class="input col-span-2 text-sm" placeholder="%" value="${it.rendimientoPct??''}" oninput="state._molEditItems[${idx}].rendimientoPct=this.value"/>
+      <select class="input col-span-2 text-sm" onchange="state._molEditItems[${idx}].depositoDestinoId=this.value">${window._molOptD(it.depositoDestinoId)}</select>
       <button class="col-span-1 text-red-500 text-sm" onclick="state._molEditItems.splice(${idx},1);molItemsRender()">✕</button>
-    </div>`).join('');
+    </div>`).join('') + (its.some(i=>i.esEntrada) ? `<div class="text-[11px] text-slate-500 mt-1">💡 La <b>base del %</b> define sobre qué se calcula el consumo: por defecto sobre los <b>kg del grano</b>; elegí un coproducto (ej. <b>Expeller</b>) para aditivos como el <b>carbonato</b> que se agregan al producto final (ej. 6% del expeller). Igual descuenta del stock.</div>` : '');
   molItemsSuma();
 }
 function molItemAdd(){ (state._molEditItems=state._molEditItems||[]).push({productoId:'',rendimientoPct:'',coefCosto:'',depositoDestinoId:'',esMerma:false,esEntrada:false}); molItemsRender(); }
@@ -34885,7 +34933,7 @@ async function molFormulaSave(id) {
   const items=(state._molEditItems||[]).filter(i=>i.productoId&&Number(i.rendimientoPct)>0);
   if (!nombre||!origen) return toast('Nombre y grano de origen requeridos','warn');
   if (!items.filter(i=>!i.esEntrada).length) return toast('Cargá al menos un coproducto de salida','warn');
-  const body={ nombre, origenProductoId:origen, items:items.map(i=>({ productoId:i.productoId, rendimientoPct:Number(i.rendimientoPct), coefCosto:(i.coefCosto===''||i.coefCosto==null)?null:Number(i.coefCosto), depositoDestinoId:i.depositoDestinoId||null, esMerma:!!i.esMerma, esEntrada:!!i.esEntrada })) };
+  const body={ nombre, origenProductoId:origen, items:items.map(i=>({ productoId:i.productoId, rendimientoPct:Number(i.rendimientoPct), coefCosto:(i.coefCosto===''||i.coefCosto==null)?null:Number(i.coefCosto), depositoDestinoId:i.depositoDestinoId||null, esMerma:!!i.esMerma, esEntrada:!!i.esEntrada, baseCalculoProductoId:(i.esEntrada&&i.baseCalculoProductoId)?i.baseCalculoProductoId:null })) };
   try { if (id) await api('/api/formulas-molienda/'+id,{method:'PUT',body:JSON.stringify(body)}); else await api('/api/formulas-molienda',{method:'POST',body:JSON.stringify(body)});
     toast('Fórmula guardada','success'); closeModal(); state._molFormulas=(await api('/api/formulas-molienda')).data||[]; molRender();
   } catch(e){ toast(e.message,'error'); }

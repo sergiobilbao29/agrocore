@@ -3550,6 +3550,11 @@ model FormulaMoliendaItem {
   depositoDestinoId String?  // salida: depósito donde ingresa · entrada: depósito de donde se descuenta
   esMerma           Boolean  @default(false)
   esEntrada         Boolean  @default(false) // v2.375: insumo adicional que ENTRA y se consume en la molienda (ej. aditivo), descuenta stock por % de kg procesados
+  // v2.499.39: si una ENTRADA (aditivo, ej. carbonato) tiene baseCalculoProductoId, su
+  // consumo se calcula como rendimientoPct % de los kg producidos de ESE coproducto de
+  // salida (ej. 6% del expeller), no de los kg de origen. Se descuenta del stock y NO
+  // cuenta como kg procesados. Si es null, mantiene el comportamiento viejo (% del origen).
+  baseCalculoProductoId String?
   orden             Int      @default(0)
 
   formula           FormulaMolienda @relation(fields: [formulaId], references: [id], onDelete: Cascade)
