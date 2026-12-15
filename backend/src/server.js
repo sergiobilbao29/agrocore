@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.39';
+const AGROCORE_VERSION = '2.499.40';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -5551,19 +5551,28 @@ app.get('/api/empleados-labor', requireCompany,
     const puedeTodos = !!req.user?.superAdmin
       || _permOk(req, 'rrhh:read')
       || _permOk(req, 'produccion:labor_otros_empleados:read');
-    let where;
-    if (puedeTodos) {
-      where = { companyId: req.companyId, activo: { not: false } };
-    } else {
-      const propio = req.user?.empleadoId || null;
-      where = propio ? { companyId: req.companyId, id: propio } : { companyId: req.companyId, id: '__sin_empleado__' };
+    const _soloDigitos = (s) => String(s || '').replace(/\D/g, '');
+    // CUIT/CUIL del empleado vinculado al usuario (puede estar en OTRA empresa, porque el
+    // usuario es general y los empleados son por empresa). Lo usamos para encontrar "su"
+    // empleado en CUALQUIER empresa donde exista esa misma persona (mismo CUIT).
+    let propioCuil = '';
+    if (req.user?.empleadoId) {
+      try { const ep = await prisma.empleado.findUnique({ where: { id: req.user.empleadoId }, select: { cuil: true } }); propioCuil = _soloDigitos(ep?.cuil); } catch (_) {}
     }
-    const emps = await prisma.empleado.findMany({
-      where,
-      orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }],
-      select: { id: true, nombre: true, apellido: true, tipo: true, cobraPorcentaje: true, porcentajeDefault: true, activo: true },
+    const select = { id: true, nombre: true, apellido: true, tipo: true, cobraPorcentaje: true, porcentajeDefault: true, activo: true, cuil: true };
+    let emps = await prisma.empleado.findMany({
+      where: { companyId: req.companyId, activo: { not: false } },
+      orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }], select,
     });
-    res.json({ ok: true, data: emps, puedeTodos });
+    // Id del empleado del usuario EN ESTA empresa: por id directo o por mismo CUIT.
+    const propioLocal = emps.find(e => e.id === req.user?.empleadoId)
+      || (propioCuil ? emps.find(e => _soloDigitos(e.cuil) === propioCuil) : null);
+    if (!puedeTodos) {
+      // Sin permiso para ver a todos: solo su propia persona (match por id o por CUIT).
+      emps = propioLocal ? [propioLocal] : [];
+    }
+    const data = emps.map(({ cuil, ...e }) => e); // no exponemos el CUIT en esta lista
+    res.json({ ok: true, data, puedeTodos, propioEmpleadoId: propioLocal?.id || null });
   } catch (e) { next(e); }
 });
 

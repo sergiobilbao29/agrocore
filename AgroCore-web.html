@@ -3183,6 +3183,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
+      titulo:'🪪 v2.499.40 — El usuario se vincula con su empleado por CUIT (sirve en todas las empresas)',
+      desc:'El <b>usuario</b> es general (puede estar en varias empresas) y los <b>empleados</b> son por empresa, así que un usuario vinculado al empleado de una empresa no se reconocía en las demás. Ahora el vínculo <b>usuario ↔ empleado</b> se resuelve <b>por CUIT</b>: alcanza con vincularlo una vez (en la empresa activa) y en <b>cualquier otra empresa</b> donde exista esa misma persona (mismo CUIT) se lo reconoce solo como su empleado — por ejemplo, para que al cargar una <b>labor</b> se autocomplete como responsable. En el alta del usuario la lista de empleados ahora muestra el <b>CUIT</b> al lado del nombre. <i>Para que funcione, el empleado tiene que tener cargado el CUIT en cada empresa.</i>' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'🧪 v2.499.39 — Molienda: aditivos (ej. carbonato) como % del expeller, no de la soja',
       desc:'Ahora un <b>aditivo</b> de la fórmula (como el <b>carbonato</b>) se puede calcular como un <b>porcentaje de un coproducto de salida</b> (ej. <b>6% del expeller</b>) en vez de un % del grano de origen. En la <b>fórmula</b> (Molienda / Fábrica → Fórmulas), en cada insumo de entrada hay una nueva opción <b>“base del %”</b>: por defecto es sobre los kg del grano, o elegís el coproducto (ej. Expeller). Al cargar el <b>Parte de producción</b>, cuando ponés los kilos de soja y los <b>kilos de expeller que salieron</b>, el carbonato se <b>calcula solo</b> (su fila aparece en celeste, sin cargar a mano) y se <b>descuenta del stock</b>; además <b>no cuenta como kg procesados</b> ni como merma de secado. <i>Para usarlo: editá la fórmula y ponele al carbonato la base “% de Expeller” con su porcentaje. TRAE MIGRACIÓN.</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'15/12/2026',
@@ -14845,12 +14848,12 @@ async function usuForm(id=null) {
       </div>
       <div class="mt-4 border-t pt-3">
         <div class="font-semibold text-slate-800 mb-1">👤 Persona vinculada <span class="text-[11px] text-slate-400 font-normal">(opcional)</span></div>
-        <div class="text-xs text-slate-500 mb-2">Si vinculás al usuario con un empleado y/o chofer, al cargar una <b>labor</b> o un <b>viaje</b> se sugiere su persona automáticamente. (Empleados/choferes de la empresa activa.)</div>
+        <div class="text-xs text-slate-500 mb-2">Si vinculás al usuario con un empleado y/o chofer, al cargar una <b>labor</b> o un <b>viaje</b> se sugiere su persona automáticamente. Elegís el empleado de la <b>empresa activa</b>, pero el vínculo se aplica <b>por CUIT</b>: en cualquier otra empresa donde exista esa misma persona (mismo CUIT), también se lo reconoce como su empleado.</div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="label">Empleado</label>
             <select id="f-empleado" class="input">
               <option value="">— Sin vincular —</option>
-              ${empleados.map(e=>`<option value="${esc(e.id)}" ${it.empleadoId===e.id?'selected':''}>${esc(`${e.nombre||''} ${e.apellido||''}`.trim())}${e.puesto?' · '+esc(e.puesto):''}</option>`).join('')}
+              ${empleados.map(e=>`<option value="${esc(e.id)}" ${it.empleadoId===e.id?'selected':''}>${esc(`${e.nombre||''} ${e.apellido||''}`.trim())}${e.cuil?' · '+esc(e.cuil):''}${e.puesto?' · '+esc(e.puesto):''}</option>`).join('')}
             </select>
           </div>
           <div><label class="label">Chofer</label>
@@ -32213,6 +32216,8 @@ async function laborForm(avanzada = false, campanaId = null, edit = null, servic
       api('/api/clientes').catch(()=>({data: state.cache.clientes||[]})),
     ]);
     state._laPuedeTodosEmp = (e && e.puedeTodos !== undefined) ? !!e.puedeTodos : true;
+    // Id del empleado del usuario EN ESTA empresa (match por id o por CUIT desde el backend).
+    state._laPropioEmpId = (e && e.propioEmpleadoId) ? e.propioEmpleadoId : (state.user?.empleadoId || null);
     // No se cargan labores en campañas finalizadas (salvo la ya seleccionada, al editar).
     campanas = (c.data || []).filter(x => x.estado !== 'finalizada' || x.id === campanaId);
     empleados = (e.data || []).filter(x => x.activo !== false);
@@ -32383,10 +32388,11 @@ async function laborForm(avanzada = false, campanaId = null, edit = null, servic
     } else {
       setHa();
       laAddEmp();   // arrancar con una fila de empleado
-      // Si el usuario está vinculado a un empleado, lo sugerimos en la primera fila.
-      if (state.user?.empleadoId) {
+      // Si el usuario está vinculado a un empleado (por id o por CUIT en esta empresa), lo sugerimos.
+      const _propioEmp = state._laPropioEmpId || state.user?.empleadoId;
+      if (_propioEmp) {
         const sel = document.querySelector('#la-emp-body [data-le="emp"]');
-        if (sel && [...sel.options].some(o=>o.value===state.user.empleadoId)) { sel.value = state.user.empleadoId; if (typeof laPickEmpRow==='function') try{ laPickEmpRow(sel); }catch{} }
+        if (sel && [...sel.options].some(o=>o.value===_propioEmp)) { sel.value = _propioEmp; if (typeof laPickEmpRow==='function') try{ laPickEmpRow(sel); }catch{} }
       }
       // Si viene desde Servicios a terceros, arranca ya marcado como servicio.
       if (servicio) { const c = $('#la-servicio'); if (c) { c.checked = true; laServicioToggle(); } }
