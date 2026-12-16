@@ -42,6 +42,7 @@ model Company {
   flujoAislado       Boolean @default(false) // true = cuando esta empresa es la activa, el resumen multi-empresa muestra SOLO esta empresa (no ve el flujo de las demás). Las demás empresas sí la siguen viendo.
   usaComercial       Boolean @default(false) // habilita el módulo Comercial / AgroCore (vendedores, partners, leads/prospectos, abonos). Opt-in; pensado para AgroCore y resellers. Oculto por defecto para clientes finales.
   usaArroz           Boolean @default(false) // habilita el circuito ARROZ (Secadero + pelado por molienda). Opt-in por empresa arrocera; oculto por defecto.
+  usaTambo           Boolean @default(false) // v2.499.45: habilita el modulo Tambo (produccion de leche, retiros, liquidacion de industria). Opt-in por empresa tambera; oculto por defecto.
   aislada            Boolean @default(false) // true = empresa TOTALMENTE aislada del grupo: no ve ni usa depósitos compartidos, queda fuera del resumen multi-empresa (en ambos sentidos), y no se puede transferir cheques ni sumar a Sociedades hacia/desde ella.
   activo          Boolean   @default(true)
   // ---- Red de vendedores / partners (vista del dueño) ----
@@ -156,6 +157,7 @@ model Company {
   secados            SecadoPartida[]
   resumenesTarjeta   ResumenTarjeta[]
   tickets            Ticket[]
+  tamboConfigs       TamboConfig[]
 
 }
 
@@ -2957,6 +2959,34 @@ model MantenimientoActivo {
 // El costo/kg se arma como un inventario en kg + los costos imputados (compra,
 // alimentacion, sanidad, labores). Los pesajes actualizan el kg de stock.
 // ============================================================
+// v2.499.45 — Modulo Tambo (Etapa 1). Configuracion del tambo por campo/establecimiento.
+// La leche se maneja como stock (tanque = Deposito, leche = Producto) reusando Movimiento,
+// igual que Molienda. El ordeñe, el retiro y la liquidacion llegan en la Etapa 2.
+model TamboConfig {
+  id               String   @id @default(cuid())
+  companyId        String
+  campoId          String   // establecimiento (Campo) del tambo
+  nombre           String?  // nombre del tambo (opcional)
+  turnos           Int      @default(2)       // ordeñes por dia (1/2/3)
+  horaCorteJornada String?                     // ej "03:00" — a partir de que hora cuenta la jornada siguiente
+  unidad           String   @default("L")      // litros
+  tanqueDepositoId String?                     // deposito (tipo "tanque") donde entra la leche apta
+  productoLecheId  String?                     // producto "Leche cruda" que se mueve en el stock
+  rodeoOrdeneId    String?                     // rodeo de vacas en ordeñe (opcional)
+  rodeoSecasId     String?                     // rodeo de vacas secas (opcional)
+  activo           Boolean  @default(true)
+  observaciones    String?
+  createdAt        DateTime @default(now())
+  createdBy        String?
+  updatedAt        DateTime @updatedAt
+  updatedBy        String?
+
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, campoId])
+  @@index([companyId])
+}
+
 model Rodeo {
   id             String   @id @default(cuid())
   companyId      String

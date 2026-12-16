@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.44';
+const AGROCORE_VERSION = '2.499.45';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -2152,6 +2152,7 @@ const empresaSchema = z.object({
   flujoAislado: z.boolean().optional(),
   usaComercial: z.boolean().optional(),
   usaArroz: z.boolean().optional(),
+  usaTambo: z.boolean().optional(),
   aislada: z.boolean().optional(),
   condGanancias: z.string().nullable().optional(),
   fiscalRetencion: z.any().optional(),
@@ -13029,6 +13030,60 @@ app.delete('/api/partes-molienda/:id', requireCompany, requirePermission('stock:
       await tx.parteMolienda.delete({ where: { id: p.id } });
     });
     res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// ============================================================
+// MODULO TAMBO (Etapa 1) — configuracion del tambo por campo/establecimiento.
+// La leche se maneja como stock (tanque = Deposito tipo 'tanque', leche = Producto),
+// reusando Movimiento igual que Molienda. Ordeñe/retiro/liquidacion llegan en la Etapa 2.
+// ============================================================
+app.get('/api/tambo/config', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const campoId = req.query.campoId ? String(req.query.campoId) : null;
+    const data = campoId
+      ? await prisma.tamboConfig.findFirst({ where: { companyId: req.companyId, campoId } })
+      : await prisma.tamboConfig.findMany({ where: { companyId: req.companyId }, orderBy: { createdAt: 'asc' } });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+
+// Crear/actualizar la config del tambo y asegurar el tanque (Deposito) y el producto Leche.
+app.post('/api/tambo/config', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const d = req.body || {};
+    if (!d.campoId) return res.status(400).json({ ok: false, error: 'Elegi el campo del tambo' });
+    const campo = await prisma.campo.findFirst({ where: { id: String(d.campoId), companyId: req.companyId } });
+    if (!campo) return res.status(400).json({ ok: false, error: 'Campo no valido' });
+    const out = await prisma.$transaction(async (tx) => {
+      // Tanque (Deposito tipo 'tanque'): usar el elegido o crear uno.
+      let tanqueId = d.tanqueDepositoId || null;
+      if (tanqueId) { const dep = await tx.deposito.findFirst({ where: { id: tanqueId, companyId: req.companyId } }); if (!dep) tanqueId = null; }
+      if (!tanqueId) {
+        const dep = await tx.deposito.create({ data: { companyId: req.companyId, nombre: (d.tanqueNombre || ('Tanque de leche - ' + (campo.nombre || 'Tambo'))), tipo: 'tanque', campoId: campo.id, activo: true } });
+        tanqueId = dep.id;
+      }
+      // Producto "Leche cruda": usar el elegido, reutilizar uno existente o crearlo.
+      let prodId = d.productoLecheId || null;
+      if (prodId) { const p = await tx.producto.findFirst({ where: { id: prodId, companyId: req.companyId } }); if (!p) prodId = null; }
+      if (!prodId) {
+        let p = await tx.producto.findFirst({ where: { companyId: req.companyId, nombre: 'Leche cruda' } });
+        if (!p) p = await tx.producto.create({ data: { companyId: req.companyId, categoria: 'otros', nombre: 'Leche cruda', unidad: 'lt', activo: true } });
+        prodId = p.id;
+      }
+      const base = {
+        companyId: req.companyId, campoId: campo.id,
+        nombre: d.nombre || null, turnos: Number(d.turnos) || 2, horaCorteJornada: d.horaCorteJornada || null,
+        unidad: d.unidad || 'L', tanqueDepositoId: tanqueId, productoLecheId: prodId,
+        rodeoOrdeneId: d.rodeoOrdeneId || null, rodeoSecasId: d.rodeoSecasId || null,
+        observaciones: d.observaciones || null,
+      };
+      const existing = await tx.tamboConfig.findFirst({ where: { companyId: req.companyId, campoId: campo.id } });
+      return existing
+        ? tx.tamboConfig.update({ where: { id: existing.id }, data: { ...base, updatedBy: req.user?.id || null } })
+        : tx.tamboConfig.create({ data: { ...base, createdBy: req.user?.id || null } });
+    });
+    res.status(201).json({ ok: true, data: out });
   } catch (e) { next(e); }
 });
 

@@ -1135,6 +1135,7 @@ const MODULES = [
   { id:'mapaHacienda',  label:'Traslado de hacienda', icon:'🔀', perm:'stock:read',      section:'Ganadería y Haras' },
   { id:'caravanas',     label:'Caravanas / Recuento', icon:'🏷️', perm:'stock:read',      section:'Ganadería y Haras' },
   { id:'guiasHacienda', label:'Guías de hacienda (DT-e)',icon:'📋', perm:'stock:read',   section:'Ganadería y Haras' },
+  { id:'tambo',         label:'Tambo',                icon:'🥛', perm:'stock:read',      section:'Ganadería y Haras', soloTambo:true },
 
   // ===== STOCK Y DEPÓSITOS =====
   { id:'stock',         label:'Stock',                icon:'📦', perm:'stock:read',      section:'Stock y depósitos' },
@@ -1888,7 +1889,7 @@ async function switchCompany(id) {
 async function applyCompanyTheme() {
   const m = currentMembership();
   const root = document.documentElement;
-  let color = '#15803d', informal = false, cajaTenedor = false, usaCC = false, usaPI = false, catMan = false, usaComercial = false, usaArroz = false, aislada = false;
+  let color = '#15803d', informal = false, cajaTenedor = false, usaCC = false, usaPI = false, catMan = false, usaComercial = false, usaArroz = false, usaTambo = false, aislada = false;
   try {
     if (!state.cache.empresas) {
       const r = await api('/api/empresas');
@@ -1904,6 +1905,7 @@ async function applyCompanyTheme() {
       catMan = emp.catalogoManual === true;
       usaComercial = emp.usaComercial === true;
       usaArroz = emp.usaArroz === true;
+      usaTambo = emp.usaTambo === true;
       aislada = emp.aislada === true;
     }
   } catch {}
@@ -1929,6 +1931,7 @@ async function applyCompanyTheme() {
   state.usaProduccionIndustrial = usaPI;
   state.usaComercial = usaComercial;
   state.usaArroz = usaArroz;
+  state.usaTambo = usaTambo;
   state.aislada = aislada;
   state.catalogoManual = catMan;
   try { ensureCoraFab(); } catch {}
@@ -1967,6 +1970,7 @@ function renderNav() {
     if (empresaOcultaModulo(m.id)) return false;   // oculto por actividad de la empresa
     if (m.section === 'Comercial / AgroCore' && !state.usaComercial) return false; // módulo comercial opt-in
     if ((m.id === 'secado' || m.id === 'arrozTablero') && !state.usaArroz) return false; // circuito arroz opt-in
+    if (m.soloTambo && !state.usaTambo) return false; // módulo Tambo: opt-in por empresa
     if (m.section === 'Fábrica' && !state.usaProduccionIndustrial) return false; // sección Fábrica: opt-in por empresa
     if (m.soloFabrica && !state.usaProduccionIndustrial) return false; // solo empresas de Fábrica (aunque esté en otra sección)
     if (!puedeVerModulo(m)) return false;   // lista blanca de menú por rol
@@ -3140,7 +3144,7 @@ pages.inicio = async function() {
   const atajos = state.userShortcuts
     .map(sid => MODULES.find(m => m.id === sid))
     .filter(Boolean)
-    .filter(m => (!m.perm || m.perm === '*' || can(m.perm)) && puedeVerModulo(m) && !empresaOcultaModulo(m.id) && (m.id !== 'centrosCosto' || state.usaCentrosCosto) && (m.section !== 'Fábrica' || state.usaProduccionIndustrial) && (!m.soloFabrica || state.usaProduccionIndustrial))
+    .filter(m => (!m.perm || m.perm === '*' || can(m.perm)) && puedeVerModulo(m) && !empresaOcultaModulo(m.id) && (m.id !== 'centrosCosto' || state.usaCentrosCosto) && (m.section !== 'Fábrica' || state.usaProduccionIndustrial) && (!m.soloFabrica || state.usaProduccionIndustrial) && (!m.soloTambo || state.usaTambo))
     .map(m => ({ id: m.id, label: m.label, sub: m.section, icon: m.icon }));
 
   const puedeVerKPIs = can('dashboard:read');
@@ -3182,6 +3186,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'16/12/2026',
+      titulo:'🥛 v2.499.45 — Módulo Tambo (Etapa 1): se puede activar y configurar',
+      desc:'Arranca el <b>módulo Tambo</b> para empresas tamberas. En esta primera etapa se puede <b>activar</b> (Configuración → Empresa → <b>"Módulo Tambo"</b>) y dejar el tambo <b>configurado</b>: aparece <b>Ganadería → Tambo</b> con un asistente donde elegís el <b>campo</b>, los <b>ordeñes por día</b>, el <b>tanque</b> (se crea como un depósito) y el producto <b>"Leche cruda"</b> (se crea en Stock), y opcionalmente los rodeos de ordeñe y secas. La leche se maneja como stock, reusando depósitos y productos. <i>La carga diaria —ordeñes, movimientos del tanque, retiros y liquidación de la industria— llega en la próxima actualización (Etapa 2). Las empresas que no activen Tambo no ven ningún cambio. TRAE MIGRACIÓN.</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'16/12/2026',
       titulo:'🧾 v2.499.44 — La Orden de pago ahora muestra las Observaciones también en el PDF',
       desc:'Las <b>Observaciones</b> que cargás en una <b>Orden de pago</b> se veían en pantalla y al imprimir, pero <b>no aparecían en el PDF</b> que se comparte (PDF / WhatsApp / Email). Corregido: ahora el PDF también incluye las Observaciones, abajo del importe en letras, igual que en pantalla.' },
@@ -11897,6 +11904,89 @@ function _secKgSeco(kgH, hEnt, hSal, merma) {
   const fh = (he>hs && hs<100) ? (100-he)/(100-hs) : 1;
   return Math.max(0, Math.round(kh*fh*(1-mv/100)*100)/100);
 }
+// ===== MÓDULO TAMBO (Etapa 1): opt-in + configuración. Ordeñe/retiro/liquidación: Etapa 2. =====
+pages.tambo = async function(){
+  setHeader('Tambo', 'Producción de leche, tanque, retiros y liquidación');
+  if (!state.usaTambo) { $('#page-body').innerHTML = `<div class="stub-card">El módulo Tambo no está habilitado en esta empresa. Activalo en <b>Configuración → Empresa → "Módulo Tambo"</b>.</div>`; return; }
+  $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
+  let campos=[], cfgs=[], rodeos=[], deps=[];
+  try {
+    const [c, cf] = await Promise.all([ api('/api/campos'), api('/api/tambo/config') ]);
+    campos = c.data||[]; cfgs = cf.data||[];
+    try { rodeos = (await api('/api/rodeos')).data||[]; } catch {}
+    try { deps = (await api('/api/depositos')).data||[]; } catch {}
+  } catch(e){ return toast(e.message,'error'); }
+  state._tamboCampos=campos; state._tamboCfgs=cfgs; state._tamboRodeos=rodeos; state._tamboDeps=deps;
+  if (!state._tamboTab) state._tamboTab = cfgs.length ? 'inicio' : 'config';
+  tamboRender();
+};
+function tamboRender(){
+  const tab=state._tamboTab||'inicio';
+  const tabBtn=(id,lbl)=>`<button class="btn ${tab===id?'btn-primary':'btn-secondary'} text-sm" onclick="state._tamboTab='${id}';tamboRender()">${lbl}</button>`;
+  const soon=(t,d)=>`<div class="stub-card">🐄 <b>${t}</b><br><span class="text-sm">${d}</span></div>`;
+  let body='';
+  if (tab==='config') body = tamboConfigFormHTML();
+  else if (tab==='inicio') body = tamboInicioHTML();
+  else if (tab==='produccion') body = soon('Producción de leche','Registro de ordeñes (litros por turno, vacas, descarte, leche a terneros) y leche apta al tanque. Llega en la próxima actualización (Etapa 2).');
+  else if (tab==='retiros') body = soon('Retiros a la industria','Registro de lo que se lleva el camión, con descuento del tanque. Llega en la próxima actualización (Etapa 2).');
+  else if (tab==='liquidaciones') body = soon('Liquidaciones de la industria','Carga de la liquidación mensual (precio, sólidos, descuentos) y su cuenta corriente. Llega en la próxima actualización (Etapa 2).');
+  $('#page-body').innerHTML = `
+    <div class="flex gap-2 flex-wrap mb-4">
+      ${tabBtn('inicio','🏠 Inicio')} ${tabBtn('produccion','🥛 Producción')} ${tabBtn('retiros','🚚 Retiros')} ${tabBtn('liquidaciones','🧾 Liquidaciones')} ${tabBtn('config','⚙️ Configuración')}
+    </div>
+    ${body}`;
+}
+function tamboInicioHTML(){
+  const cfgs=state._tamboCfgs||[]; const campos=state._tamboCampos||[];
+  if(!cfgs.length) return `<div class="stub-card">Todavía no configuraste ningún tambo. Andá a <b>⚙️ Configuración</b> y creá el primero (elegís el campo, los turnos y el tanque de leche).</div>`;
+  const campoNom=id=>(campos.find(c=>c.id===id)||{}).nombre||'—';
+  return `
+    <div class="bg-amber-50 border border-amber-200 text-amber-900 text-sm rounded-lg p-3 mb-4">🐄 <b>Tambo configurado.</b> La carga diaria (ordeñes, tanque, retiros y liquidaciones) se habilita en la <b>próxima actualización (Etapa 2)</b>. Por ahora podés dejar todo listo y, si querés, cargar tus rodeos y animales desde <b>Ganadería</b>.</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cfgs.map(cf=>`
+      <div class="kpi">
+        <div class="flex items-center justify-between"><div class="font-semibold text-slate-800">🥛 ${esc(cf.nombre||('Tambo '+campoNom(cf.campoId)))}</div><span class="badge badge-green text-[10px]">activo</span></div>
+        <div class="text-xs text-slate-500 mt-1">Campo: <b>${esc(campoNom(cf.campoId))}</b> · ${cf.turnos} ordeñe(s)/día · unidad ${esc(cf.unidad||'L')}</div>
+        <div class="text-[11px] text-slate-400 mt-1">Tanque y producto "Leche cruda" creados en Stock.</div>
+        <button class="btn btn-secondary text-xs mt-2" onclick="state._tamboTab='config';state._tamboEditCampo='${esc(cf.campoId)}';tamboRender()">⚙️ Editar configuración</button>
+      </div>`).join('')}</div>`;
+}
+function tamboConfigFormHTML(){
+  const campos=state._tamboCampos||[]; const cfgs=state._tamboCfgs||[]; const rodeos=state._tamboRodeos||[];
+  const selCampo = state._tamboEditCampo || (cfgs[0]?.campoId) || (campos[0]?.id||'');
+  const cfg = cfgs.find(c=>c.campoId===selCampo) || {};
+  const campoOpts = campos.map(c=>`<option value="${esc(c.id)}" ${selCampo===c.id?'selected':''}>${esc(c.nombre||'Campo')}</option>`).join('');
+  const rodeoOpts=(sel)=>`<option value="">— Ninguno —</option>`+rodeos.map(r=>`<option value="${esc(r.id)}" ${sel===r.id?'selected':''}>${esc(r.nombre)}</option>`).join('');
+  const tanqueOpts=`<option value="">🆕 Crear tanque automáticamente</option>`+(state._tamboDeps||[]).filter(d=>d.tipo==='tanque').map(d=>`<option value="${esc(d.id)}" ${cfg.tanqueDepositoId===d.id?'selected':''}>${esc(d.nombre)}</option>`).join('');
+  return `
+    <div class="kpi max-w-2xl">
+      <div class="text-sm font-semibold text-slate-800 mb-1">⚙️ Configuración del tambo</div>
+      <p class="text-xs text-slate-500 mb-3">Dejá el tambo listo para empezar a cargar. El <b>tanque</b> se crea como un depósito y la <b>leche</b> como un producto de stock, así los litros se manejan igual que el resto del inventario. ${campos.length?'':'<b class="text-amber-700">Primero cargá un campo en Campos y lotes.</b>'}</p>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div><label class="label">Campo / establecimiento *</label><select id="tb-campo" class="input" onchange="state._tamboEditCampo=this.value;tamboRender()">${campoOpts||'<option value="">—</option>'}</select></div>
+        <div><label class="label">Nombre del tambo (opcional)</label><input id="tb-nombre" class="input" value="${esc(cfg.nombre||'')}" placeholder="Ej: Tambo Los Álamos"/></div>
+        <div><label class="label">Ordeñes por día</label><select id="tb-turnos" class="input"><option value="1" ${cfg.turnos===1?'selected':''}>1</option><option value="2" ${(cfg.turnos||2)===2?'selected':''}>2</option><option value="3" ${cfg.turnos===3?'selected':''}>3</option></select></div>
+        <div><label class="label">Hora de corte de jornada (opcional)</label><input id="tb-corte" type="time" class="input" value="${esc(cfg.horaCorteJornada||'')}"/></div>
+        <div><label class="label">Tanque de leche</label><select id="tb-tanque" class="input">${tanqueOpts}</select></div>
+        <div><label class="label">Rodeo de ordeñe (opcional)</label><select id="tb-rodeo-ord" class="input">${rodeoOpts(cfg.rodeoOrdeneId)}</select></div>
+        <div><label class="label">Rodeo de secas (opcional)</label><select id="tb-rodeo-sec" class="input">${rodeoOpts(cfg.rodeoSecasId)}</select></div>
+        <div class="md:col-span-2"><label class="label">Observaciones</label><input id="tb-obs" class="input" value="${esc(cfg.observaciones||'')}"/></div>
+      </div>
+      <div class="flex justify-end mt-3"><button class="btn btn-primary" onclick="tamboConfigGuardar()">💾 Guardar configuración</button></div>
+    </div>`;
+}
+async function tamboConfigGuardar(){
+  const campoId=$('#tb-campo')?.value; if(!campoId) return toast('Elegí el campo del tambo','warn');
+  const body={ campoId, nombre:($('#tb-nombre')?.value||'').trim()||null, turnos:Number($('#tb-turnos')?.value||2),
+    horaCorteJornada:$('#tb-corte')?.value||null, tanqueDepositoId:$('#tb-tanque')?.value||null,
+    rodeoOrdeneId:$('#tb-rodeo-ord')?.value||null, rodeoSecasId:$('#tb-rodeo-sec')?.value||null,
+    observaciones:($('#tb-obs')?.value||'').trim()||null };
+  try{ await api('/api/tambo/config',{method:'POST',body:JSON.stringify(body)});
+    toast('Tambo configurado','success');
+    delete state.cache.depositos; delete state.cache.productos;
+    state._tamboTab='inicio'; state._tamboEditCampo=null; pages.tambo();
+  }catch(e){ toast(e.message,'error'); }
+}
+
 pages.secado = async function() {
   setHeader('Secadero', 'Secado de grano (arroz y otros) con merma por humedad');
   if (!state.usaArroz) { $('#page-body').innerHTML = `<div class="stub-card">El Secadero no está habilitado en esta empresa. Activalo en <b>Configuración → Empresa → "Circuito Arroz (Secadero)"</b>.</div>`; return; }
@@ -13291,6 +13381,10 @@ function empForm(id=null) {
           <input id="f-arroz" type="checkbox" ${it.usaArroz?'checked':''} class="mt-0.5" />
           <label for="f-arroz" class="text-sm">Circuito Arroz (Secadero) <span class="text-slate-400">— habilita el módulo Secadero (secado de grano con merma por humedad). Para el pelado usá Molienda / Fábrica. Oculto por defecto; activalo en empresas arroceras.</span></label>
         </div>
+        <div class="col-span-2 flex items-start gap-2 mt-1">
+          <input id="f-tambo" type="checkbox" ${it.usaTambo?'checked':''} class="mt-0.5" />
+          <label for="f-tambo" class="text-sm">🥛 Módulo Tambo <span class="text-slate-400">— habilita <b>Ganadería → Tambo</b> (producción de leche, tanque, retiros y liquidación de la industria). Oculto por defecto; activalo en empresas tamberas. La leche se maneja como stock, reusando depósitos y productos.</span></label>
+        </div>
         ${state.user?.superAdmin ? `
         <div class="col-span-2 grid grid-cols-2 gap-3 mt-2 p-3 rounded-lg bg-emerald-50 border border-emerald-200">
           <div class="col-span-2 text-[11px] font-semibold text-emerald-800">🤝 Red de vendedores / partners</div>
@@ -13349,6 +13443,7 @@ async function empSave(id) {
     aislada: $('#f-aislada')?.checked || false,
     usaComercial: $('#f-comercial')?.checked || false,
     usaArroz: $('#f-arroz')?.checked || false,
+    usaTambo: $('#f-tambo')?.checked || false,
   };
   if (state.user?.superAdmin) {
     data.vendedorId = $('#f-vend')?.value || null;
