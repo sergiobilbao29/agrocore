@@ -3182,6 +3182,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'16/12/2026',
+      titulo:'🧾 v2.499.44 — La Orden de pago ahora muestra las Observaciones también en el PDF',
+      desc:'Las <b>Observaciones</b> que cargás en una <b>Orden de pago</b> se veían en pantalla y al imprimir, pero <b>no aparecían en el PDF</b> que se comparte (PDF / WhatsApp / Email). Corregido: ahora el PDF también incluye las Observaciones, abajo del importe en letras, igual que en pantalla.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'15/12/2026',
       titulo:'💳 v2.499.43 — Pagar el vencimiento de la tarjeta en un paso (como las cuotas de crédito)',
       desc:'En la tarjeta de crédito, cada <b>vencimiento</b> que cargás a mano ahora tiene un botón <b>"💵 Pagar"</b>: elegís <b>cómo lo pagás</b> (transferencia/débito con una cuenta bancaria, o efectivo con una caja), la fecha y el importe, y en un solo paso se hace todo — <b>sale la plata de la cuenta/caja</b> elegida, <b>baja el saldo gastado</b> de la tarjeta y el <b>vencimiento queda marcado como pagado y sale de la Agenda</b>. Igual que cuando marcás pagada una cuota de un crédito bancario. Si te equivocás, el botón <b>↩️</b> deshace el pago. <i>Antes, si pagabas la tarjeta desde Movimientos diarios, te descontaba del banco pero la tarjeta seguía figurando impaga; ahora queda todo conciliado. TRAE MIGRACIÓN.</i>' },
@@ -25412,6 +25415,10 @@ async function _opBuildPDF(op){
   doc.setDrawColor(0); doc.setLineWidth(0.5); doc.line(M, letrasY-14, W-M, letrasY-14);
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
   doc.text('La cantidad de Pesos: '+_opTextoLetras(op.monto)+'--------------------', M+4, letrasY);
+  // Observaciones (igual que en pantalla; antes faltaban en el PDF)
+  if(op.obs){ doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(100);
+    const obsL=doc.splitTextToSize('Observaciones: '+String(op.obs), W-2*M-8);
+    doc.text(obsL.slice(0,2), M+4, letrasY+13); doc.setTextColor(0); }
   // Firmas
   doc.setDrawColor(120); doc.setLineWidth(0.5); doc.line(M+40, firmasY, M+220, firmasY); doc.line(W-M-220, firmasY, W-M-40, firmasY);
   doc.setFontSize(8); doc.text('Firma y aclaracion (paga)', M+130, firmasY+12, {align:'center'}); doc.text('Recibi conforme (proveedor)', W-M-130, firmasY+12, {align:'center'});
