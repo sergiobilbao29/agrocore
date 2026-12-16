@@ -3187,6 +3187,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'16/12/2026',
+      titulo:'🥛 v2.499.46 — Módulo Tambo (Etapa 2 completa): Entregas, Usinas y Liquidación mensual',
+      desc:'En <b>Ganadería → Tambo</b> ya está el circuito completo del día a día: <b>(1) Entregas</b> de leche a la usina con la <b>calidad del informe</b> (% grasa, % proteína, crioscopía, células, UFC, urea, temperatura, inhibidores; avisa si la crioscopía supera 0,525 o hay antibióticos), con descuento opcional del tanque. <b>(2) Usinas</b> (Cotagua, Rogiero…) con su <b>esquema de pago</b> (precio por kg de proteína/grasa, umbral de grasa, fija por litro, IVA 21%) y su <b>tabla de bonificaciones por calidad</b> editable (con plantilla rápida). <b>(3) Liquidación mensual por sólidos</b>: elegís la usina y el mes, el sistema <b>trae las entregas</b>, calcula el pago (kg de proteína + grasa) y arma las <b>bonificaciones/descuentos</b> desde la tabla (todo <b>editable a mano</b>), con <b>retención</b> e <b>IVA</b>, y genera el <b>saldo en la cuenta corriente</b> de la usina para después cobrarlo (circuito de Cuentas a cobrar). <i>Reproducción, sanidad, alimentación y costo por litro llegan en la Fase 2. TRAE MIGRACIÓN.</i>' },
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'16/12/2026',
       titulo:'🥛 v2.499.45 — Módulo Tambo (Etapa 1): se puede activar y configurar',
       desc:'Arranca el <b>módulo Tambo</b> para empresas tamberas. En esta primera etapa se puede <b>activar</b> (Configuración → Empresa → <b>"Módulo Tambo"</b>) y dejar el tambo <b>configurado</b>: aparece <b>Ganadería → Tambo</b> con un asistente donde elegís el <b>campo</b>, los <b>ordeñes por día</b>, el <b>tanque</b> (se crea como un depósito) y el producto <b>"Leche cruda"</b> (se crea en Stock), y opcionalmente los rodeos de ordeñe y secas. La leche se maneja como stock, reusando depósitos y productos. <i>La carga diaria —ordeñes, movimientos del tanque, retiros y liquidación de la industria— llega en la próxima actualización (Etapa 2). Las empresas que no activen Tambo no ven ningún cambio. TRAE MIGRACIÓN.</i>' },
     { tag:'Arreglo', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'16/12/2026',
@@ -11909,14 +11912,19 @@ pages.tambo = async function(){
   setHeader('Tambo', 'Producción de leche, tanque, retiros y liquidación');
   if (!state.usaTambo) { $('#page-body').innerHTML = `<div class="stub-card">El módulo Tambo no está habilitado en esta empresa. Activalo en <b>Configuración → Empresa → "Módulo Tambo"</b>.</div>`; return; }
   $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
-  let campos=[], cfgs=[], rodeos=[], deps=[];
+  let campos=[], cfgs=[], rodeos=[], deps=[], clientes=[], entregas=[], usinas=[], liqs=[];
   try {
     const [c, cf] = await Promise.all([ api('/api/campos'), api('/api/tambo/config') ]);
     campos = c.data||[]; cfgs = cf.data||[];
     try { rodeos = (await api('/api/rodeos')).data||[]; } catch {}
     try { deps = (await api('/api/depositos')).data||[]; } catch {}
+    try { clientes = (state.cache.clientes) || (await api('/api/clientes')).data||[]; state.cache.clientes=clientes; } catch {}
+    try { entregas = (await api('/api/tambo/entregas')).data||[]; } catch {}
+    try { usinas = (await api('/api/tambo/usinas')).data||[]; } catch {}
+    try { liqs = (await api('/api/tambo/liquidaciones')).data||[]; } catch {}
   } catch(e){ return toast(e.message,'error'); }
   state._tamboCampos=campos; state._tamboCfgs=cfgs; state._tamboRodeos=rodeos; state._tamboDeps=deps;
+  state._tamboClientes=clientes; state._tamboEntregas=entregas; state._tamboUsinas=usinas; state._tamboLiqs=liqs;
   if (!state._tamboTab) state._tamboTab = cfgs.length ? 'inicio' : 'config';
   tamboRender();
 };
@@ -11927,12 +11935,12 @@ function tamboRender(){
   let body='';
   if (tab==='config') body = tamboConfigFormHTML();
   else if (tab==='inicio') body = tamboInicioHTML();
-  else if (tab==='produccion') body = soon('Producción de leche','Registro de ordeñes (litros por turno, vacas, descarte, leche a terneros) y leche apta al tanque. Llega en la próxima actualización (Etapa 2).');
-  else if (tab==='retiros') body = soon('Retiros a la industria','Registro de lo que se lleva el camión, con descuento del tanque. Llega en la próxima actualización (Etapa 2).');
-  else if (tab==='liquidaciones') body = soon('Liquidaciones de la industria','Carga de la liquidación mensual (precio, sólidos, descuentos) y su cuenta corriente. Llega en la próxima actualización (Etapa 2).');
+  else if (tab==='entregas') body = tamboEntregasHTML();
+  else if (tab==='usinas') body = tamboUsinasHTML();
+  else if (tab==='liquidaciones') body = tamboLiquidacionesHTML();
   $('#page-body').innerHTML = `
     <div class="flex gap-2 flex-wrap mb-4">
-      ${tabBtn('inicio','🏠 Inicio')} ${tabBtn('produccion','🥛 Producción')} ${tabBtn('retiros','🚚 Retiros')} ${tabBtn('liquidaciones','🧾 Liquidaciones')} ${tabBtn('config','⚙️ Configuración')}
+      ${tabBtn('inicio','🏠 Inicio')} ${tabBtn('entregas','🚚 Entregas')} ${tabBtn('usinas','🏭 Usinas')} ${tabBtn('liquidaciones','🧾 Liquidaciones')} ${tabBtn('config','⚙️ Configuración')}
     </div>
     ${body}`;
 }
@@ -11941,7 +11949,7 @@ function tamboInicioHTML(){
   if(!cfgs.length) return `<div class="stub-card">Todavía no configuraste ningún tambo. Andá a <b>⚙️ Configuración</b> y creá el primero (elegís el campo, los turnos y el tanque de leche).</div>`;
   const campoNom=id=>(campos.find(c=>c.id===id)||{}).nombre||'—';
   return `
-    <div class="bg-amber-50 border border-amber-200 text-amber-900 text-sm rounded-lg p-3 mb-4">🐄 <b>Tambo configurado.</b> La carga diaria (ordeñes, tanque, retiros y liquidaciones) se habilita en la <b>próxima actualización (Etapa 2)</b>. Por ahora podés dejar todo listo y, si querés, cargar tus rodeos y animales desde <b>Ganadería</b>.</div>
+    <div class="bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm rounded-lg p-3 mb-4">🥛 <b>Tambo listo.</b> Ya podés cargar las <b>Entregas</b> de leche a la usina con su calidad (grasa, proteína, crioscopía, células, UFC). La <b>liquidación mensual por sólidos</b> (con bonificaciones y cuenta corriente) llega en la próxima actualización.</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cfgs.map(cf=>`
       <div class="kpi">
         <div class="flex items-center justify-between"><div class="font-semibold text-slate-800">🥛 ${esc(cf.nombre||('Tambo '+campoNom(cf.campoId)))}</div><span class="badge badge-green text-[10px]">activo</span></div>
@@ -11985,6 +11993,319 @@ async function tamboConfigGuardar(){
     delete state.cache.depositos; delete state.cache.productos;
     state._tamboTab='inicio'; state._tamboEditCampo=null; pages.tambo();
   }catch(e){ toast(e.message,'error'); }
+}
+
+function tamboEntregasHTML(){
+  const ents=state._tamboEntregas||[]; const campos=state._tamboCampos||[]; const clientes=state._tamboClientes||[];
+  const campoNom=id=>(campos.find(c=>c.id===id)||{}).nombre||'—';
+  const cliNom=id=>(clientes.find(c=>c.id===id)||{}).razonSocial||'—';
+  const canU=can('stock:update'), canD=can('stock:delete');
+  const totalLitros=ents.reduce((a,e)=>a+(Number(e.litros)||0),0);
+  const rows = ents.map(e=>`<tr class="table-row">
+    <td class="whitespace-nowrap text-xs">${fmtFecha(e.fecha)}</td>
+    <td class="text-xs">${esc(campoNom(e.campoId))}</td>
+    <td class="text-right font-semibold">${fmtN(e.litros,0)} L</td>
+    <td class="text-xs">${e.usinaClienteId?esc(cliNom(e.usinaClienteId)):'—'}</td>
+    <td class="text-right text-xs">${e.grasaPct!=null?fmtN(e.grasaPct,2)+'%':'—'}</td>
+    <td class="text-right text-xs">${e.proteinaPct!=null?fmtN(e.proteinaPct,2)+'%':'—'}</td>
+    <td class="text-right text-xs">${e.celulasSomaticas!=null?fmtN(e.celulasSomaticas,0):'—'}</td>
+    <td class="text-right text-xs">${e.ufc!=null?fmtN(e.ufc,0):'—'}</td>
+    <td class="text-center text-xs">${e.crioscopia!=null?(e.crioscopia>0.525?'<span class="text-rose-600" title="Posible aguado">'+fmtN(e.crioscopia,3)+' ⚠️</span>':fmtN(e.crioscopia,3)):'—'}${e.inhibidores?' <span class="text-rose-600" title="Inhibidores (antibióticos)">🧪</span>':''}</td>
+    <td class="text-right whitespace-nowrap">${canU?`<button class="btn btn-ghost text-xs" title="Editar" onclick='tamboEntregaForm(${JSON.stringify(e.id)})'>✏️</button>`:''}${canD?`<button class="btn btn-ghost text-xs text-red-600" title="Eliminar" onclick='tamboEntregaDel(${JSON.stringify(e.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('') || `<tr><td colspan="10" class="text-center text-slate-400 py-6">Todavía no cargaste entregas. Tocá "+ Nueva entrega".</td></tr>`;
+  return `
+    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+      <div class="text-sm text-slate-600">${ents.length} entrega(s) · <b>${fmtN(totalLitros,0)} L</b> en total</div>
+      ${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboEntregaForm()">+ Nueva entrega</button>`:''}
+    </div>
+    <div class="kpi p-0 overflow-hidden"><div class="overflow-x-auto"><table class="data text-sm">
+      <thead><tr><th>Fecha</th><th>Campo</th><th class="text-right">Litros</th><th>Usina</th><th class="text-right">%GB</th><th class="text-right">%Prot</th><th class="text-right">CS</th><th class="text-right">UFC</th><th class="text-center">Crio./Inh.</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div></div>
+    <div class="text-[11px] text-slate-400 mt-2">CS = células somáticas (miles) · UFC = recuento bacteriano (miles) · Crio. = crioscopía (agua; ⚠️ si supera 0,525) · 🧪 = inhibidores/antibióticos. Estos datos alimentan la liquidación por sólidos (Etapa 2c).</div>`;
+}
+function tamboEntregaForm(id){
+  const ents=state._tamboEntregas||[]; const campos=state._tamboCampos||[]; const cfgs=state._tamboCfgs||[];
+  const clientes=(state._tamboClientes||[]).filter(c=>c.activo!==false);
+  const deps=(state._tamboDeps||[]).filter(d=>d.tipo==='tanque');
+  const e = id ? ents.find(x=>x.id===id) : null;
+  const defCampo = e?.campoId || cfgs[0]?.campoId || campos[0]?.id || '';
+  const campoOpts=campos.map(c=>`<option value="${esc(c.id)}" ${(e?.campoId||defCampo)===c.id?'selected':''}>${esc(c.nombre||'Campo')}</option>`).join('');
+  const cliOpts=`<option value="">— Elegí la usina —</option>`+clientes.map(c=>`<option value="${esc(c.id)}" ${e?.usinaClienteId===c.id?'selected':''}>${esc(c.razonSocial||'')}</option>`).join('');
+  const tanqueOpts=`<option value="">— No descontar del tanque —</option>`+deps.map(d=>`<option value="${esc(d.id)}" ${e?.tanqueDepositoId===d.id?'selected':''}>${esc(d.nombre)}</option>`).join('');
+  const v=(x)=> (x!=null?x:'');
+  openModal({ title: id?'✏️ Editar entrega':'🚚 Nueva entrega de leche', size:'max-w-2xl',
+    body:`
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Fecha *</label><input id="te-fecha" type="date" class="input" value="${e?String(e.fecha).slice(0,10):new Date().toISOString().slice(0,10)}"/></div>
+        <div><label class="label">Litros entregados *</label><input id="te-litros" type="number" step="0.01" class="input" value="${v(e?.litros)}" placeholder="0"/></div>
+        <div><label class="label">Campo *</label><select id="te-campo" class="input">${campoOpts}</select></div>
+        <div><label class="label">Usina / cooperativa</label><select id="te-usina" class="input">${cliOpts}</select></div>
+        <div><label class="label">Remito / comprobante</label><input id="te-remito" class="input" value="${esc(e?.remito||'')}"/></div>
+        <div><label class="label">Transportista</label><input id="te-transp" class="input" value="${esc(e?.transportista||'')}"/></div>
+        <div class="col-span-2"><label class="label">Descontar del tanque (opcional)</label><select id="te-tanque" class="input">${tanqueOpts}</select>
+          <div class="text-[11px] text-slate-400 mt-1">Dejalo en "No descontar" si solo registrás las entregas (no llevás el stock del tanque).</div></div>
+      </div>
+      <details class="mt-3" ${e&&(e.grasaPct!=null||e.proteinaPct!=null)?'open':''}><summary class="text-sm text-slate-700 cursor-pointer font-medium">🧪 Calidad del informe (opcional)</summary>
+        <div class="grid grid-cols-3 gap-3 mt-2">
+          <div><label class="label text-xs">% Grasa (GB)</label><input id="te-gb" type="number" step="0.01" class="input" value="${v(e?.grasaPct)}"/></div>
+          <div><label class="label text-xs">% Proteína</label><input id="te-prot" type="number" step="0.01" class="input" value="${v(e?.proteinaPct)}"/></div>
+          <div><label class="label text-xs">Crioscopía</label><input id="te-crio" type="number" step="0.001" class="input" value="${v(e?.crioscopia)}" placeholder="≤ 0,525"/></div>
+          <div><label class="label text-xs">Células somáticas (miles)</label><input id="te-cs" type="number" step="1" class="input" value="${v(e?.celulasSomaticas)}"/></div>
+          <div><label class="label text-xs">UFC (miles)</label><input id="te-ufc" type="number" step="1" class="input" value="${v(e?.ufc)}"/></div>
+          <div><label class="label text-xs">Urea</label><input id="te-urea" type="number" step="0.1" class="input" value="${v(e?.urea)}"/></div>
+          <div><label class="label text-xs">Temperatura (°C)</label><input id="te-temp" type="number" step="0.1" class="input" value="${v(e?.temperatura)}"/></div>
+          <div class="col-span-2 flex items-end"><label class="flex items-center gap-2 text-sm"><input id="te-inh" type="checkbox" ${e?.inhibidores?'checked':''}/> Inhibidores (antibióticos)</label></div>
+        </div>
+      </details>
+      <div class="mt-3"><label class="label">Observaciones</label><input id="te-obs" class="input" value="${esc(e?.observaciones||'')}"/></div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboEntregaGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+async function tamboEntregaGuardar(id){
+  const num=(sel)=>{ const v=$(sel)?.value; return (v!==''&&v!=null)?Number(v):null; };
+  const body={ campoId:$('#te-campo')?.value, fecha:$('#te-fecha')?.value||null, litros:Number($('#te-litros')?.value||0),
+    usinaClienteId:$('#te-usina')?.value||null, tanqueDepositoId:$('#te-tanque')?.value||null,
+    remito:($('#te-remito')?.value||'').trim()||null, transportista:($('#te-transp')?.value||'').trim()||null,
+    grasaPct:num('#te-gb'), proteinaPct:num('#te-prot'), crioscopia:num('#te-crio'), celulasSomaticas:num('#te-cs'),
+    ufc:num('#te-ufc'), urea:num('#te-urea'), temperatura:num('#te-temp'), inhibidores:!!$('#te-inh')?.checked,
+    observaciones:($('#te-obs')?.value||'').trim()||null };
+  if(!body.campoId) return toast('Elegí el campo','warn');
+  if(!(body.litros>0)) return toast('Cargá los litros entregados','warn');
+  try{ await api('/api/tambo/entregas'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(body)});
+    toast('Entrega guardada','success'); closeModal(); delete state.cache.stock; pages.tambo();
+  }catch(e){ toast(e.message,'error'); }
+}
+async function tamboEntregaDel(id){
+  if(!confirm('¿Eliminar esta entrega? Si descontó del tanque, se repone.')) return;
+  try{ await api('/api/tambo/entregas/'+id,{method:'DELETE'}); toast('Entrega eliminada','success'); delete state.cache.stock; pages.tambo(); }
+  catch(e){ toast(e.message,'error'); }
+}
+
+// ----- Usinas (industria) + tabla de bonificaciones (Etapa 2b) -----
+function tamboUsinasHTML(){
+  const us=state._tamboUsinas||[]; const clientes=state._tamboClientes||[];
+  const cliNom=id=>(clientes.find(c=>c.id===id)||{}).razonSocial||'—';
+  const rows=us.map(u=>`<div class="kpi mb-2">
+    <div class="flex items-center justify-between flex-wrap gap-2">
+      <div><div class="font-semibold text-slate-800">🏭 ${esc(u.nombre)}</div>
+        <div class="text-xs text-slate-500">${u.clienteId?('Cliente: '+esc(cliNom(u.clienteId))):'<span class="text-amber-700">⚠️ sin cliente vinculado (hace falta para la cuenta corriente)</span>'} · IVA ${fmtN(u.alicuotaIva!=null?u.alicuotaIva:21,1)}%</div>
+        <div class="text-[11px] text-slate-400 mt-1">Proteína $${fmtN(u.precioKgProteina||0,3)}/kg · Grasa $${fmtN(u.precioKgGrasa||0,3)}/kg${u.bonifFijaPorLitro?` · fija $${fmtN(u.bonifFijaPorLitro,4)}/l`:''} · ${(u.bonificaciones||[]).length} banda(s) de bonificación</div></div>
+      <div class="flex gap-1">${can('stock:update')?`<button class="btn btn-ghost text-xs" onclick='tamboUsinaForm(${JSON.stringify(u.id)})'>✏️ Editar</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='tamboUsinaDel(${JSON.stringify(u.id)})'>🗑️</button>`:''}</div>
+    </div></div>`).join('')||`<div class="stub-card">Todavía no cargaste usinas. Creá <b>Cotagua</b>, <b>Rogiero</b>, etc., con su precio por kg de proteína/grasa, el IVA y su tabla de bonificaciones por calidad.</div>`;
+  return `<div class="flex items-center justify-between mb-3"><div class="text-sm text-slate-600">${us.length} usina(s) / cooperativa(s)</div>${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboUsinaForm()">+ Nueva usina</button>`:''}</div>${rows}`;
+}
+function tamboBandRow(x){ x=x||{};
+  const tipos=['ufc','celulas','temperatura','volumen','sanidad','otro'];
+  const lbl={ufc:'UFC (miles)',celulas:'Células (miles)',temperatura:'Temperatura (°C)',volumen:'Volumen (kg prot)',sanidad:'Sanidad',otro:'Otro'};
+  const opt=tipos.map(t=>`<option value="${t}" ${x.tipo===t?'selected':''}>${lbl[t]}</option>`).join('');
+  return `<div class="tb-band grid grid-cols-12 gap-1 mb-1 items-center">
+    <select class="input text-xs col-span-3 tb-tipo">${opt}</select>
+    <input class="input text-xs col-span-3 tb-etq" placeholder="etiqueta" value="${esc(x.etiqueta||'')}"/>
+    <input type="number" step="0.01" class="input text-xs col-span-2 tb-desde" placeholder="desde" value="${x.desde!=null?x.desde:''}"/>
+    <input type="number" step="0.01" class="input text-xs col-span-2 tb-hasta" placeholder="hasta" value="${x.hasta!=null?x.hasta:''}"/>
+    <input type="number" step="0.01" class="input text-xs col-span-1 tb-valor" placeholder="$/kg" value="${x.valorPorKgProteina!=null?x.valorPorKgProteina:''}"/>
+    <button type="button" class="col-span-1 text-red-500 text-sm" onclick="this.closest('.tb-band').remove()">✕</button>
+  </div>`;
+}
+function tamboBandAdd(){ const b=$('#tu-bands'); if(b) b.insertAdjacentHTML('beforeend', tamboBandRow({})); }
+function tamboBandPlantilla(){ const b=$('#tu-bands'); if(!b) return;
+  const t=[
+    {tipo:'celulas',etiqueta:'Menos de 200',desde:0,hasta:200},{tipo:'celulas',etiqueta:'200 a 300',desde:200,hasta:300},{tipo:'celulas',etiqueta:'300 a 400',desde:300,hasta:400},{tipo:'celulas',etiqueta:'400 a 500',desde:400,hasta:500},{tipo:'celulas',etiqueta:'Más de 500',desde:500,hasta:null},
+    {tipo:'ufc',etiqueta:'Menos de 25',desde:0,hasta:25},{tipo:'ufc',etiqueta:'25 a 50',desde:25,hasta:50},{tipo:'ufc',etiqueta:'Más de 100',desde:100,hasta:null},
+    {tipo:'temperatura',etiqueta:'0 a 5',desde:0,hasta:5},{tipo:'temperatura',etiqueta:'Más de 5',desde:5,hasta:null},
+    {tipo:'sanidad',etiqueta:'Libre ambas'},
+  ];
+  b.insertAdjacentHTML('beforeend', t.map(x=>tamboBandRow(x)).join(''));
+}
+function _tamboReadBands(){ return $$('#tu-bands .tb-band').map(r=>({ tipo:r.querySelector('.tb-tipo')?.value||'otro', etiqueta:(r.querySelector('.tb-etq')?.value||'').trim()||null,
+  desde:(r.querySelector('.tb-desde')?.value!=='')?Number(r.querySelector('.tb-desde').value):null, hasta:(r.querySelector('.tb-hasta')?.value!=='')?Number(r.querySelector('.tb-hasta').value):null,
+  valorPorKgProteina:Number(r.querySelector('.tb-valor')?.value||0) })); }
+function tamboUsinaForm(id){
+  const us=state._tamboUsinas||[]; const u=id?us.find(x=>x.id===id):null;
+  const clientes=(state._tamboClientes||[]).filter(c=>c.activo!==false);
+  const cliOpts=`<option value="">— Sin vincular —</option>`+clientes.map(c=>`<option value="${esc(c.id)}" ${u?.clienteId===c.id?'selected':''}>${esc(c.razonSocial||'')}</option>`).join('');
+  const v=(x)=>(x!=null?x:'');
+  openModal({ title:id?'✏️ Editar usina':'🏭 Nueva usina', size:'max-w-3xl',
+    body:`
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Nombre *</label><input id="tu-nombre" class="input" value="${esc(u?.nombre||'')}" placeholder="Ej: Cotagua / Rogiero"/></div>
+        <div><label class="label">Cliente vinculado <span class="text-slate-400 text-[10px]">(para la cuenta corriente)</span></label><select id="tu-cli" class="input">${cliOpts}</select></div>
+        <div><label class="label">Precio kg proteína ($)</label><input id="tu-pprot" type="number" step="0.001" class="input" value="${v(u?.precioKgProteina)}"/></div>
+        <div><label class="label">Precio kg grasa que supera ($)</label><input id="tu-pgra" type="number" step="0.001" class="input" value="${v(u?.precioKgGrasa)}"/></div>
+        <div><label class="label">Umbral de grasa (%) <span class="text-slate-400 text-[10px]">base</span></label><input id="tu-umbral" type="number" step="0.01" class="input" value="${v(u?.umbralGrasa)}" placeholder="ej 3,47"/></div>
+        <div><label class="label">Bonif. fija por litro ($)</label><input id="tu-fija" type="number" step="0.0001" class="input" value="${v(u?.bonifFijaPorLitro)}"/></div>
+        <div><label class="label">IVA (%)</label><input id="tu-iva" type="number" step="0.1" class="input" value="${u?.alicuotaIva!=null?u.alicuotaIva:21}"/></div>
+      </div>
+      <div class="mt-4">
+        <div class="flex items-center justify-between mb-1 flex-wrap gap-1">
+          <div class="text-sm font-semibold text-slate-800">📊 Tabla de bonificaciones / descuentos</div>
+          <div class="flex gap-1"><button type="button" class="btn btn-ghost text-xs" onclick="tamboBandPlantilla()">＋ Plantilla</button><button type="button" class="btn btn-secondary text-xs" onclick="tamboBandAdd()">+ Banda</button></div>
+        </div>
+        <p class="text-[11px] text-slate-500 mb-2">Copiá del "detalle" de la usina: por cada métrica y rango, cuánto <b>suma/resta por kg de proteína</b>. Valores negativos = descuento. La liquidación los aplica solos (y los vas a poder editar a mano).</p>
+        <div class="grid grid-cols-12 gap-1 text-[10px] text-slate-400 font-semibold px-1"><div class="col-span-3">Métrica</div><div class="col-span-3">Etiqueta</div><div class="col-span-2">Desde</div><div class="col-span-2">Hasta</div><div class="col-span-1">$/kg</div><div class="col-span-1"></div></div>
+        <div id="tu-bands"></div>
+      </div>
+      <div class="mt-2"><label class="label">Observaciones</label><input id="tu-obs" class="input" value="${esc(u?.observaciones||'')}"/></div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboUsinaGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+  const b=$('#tu-bands'); if(b) b.innerHTML=((u?.bonificaciones)||[]).map(x=>tamboBandRow(x)).join('');
+}
+async function tamboUsinaGuardar(id){
+  const nombre=($('#tu-nombre')?.value||'').trim(); if(!nombre) return toast('Poné el nombre de la usina','warn');
+  const num=(s)=>{const vv=$(s)?.value; return (vv!==''&&vv!=null)?Number(vv):null;};
+  const body={ nombre, clienteId:$('#tu-cli')?.value||null, precioKgProteina:num('#tu-pprot'), precioKgGrasa:num('#tu-pgra'),
+    umbralGrasa:num('#tu-umbral'), bonifFijaPorLitro:num('#tu-fija'), alicuotaIva:num('#tu-iva'),
+    observaciones:($('#tu-obs')?.value||'').trim()||null, bonificaciones:_tamboReadBands() };
+  try{ await api('/api/tambo/usinas'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(body)});
+    toast('Usina guardada','success'); closeModal(); pages.tambo();
+  }catch(e){ toast(e.message,'error'); }
+}
+async function tamboUsinaDel(id){ if(!confirm('¿Eliminar esta usina?')) return;
+  try{ await api('/api/tambo/usinas/'+id,{method:'DELETE'}); toast('Usina eliminada','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+
+// ----- Liquidación mensual por sólidos (Etapa 2c) -----
+function _tamboBandMatch(bands, tipo, val){
+  if(val==null) return null;
+  const list=(bands||[]).filter(b=>b.tipo===tipo);
+  for(const b of list){ const lo=(b.desde!=null)?b.desde:-Infinity; const hi=(b.hasta!=null)?b.hasta:Infinity; if(val>=lo && val<hi) return b; }
+  return list.find(b=>b.hasta==null)||null;
+}
+function tamboLiquidacionesHTML(){
+  const liqs=state._tamboLiqs||[]; const campos=state._tamboCampos||[]; const clientes=state._tamboClientes||[];
+  const cliNom=id=>(clientes.find(c=>c.id===id)||{}).razonSocial||'—';
+  const canD=can('stock:delete');
+  const rows=liqs.map(l=>`<tr class="table-row">
+    <td class="text-xs whitespace-nowrap">${fmtFecha(l.fecha)}</td>
+    <td class="text-xs">${esc(l.periodo||'—')}</td>
+    <td class="text-xs">${l.usinaClienteId?esc(cliNom(l.usinaClienteId)):'—'}</td>
+    <td class="text-right text-xs">${fmtN(l.litros,0)} L</td>
+    <td class="text-right text-xs">${fmtN(l.kgProteina,0)} / ${fmtN(l.kgGrasa,0)}</td>
+    <td class="text-right font-semibold">${fmt$(l.neto)}</td>
+    <td>${l.cobrado?'<span class="badge badge-green text-[10px]">cobrada</span>':'<span class="badge badge-amber text-[10px]">a cobrar</span>'}</td>
+    <td class="text-right">${canD&&!l.cobrado?`<button class="btn btn-ghost text-xs text-red-600" title="Anular liquidación" onclick='tamboLiqDel(${JSON.stringify(l.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="8" class="text-center text-slate-400 py-6">Sin liquidaciones. Tocá "+ Nueva liquidación".</td></tr>`;
+  const sinUsina=!(state._tamboUsinas||[]).length;
+  return `<div class="flex items-center justify-between mb-3"><div class="text-sm text-slate-600">${liqs.length} liquidación(es)</div>${(can('stock:create')&&!sinUsina)?`<button class="btn btn-primary text-sm" onclick="tamboLiqForm()">+ Nueva liquidación</button>`:''}</div>
+  ${sinUsina?`<div class="stub-card">Primero cargá una <b>Usina</b> (pestaña 🏭 Usinas) con su esquema de pago y bonificaciones.</div>`:`<div class="kpi p-0 overflow-hidden"><div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Fecha</th><th>Período</th><th>Usina</th><th class="text-right">Litros</th><th class="text-right">Kg Prot/Grasa</th><th class="text-right">Neto</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`}`;
+}
+function tamboLiqCalc(){ const f=state._tamboLiqForm||{};
+  const base=Math.round((Number(f.kgProteina)||0)*(Number(f.precioKgProteina)||0) + (Number(f.kgGrasaSupera)||0)*(Number(f.precioKgGrasa)||0));
+  const bonif=(f.conceptos||[]).filter(c=>c.tipo!=='retencion').reduce((a,c)=>a+(Number(c.importe)||0),0);
+  const reten=(f.conceptos||[]).filter(c=>c.tipo==='retencion').reduce((a,c)=>a+(Number(c.importe)||0),0);
+  const subtotal=base+bonif; const iva=Math.round(subtotal*(Number(f.alicuotaIva)||0)/100); const neto=subtotal+iva+reten;
+  return {base,bonif,reten,subtotal,iva,neto};
+}
+function tamboLiqForm(){
+  const campos=state._tamboCampos||[]; const cfgs=state._tamboCfgs||[]; const usinas=(state._tamboUsinas||[]);
+  const hoy=new Date();
+  state._tamboLiqForm={ usinaId: usinas[0]?.id||'', campoId: cfgs[0]?.campoId||campos[0]?.id||'',
+    periodo: hoy.toISOString().slice(0,7), fecha: hoy.toISOString().slice(0,10), numero:'',
+    litros:0, kgProteina:0, kgGrasa:0, kgGrasaSupera:0, precioKgProteina:usinas[0]?.precioKgProteina||0, precioKgGrasa:usinas[0]?.precioKgGrasa||0,
+    alicuotaIva: usinas[0]?.alicuotaIva!=null?usinas[0].alicuotaIva:21, conceptos:[], entregaIds:[], traido:false };
+  openModal({ title:'🧾 Nueva liquidación de leche', size:'max-w-3xl', body:`<div id="tliq-wrap"></div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="tamboLiqGuardar()">💾 Guardar liquidación</button>` });
+  tamboLiqRender();
+}
+function tamboLiqField(k,v){ state._tamboLiqForm[k]= (v==='')?'':(isNaN(v)?v:Number(v)); tamboLiqTotals(); }
+function tamboLiqConcField(i,v){ if(state._tamboLiqForm.conceptos[i]) state._tamboLiqForm.conceptos[i].importe=(v===''?0:Number(v)); tamboLiqTotals(); }
+function tamboLiqConcNombre(i,v){ if(state._tamboLiqForm.conceptos[i]) state._tamboLiqForm.conceptos[i].concepto=v; }
+function tamboLiqConcAdd(tipo){ state._tamboLiqForm.conceptos.push({concepto: tipo==='retencion'?'Retención':'Concepto', tipo: tipo||'otro', importe:0, auto:false}); tamboLiqRenderConc(); tamboLiqTotals(); }
+function tamboLiqConcDel(i){ state._tamboLiqForm.conceptos.splice(i,1); tamboLiqRenderConc(); tamboLiqTotals(); }
+function tamboLiqTraer(){
+  const f=state._tamboLiqForm; const us=(state._tamboUsinas||[]).find(u=>u.id===f.usinaId);
+  if(!us) return toast('Elegí la usina','warn'); if(!f.periodo) return toast('Elegí el mes','warn');
+  const [y,mm]=f.periodo.split('-').map(Number);
+  const desde=new Date(y,mm-1,1), hasta=new Date(y,mm,0,23,59,59);
+  const ents=(state._tamboEntregas||[]).filter(e=> (us.clienteId? e.usinaClienteId===us.clienteId : true) && new Date(e.fecha)>=desde && new Date(e.fecha)<=hasta);
+  const litros=ents.reduce((a,e)=>a+(Number(e.litros)||0),0);
+  const kgProt=ents.reduce((a,e)=>a+((Number(e.litros)||0)*(Number(e.proteinaPct)||0)/100),0);
+  const kgGrasa=ents.reduce((a,e)=>a+((Number(e.litros)||0)*(Number(e.grasaPct)||0)/100),0);
+  const wavg=(field)=>{ let n=0,d=0; ents.forEach(e=>{ const v=Number(e[field]); const l=Number(e.litros)||0; if(!isNaN(v)&&v>0){ n+=v*l; d+=l; } }); return d?n/d:null; };
+  const csAvg=wavg('celulasSomaticas'), ufcAvg=wavg('ufc'), tempAvg=wavg('temperatura');
+  f.litros=Math.round(litros); f.kgProteina=Math.round(kgProt); f.kgGrasa=Math.round(kgGrasa); f.kgGrasaSupera=0;
+  f.precioKgProteina=us.precioKgProteina||0; f.precioKgGrasa=us.precioKgGrasa||0; f.alicuotaIva=us.alicuotaIva!=null?us.alicuotaIva:21;
+  f.entregaIds=ents.filter(e=>!e.liquidacionId).map(e=>e.id);
+  const conc=[]; const kp=f.kgProteina;
+  const addBand=(tipo,val,lbl)=>{ const b=_tamboBandMatch(us.bonificaciones,tipo,val); if(b && b.valorPorKgProteina){ conc.push({concepto:`${lbl}${b.etiqueta?' ('+b.etiqueta+')':''}`, tipo, importe:Math.round(b.valorPorKgProteina*kp), auto:true}); } };
+  addBand('celulas',csAvg,'Células somáticas'); addBand('ufc',ufcAvg,'UFC'); addBand('temperatura',tempAvg,'Temperatura'); addBand('volumen',kp,'Volumen');
+  const san=(us.bonificaciones||[]).find(b=>b.tipo==='sanidad'); if(san&&san.valorPorKgProteina) conc.push({concepto:`Sanidad${san.etiqueta?' ('+san.etiqueta+')':''}`, tipo:'sanidad', importe:Math.round(san.valorPorKgProteina*kp), auto:true});
+  if(us.bonifFijaPorLitro) conc.push({concepto:'Bonificación fija por litro', tipo:'otro', importe:Math.round(us.bonifFijaPorLitro*f.litros), auto:true});
+  f.conceptos=conc; f.traido=true; f.usinaClienteId=us.clienteId||null; f.usinaId=us.id;
+  state._tamboLiqForm=f; tamboLiqRender();
+  if(!ents.length) toast('No hay entregas de esa usina en ese mes. Igual podés cargar los sólidos a mano.','warn');
+}
+function tamboLiqRenderConc(){
+  const f=state._tamboLiqForm; const box=$('#tliq-conc'); if(!box) return;
+  box.innerHTML=(f.conceptos||[]).map((c,i)=>`<div class="grid grid-cols-12 gap-2 mb-1 items-center">
+    <input class="input text-sm col-span-7" value="${esc(c.concepto||'')}" oninput="tamboLiqConcNombre(${i},this.value)"/>
+    <input type="number" step="0.01" class="input text-sm col-span-4 text-right" value="${c.importe!=null?c.importe:''}" oninput="tamboLiqConcField(${i},this.value)"/>
+    <button type="button" class="col-span-1 text-red-500 text-sm" onclick="tamboLiqConcDel(${i})">✕</button>
+  </div>`).join('')||`<div class="text-xs text-slate-400">Sin conceptos. Usá "Traer entregas del mes" o agregá a mano.</div>`;
+}
+function tamboLiqTotals(){ const t=tamboLiqCalc(); const box=$('#tliq-tot'); if(!box) return;
+  box.innerHTML=`<div class="flex justify-between"><span>Base (sólidos)</span><b>${fmt$(t.base)}</b></div>
+    <div class="flex justify-between"><span>Bonificaciones/descuentos</span><b class="${t.bonif<0?'text-red-600':'text-emerald-700'}">${fmt$(t.bonif)}</b></div>
+    <div class="flex justify-between border-t pt-1"><span>Subtotal</span><b>${fmt$(t.subtotal)}</b></div>
+    <div class="flex justify-between"><span>IVA (${fmtN(state._tamboLiqForm.alicuotaIva||0,1)}%)</span><b>${fmt$(t.iva)}</b></div>
+    ${t.reten?`<div class="flex justify-between"><span>Retención</span><b class="text-red-600">${fmt$(t.reten)}</b></div>`:''}
+    <div class="flex justify-between border-t pt-1 text-base"><span class="font-semibold">Neto a cobrar</span><b class="text-emerald-700">${fmt$(t.neto)}</b></div>`;
+}
+function tamboLiqRender(){
+  const f=state._tamboLiqForm; const campos=state._tamboCampos||[]; const usinas=state._tamboUsinas||[];
+  const campoOpts=campos.map(c=>`<option value="${esc(c.id)}" ${f.campoId===c.id?'selected':''}>${esc(c.nombre||'Campo')}</option>`).join('');
+  const usinaOpts=usinas.map(u=>`<option value="${esc(u.id)}" ${f.usinaId===u.id?'selected':''}>${esc(u.nombre)}</option>`).join('');
+  const wrap=$('#tliq-wrap'); if(!wrap) return;
+  wrap.innerHTML=`
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div><label class="label">Usina *</label><select class="input" onchange="tamboLiqField('usinaId',this.value)">${usinaOpts}</select></div>
+      <div><label class="label">Campo *</label><select class="input" onchange="tamboLiqField('campoId',this.value)">${campoOpts}</select></div>
+      <div><label class="label">Mes *</label><input type="month" class="input" value="${esc(f.periodo||'')}" onchange="tamboLiqField('periodo',this.value)"/></div>
+      <div class="flex items-end"><button class="btn btn-secondary w-full" onclick="tamboLiqTraer()">📥 Traer entregas del mes</button></div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-2">
+      <div><label class="label">Fecha de liquidación</label><input type="date" class="input" value="${esc(f.fecha||'')}" onchange="tamboLiqField('fecha',this.value)"/></div>
+      <div><label class="label">N° comprobante</label><input class="input" value="${esc(f.numero||'')}" oninput="tamboLiqField('numero',this.value)"/></div>
+      <div><label class="label">Litros del período</label><input type="number" step="0.01" class="input" value="${f.litros!=null?f.litros:''}" oninput="tamboLiqField('litros',this.value)"/></div>
+      <div><label class="label">IVA (%)</label><input type="number" step="0.1" class="input" value="${f.alicuotaIva!=null?f.alicuotaIva:''}" oninput="tamboLiqField('alicuotaIva',this.value)"/></div>
+    </div>
+    <div class="mt-3 p-2 rounded-lg bg-slate-50 border border-slate-200">
+      <div class="text-xs font-semibold text-slate-700 mb-1">Sólidos (copiá del detalle de la usina)</div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div><label class="label text-xs">Kg proteína</label><input type="number" step="0.01" class="input" value="${f.kgProteina!=null?f.kgProteina:''}" oninput="tamboLiqField('kgProteina',this.value)"/></div>
+        <div><label class="label text-xs">Precio $/kg proteína</label><input type="number" step="0.001" class="input" value="${f.precioKgProteina!=null?f.precioKgProteina:''}" oninput="tamboLiqField('precioKgProteina',this.value)"/></div>
+        <div><label class="label text-xs">Kg grasa (total)</label><input type="number" step="0.01" class="input" value="${f.kgGrasa!=null?f.kgGrasa:''}" oninput="tamboLiqField('kgGrasa',this.value)"/></div>
+        <div><label class="label text-xs">Kg grasa que supera</label><input type="number" step="0.01" class="input" value="${f.kgGrasaSupera!=null?f.kgGrasaSupera:''}" oninput="tamboLiqField('kgGrasaSupera',this.value)"/></div>
+        <div><label class="label text-xs">Precio $/kg grasa supera</label><input type="number" step="0.001" class="input" value="${f.precioKgGrasa!=null?f.precioKgGrasa:''}" oninput="tamboLiqField('precioKgGrasa',this.value)"/></div>
+      </div>
+    </div>
+    <div class="mt-3">
+      <div class="flex items-center justify-between mb-1 flex-wrap gap-1">
+        <div class="text-sm font-semibold text-slate-800">Bonificaciones / descuentos (editables)</div>
+        <div class="flex gap-1"><button class="btn btn-ghost text-xs" onclick="tamboLiqConcAdd('otro')">+ Concepto</button><button class="btn btn-ghost text-xs text-red-600" onclick="tamboLiqConcAdd('retencion')">+ Retención</button></div>
+      </div>
+      <div id="tliq-conc"></div>
+    </div>
+    <div class="kpi mt-3 text-sm" id="tliq-tot"></div>
+    <div class="mt-2"><label class="label">Observaciones</label><input class="input" value="${esc(f.observaciones||'')}" oninput="tamboLiqField('observaciones',this.value)"/></div>`;
+  tamboLiqRenderConc(); tamboLiqTotals();
+}
+async function tamboLiqGuardar(){
+  const f=state._tamboLiqForm; const us=(state._tamboUsinas||[]).find(u=>u.id===f.usinaId);
+  if(!f.usinaId) return toast('Elegí la usina','warn'); if(!f.campoId) return toast('Elegí el campo','warn');
+  if(!((Number(f.kgProteina)||0)>0)) return toast('Cargá los kg de proteína (base del pago)','warn');
+  const body={ campoId:f.campoId, usinaId:f.usinaId, usinaClienteId:(us&&us.clienteId)||f.usinaClienteId||null,
+    periodo:f.periodo||null, fecha:f.fecha||null, numero:f.numero||null,
+    litros:Number(f.litros)||0, kgProteina:Number(f.kgProteina)||0, kgGrasa:Number(f.kgGrasa)||0, kgGrasaSupera:Number(f.kgGrasaSupera)||0,
+    precioKgProteina:Number(f.precioKgProteina)||0, precioKgGrasa:Number(f.precioKgGrasa)||0, alicuotaIva:Number(f.alicuotaIva)||0,
+    conceptos:(f.conceptos||[]), entregaIds:(f.entregaIds||[]), observaciones:f.observaciones||null };
+  if(!body.usinaClienteId) { if(!confirm('La usina no tiene un Cliente vinculado, así que esta liquidación NO va a generar saldo en cuenta corriente. ¿Guardar igual?')) return; }
+  try{ await api('/api/tambo/liquidaciones',{method:'POST',body:JSON.stringify(body)});
+    toast('Liquidación guardada','success'); closeModal(); pages.tambo();
+  }catch(e){ toast(e.message,'error'); }
+}
+async function tamboLiqDel(id){
+  if(!confirm('¿Anular esta liquidación? Se borra el saldo de la cuenta corriente y las entregas vuelven a quedar libres.')) return;
+  try{ await api('/api/tambo/liquidaciones/'+id,{method:'DELETE'}); toast('Liquidación anulada','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); }
 }
 
 pages.secado = async function() {

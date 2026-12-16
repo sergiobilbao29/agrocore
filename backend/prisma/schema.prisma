@@ -158,6 +158,9 @@ model Company {
   resumenesTarjeta   ResumenTarjeta[]
   tickets            Ticket[]
   tamboConfigs       TamboConfig[]
+  tamboEntregas      TamboEntrega[]
+  tamboUsinas        TamboUsina[]
+  tamboLiquidaciones TamboLiquidacion[]
 
 }
 
@@ -2985,6 +2988,134 @@ model TamboConfig {
 
   @@unique([companyId, campoId])
   @@index([companyId])
+}
+
+// v2.499.46 — Tambo Etapa 2.
+// Entrega de leche a la usina (lo que se lleva el camion), con la calidad del informe.
+model TamboEntrega {
+  id               String   @id @default(cuid())
+  companyId        String
+  campoId          String
+  fecha            DateTime
+  litros           Float    @default(0)
+  usinaClienteId   String?                    // la usina/cooperativa (un Cliente/tercero)
+  tanqueDepositoId String?                    // si se descuenta del tanque (opcional)
+  remito           String?
+  transportista    String?
+  // Calidad del informe de entregas (todo opcional)
+  grasaPct         Float?                     // % de grasa butirosa
+  proteinaPct      Float?                     // % de proteina
+  crioscopia       Float?                     // agua (aguada si > 0.525)
+  celulasSomaticas Float?                     // en miles
+  ufc              Float?                     // recuento bacteriano, en miles
+  urea             Float?
+  temperatura      Float?
+  inhibidores      Boolean  @default(false)   // antibioticos detectados
+  observaciones    String?
+  estado           String   @default("confirmado") // borrador | confirmado | anulado
+  liquidacionId    String?                    // a que liquidacion mensual pertenece
+  referencia       String?                    // para el movimiento de stock si descuenta tanque
+  createdAt        DateTime @default(now())
+  createdBy        String?
+  updatedAt        DateTime @updatedAt
+  updatedBy        String?
+
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, campoId, fecha])
+  @@index([liquidacionId])
+}
+
+// Usina/cooperativa compradora + su esquema de pago (editable).
+model TamboUsina {
+  id               String   @id @default(cuid())
+  companyId        String
+  nombre           String
+  clienteId        String?                    // Cliente/tercero asociado (para la cuenta corriente)
+  precioKgProteina Float?                     // precio base por kg de proteina
+  precioKgGrasa    Float?                     // precio por kg de grasa que supera el umbral
+  umbralGrasa      Float?                     // % de grasa a partir del cual se paga aparte
+  bonifFijaPorLitro Float?                    // bonificacion fija por litro
+  alicuotaIva      Float?    @default(21)     // % de IVA de la leche (ej. Cotagua liquida al 21%)
+  activo           Boolean  @default(true)
+  observaciones    String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bonificaciones   TamboUsinaBonif[]
+
+  @@index([companyId])
+}
+
+// Tabla de bandas de bonificacion/descuento por calidad de una usina.
+model TamboUsinaBonif {
+  id                 String   @id @default(cuid())
+  companyId          String
+  usinaId            String
+  tipo               String   // ufc | celulas | temperatura | volumen | sanidad | otro
+  etiqueta           String?  // texto libre (ej "Libre ambas")
+  desde              Float?   // limite inferior de la banda (o null)
+  hasta              Float?   // limite superior de la banda (o null)
+  valorPorKgProteina Float    @default(0) // $ por kg de proteina (puede ser negativo)
+  orden              Int      @default(0)
+
+  usina              TamboUsina @relation(fields: [usinaId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([usinaId])
+}
+
+// Liquidacion mensual de la usina (clon conceptual de LiquidacionCereal, pago por solidos).
+model TamboLiquidacion {
+  id                 String   @id @default(cuid())
+  companyId          String
+  campoId            String
+  usinaClienteId     String?                  // cliente (usina) para la cuenta corriente
+  usinaId            String?                  // TamboUsina usada (esquema de pago)
+  periodo            String?                  // ej "oct-26"
+  fecha              DateTime
+  numero             String?
+  litros             Float    @default(0)
+  kgProteina         Float    @default(0)
+  kgGrasa            Float    @default(0)
+  kgGrasaSupera      Float    @default(0)
+  precioKgProteina   Float    @default(0)
+  precioKgGrasa      Float    @default(0)
+  bruto              Float    @default(0)     // base por solidos
+  totalBonificaciones Float   @default(0)     // suma de conceptos (+/-)
+  alicuotaIva        Float    @default(0)
+  iva                Float    @default(0)
+  neto               Float    @default(0)     // a cobrar
+  fechaCobroEst      DateTime?
+  cobrado            Boolean  @default(false)
+  documento          String?
+  observaciones      String?
+  createdAt          DateTime @default(now())
+  createdBy          String?
+  updatedAt          DateTime @updatedAt
+
+  company            Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  conceptos          TamboLiquidacionConcepto[]
+
+  @@index([companyId, campoId])
+}
+
+// Lineas de bonificacion/descuento de una liquidacion (calculadas o editadas a mano).
+model TamboLiquidacionConcepto {
+  id             String   @id @default(cuid())
+  liquidacionId  String
+  concepto       String
+  tipo           String?  // ufc | celulas | temperatura | volumen | sanidad | base | otro
+  cantidadKg     Float?   // normalmente kg de proteina
+  precio         Float?   // $ por kg
+  importe        Float    @default(0)
+  auto           Boolean  @default(true)  // true = calculado por la tabla; false = editado a mano
+  orden          Int      @default(0)
+
+  liquidacion    TamboLiquidacion @relation(fields: [liquidacionId], references: [id], onDelete: Cascade)
+
+  @@index([liquidacionId])
 }
 
 model Rodeo {

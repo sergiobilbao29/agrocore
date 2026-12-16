@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.45';
+const AGROCORE_VERSION = '2.499.46';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13084,6 +13084,209 @@ app.post('/api/tambo/config', requireCompany, requirePermission('stock:create'),
         : tx.tamboConfig.create({ data: { ...base, createdBy: req.user?.id || null } });
     });
     res.status(201).json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
+
+// --- Tambo Etapa 2a: entregas de leche a la usina (con la calidad del informe) ---
+function _tamboEntregaData(d) {
+  const n = (v) => (v != null && v !== '') ? Number(v) : null;
+  return {
+    fecha: d.fecha ? new Date(d.fecha) : new Date(),
+    litros: Number(d.litros) || 0,
+    usinaClienteId: d.usinaClienteId || null,
+    tanqueDepositoId: d.tanqueDepositoId || null,
+    remito: d.remito || null, transportista: d.transportista || null,
+    grasaPct: n(d.grasaPct), proteinaPct: n(d.proteinaPct), crioscopia: n(d.crioscopia),
+    celulasSomaticas: n(d.celulasSomaticas), ufc: n(d.ufc), urea: n(d.urea), temperatura: n(d.temperatura),
+    inhibidores: !!d.inhibidores, observaciones: d.observaciones || null,
+  };
+}
+app.get('/api/tambo/entregas', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const where = { companyId: req.companyId };
+    if (req.query.campoId) where.campoId = String(req.query.campoId);
+    if (req.query.desde || req.query.hasta) { where.fecha = {}; if (req.query.desde) where.fecha.gte = new Date(req.query.desde); if (req.query.hasta) where.fecha.lte = new Date(req.query.hasta); }
+    const data = await prisma.tamboEntrega.findMany({ where, orderBy: { fecha: 'desc' }, take: 500 });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.post('/api/tambo/entregas', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const d = req.body || {};
+    if (!d.campoId) return res.status(400).json({ ok: false, error: 'Falta el campo del tambo' });
+    if (!(Number(d.litros) > 0)) return res.status(400).json({ ok: false, error: 'Carga los litros entregados' });
+    const campo = await prisma.campo.findFirst({ where: { id: String(d.campoId), companyId: req.companyId } });
+    if (!campo) return res.status(400).json({ ok: false, error: 'Campo no valido' });
+    const base = _tamboEntregaData(d);
+    const out = await prisma.$transaction(async (tx) => {
+      const ent = await tx.tamboEntrega.create({ data: { companyId: req.companyId, campoId: campo.id, ...base, createdBy: req.user?.id || null } });
+      if (ent.tanqueDepositoId) {
+        const cfg = await tx.tamboConfig.findFirst({ where: { companyId: req.companyId, campoId: campo.id } });
+        if (cfg?.productoLecheId) await tx.movimiento.create({ data: { companyId: req.companyId, productoId: cfg.productoLecheId, depositoId: ent.tanqueDepositoId, fecha: ent.fecha, tipo: 'egreso', motivo: 'tambo_entrega', cantidad: ent.litros, referencia: 'TENT-' + ent.id, observaciones: 'Entrega de leche a la usina', userId: req.user?.id || null } });
+      }
+      return ent;
+    });
+    res.status(201).json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
+app.put('/api/tambo/entregas/:id', requireCompany, requirePermission('stock:update'), async (req, res, next) => {
+  try {
+    const ex = await prisma.tamboEntrega.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!ex) return res.status(404).json({ ok: false, error: 'Entrega no encontrada' });
+    if (ex.liquidacionId) return res.status(400).json({ ok: false, error: 'La entrega ya esta en una liquidacion; sacala de la liquidacion para editarla.' });
+    const base = _tamboEntregaData({ ...ex, ...req.body });
+    const out = await prisma.$transaction(async (tx) => {
+      await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: 'TENT-' + ex.id } });
+      const ent = await tx.tamboEntrega.update({ where: { id: ex.id }, data: { ...base, updatedBy: req.user?.id || null } });
+      if (ent.tanqueDepositoId) {
+        const cfg = await tx.tamboConfig.findFirst({ where: { companyId: req.companyId, campoId: ent.campoId } });
+        if (cfg?.productoLecheId) await tx.movimiento.create({ data: { companyId: req.companyId, productoId: cfg.productoLecheId, depositoId: ent.tanqueDepositoId, fecha: ent.fecha, tipo: 'egreso', motivo: 'tambo_entrega', cantidad: ent.litros, referencia: 'TENT-' + ent.id, observaciones: 'Entrega de leche a la usina', userId: req.user?.id || null } });
+      }
+      return ent;
+    });
+    res.json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
+app.delete('/api/tambo/entregas/:id', requireCompany, requirePermission('stock:delete'), async (req, res, next) => {
+  try {
+    const ex = await prisma.tamboEntrega.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!ex) return res.status(404).json({ ok: false, error: 'No encontrada' });
+    if (ex.liquidacionId) return res.status(400).json({ ok: false, error: 'La entrega esta en una liquidacion; quitala de ahi primero.' });
+    await prisma.$transaction(async (tx) => {
+      await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: 'TENT-' + ex.id } });
+      await tx.tamboEntrega.delete({ where: { id: ex.id } });
+    });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// --- Tambo Etapa 2b: usinas (industria) + tabla de bonificaciones por calidad ---
+function _tamboUsinaBase(d) {
+  const n = (v) => (v != null && v !== '') ? Number(v) : null;
+  return { nombre: String(d.nombre || '').trim(), clienteId: d.clienteId || null,
+    precioKgProteina: n(d.precioKgProteina), precioKgGrasa: n(d.precioKgGrasa), umbralGrasa: n(d.umbralGrasa),
+    bonifFijaPorLitro: n(d.bonifFijaPorLitro), alicuotaIva: (d.alicuotaIva != null && d.alicuotaIva !== '') ? Number(d.alicuotaIva) : 21,
+    activo: d.activo !== false, observaciones: d.observaciones || null };
+}
+function _tamboBonifRows(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(b => b && b.tipo).map((b, i) => ({
+    tipo: String(b.tipo), etiqueta: b.etiqueta || null,
+    desde: (b.desde != null && b.desde !== '') ? Number(b.desde) : null,
+    hasta: (b.hasta != null && b.hasta !== '') ? Number(b.hasta) : null,
+    valorPorKgProteina: Number(b.valorPorKgProteina) || 0, orden: i }));
+}
+app.get('/api/tambo/usinas', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const data = await prisma.tamboUsina.findMany({ where: { companyId: req.companyId }, include: { bonificaciones: { orderBy: [{ tipo: 'asc' }, { orden: 'asc' }] } }, orderBy: { nombre: 'asc' } });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.post('/api/tambo/usinas', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const d = req.body || {}; if (!String(d.nombre || '').trim()) return res.status(400).json({ ok: false, error: 'Pone el nombre de la usina' });
+    const row = await prisma.tamboUsina.create({ data: { companyId: req.companyId, ..._tamboUsinaBase(d),
+      bonificaciones: { create: _tamboBonifRows(d.bonificaciones).map(r => ({ companyId: req.companyId, ...r })) } }, include: { bonificaciones: true } });
+    res.status(201).json({ ok: true, data: row });
+  } catch (e) { next(e); }
+});
+app.put('/api/tambo/usinas/:id', requireCompany, requirePermission('stock:update'), async (req, res, next) => {
+  try {
+    const ex = await prisma.tamboUsina.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!ex) return res.status(404).json({ ok: false, error: 'Usina no encontrada' });
+    const d = req.body || {};
+    const row = await prisma.$transaction(async (tx) => {
+      await tx.tamboUsina.update({ where: { id: ex.id }, data: _tamboUsinaBase(d) });
+      if (Array.isArray(d.bonificaciones)) {
+        await tx.tamboUsinaBonif.deleteMany({ where: { usinaId: ex.id } });
+        for (const r of _tamboBonifRows(d.bonificaciones)) await tx.tamboUsinaBonif.create({ data: { companyId: req.companyId, usinaId: ex.id, ...r } });
+      }
+      return tx.tamboUsina.findFirst({ where: { id: ex.id }, include: { bonificaciones: true } });
+    });
+    res.json({ ok: true, data: row });
+  } catch (e) { next(e); }
+});
+app.delete('/api/tambo/usinas/:id', requireCompany, requirePermission('stock:delete'), async (req, res, next) => {
+  try {
+    const ex = await prisma.tamboUsina.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!ex) return res.status(404).json({ ok: false, error: 'No encontrada' });
+    const usada = await prisma.tamboLiquidacion.count({ where: { companyId: req.companyId, usinaId: ex.id } });
+    if (usada > 0) return res.status(400).json({ ok: false, error: 'La usina tiene liquidaciones; desactivala en lugar de borrarla.' });
+    await prisma.tamboUsina.delete({ where: { id: ex.id } });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// --- Tambo Etapa 2c: liquidación mensual por sólidos + cuenta corriente ---
+app.get('/api/tambo/liquidaciones', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const where = { companyId: req.companyId };
+    if (req.query.campoId) where.campoId = String(req.query.campoId);
+    const data = await prisma.tamboLiquidacion.findMany({ where, orderBy: { fecha: 'desc' }, take: 300 });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.get('/api/tambo/liquidaciones/:id', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
+  try {
+    const l = await prisma.tamboLiquidacion.findFirst({ where: { id: req.params.id, companyId: req.companyId }, include: { conceptos: { orderBy: { orden: 'asc' } } } });
+    if (!l) return res.status(404).json({ ok: false, error: 'No encontrada' });
+    const entregas = await prisma.tamboEntrega.findMany({ where: { companyId: req.companyId, liquidacionId: l.id } });
+    res.json({ ok: true, data: { ...l, entregas } });
+  } catch (e) { next(e); }
+});
+app.post('/api/tambo/liquidaciones', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const d = req.body || {};
+    if (!d.campoId) return res.status(400).json({ ok: false, error: 'Falta el campo' });
+    const num = (v) => Number(v) || 0;
+    const conceptos = (Array.isArray(d.conceptos) ? d.conceptos : []).filter(c => c && (c.concepto || c.importe)).map((c, i) => ({
+      concepto: String(c.concepto || 'Concepto'), tipo: c.tipo || null,
+      cantidadKg: (c.cantidadKg != null && c.cantidadKg !== '') ? Number(c.cantidadKg) : null,
+      precio: (c.precio != null && c.precio !== '') ? Number(c.precio) : null,
+      importe: Number(c.importe) || 0, auto: c.auto !== false, orden: i,
+    }));
+    const kgProteina = num(d.kgProteina), kgGrasaSupera = num(d.kgGrasaSupera);
+    const precioKgProteina = num(d.precioKgProteina), precioKgGrasa = num(d.precioKgGrasa);
+    const bruto = _round2(kgProteina * precioKgProteina + kgGrasaSupera * precioKgGrasa);
+    const bonif = _round2(conceptos.filter(c => c.tipo !== 'retencion').reduce((a, c) => a + c.importe, 0));
+    const reten = _round2(conceptos.filter(c => c.tipo === 'retencion').reduce((a, c) => a + c.importe, 0)); // negativo
+    const subtotal = _round2(bruto + bonif);
+    const alicuotaIva = num(d.alicuotaIva);
+    const iva = _round2(subtotal * alicuotaIva / 100);
+    const neto = _round2(subtotal + iva + reten);
+    const entregaIds = (Array.isArray(d.entregaIds) ? d.entregaIds : []);
+    const out = await prisma.$transaction(async (tx) => {
+      const liq = await tx.tamboLiquidacion.create({ data: {
+        companyId: req.companyId, campoId: String(d.campoId), usinaClienteId: d.usinaClienteId || null, usinaId: d.usinaId || null,
+        periodo: d.periodo || null, fecha: d.fecha ? new Date(d.fecha) : new Date(), numero: d.numero || null,
+        litros: num(d.litros), kgProteina, kgGrasa: num(d.kgGrasa), kgGrasaSupera, precioKgProteina, precioKgGrasa,
+        bruto, totalBonificaciones: bonif, alicuotaIva, iva, neto,
+        fechaCobroEst: d.fechaCobroEst ? new Date(d.fechaCobroEst) : null, documento: d.documento || null, observaciones: d.observaciones || null,
+        createdBy: req.user?.id || null,
+        conceptos: { create: conceptos },
+      }});
+      if (entregaIds.length) await tx.tamboEntrega.updateMany({ where: { companyId: req.companyId, id: { in: entregaIds }, liquidacionId: null }, data: { liquidacionId: liq.id } });
+      // Cuenta corriente: la usina (cliente) nos debe el neto a cobrar.
+      if (d.usinaClienteId && neto !== 0) {
+        await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo: 'cliente', contactoId: d.usinaClienteId, fecha: liq.fecha,
+          detalle: `Liquidación leche ${liq.periodo || ''}`.trim(), referencia: 'LIQLECHE-' + liq.id,
+          debe: neto > 0 ? neto : 0, haber: neto < 0 ? -neto : 0, vencimiento: liq.fechaCobroEst || null, categoria: 'liquidacion_leche' } });
+      }
+      return liq;
+    });
+    res.status(201).json({ ok: true, data: out });
+  } catch (e) { next(e); }
+});
+app.delete('/api/tambo/liquidaciones/:id', requireCompany, requirePermission('stock:delete'), async (req, res, next) => {
+  try {
+    const l = await prisma.tamboLiquidacion.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!l) return res.status(404).json({ ok: false, error: 'No encontrada' });
+    if (l.cobrado) return res.status(400).json({ ok: false, error: 'La liquidacion figura cobrada; deshace el cobro primero.' });
+    await prisma.$transaction(async (tx) => {
+      await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, referencia: 'LIQLECHE-' + l.id } });
+      await tx.tamboEntrega.updateMany({ where: { companyId: req.companyId, liquidacionId: l.id }, data: { liquidacionId: null } });
+      await tx.tamboLiquidacion.delete({ where: { id: l.id } });
+    });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 
