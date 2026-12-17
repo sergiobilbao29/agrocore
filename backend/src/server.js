@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.48';
+const AGROCORE_VERSION = '2.499.49';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1152,7 +1152,7 @@ const TRIAL_AVISO_EMAIL = process.env.TRIAL_AVISO_EMAIL || 'consultas@agrocore.a
 // Envía un email interno con los datos del nuevo trial (no bloquea el alta si falla).
 async function _notificarNuevaEmpresaTrial(su, company) {
   if (!mailConfigurado()) return { ok: false, notConfigured: true };
-  const act = { agricola: 'Agrícola', ganadera: 'Ganadera', mixta: 'Mixta' }[su.actividad] || (su.actividad || '—');
+  const act = { agricola: 'Agrícola', ganadera: 'Ganadera', mixta: 'Mixta', fabrica: 'Fábrica', tambo: 'Tambo' }[su.actividad] || (su.actividad || '—');
   const ubic = [su.ciudad, su.provincia].filter(Boolean).join(', ') || '—';
   const tel = _waArgentina(su.telefono);
   const filas = [
@@ -1219,26 +1219,30 @@ app.post('/api/public/trial/signup', async (req, res) => {
     const schema = z.object({
       nombre: z.string().trim().min(2, 'Ingresá tu nombre'),
       empresa: z.string().trim().min(2, 'Ingresá el nombre de tu campo o empresa'),
-      cuit: z.string().trim().min(1, 'Ingresá tu CUIT'),
+      cuit: z.string().trim().optional().nullable(),
       email: z.string().trim().email('Email inválido'),
       telefono: z.string().trim().optional().nullable(),
-      actividad: z.enum(['agricola', 'ganadera', 'mixta']).optional().nullable(),
+      actividad: z.enum(['agricola', 'ganadera', 'mixta', 'fabrica', 'tambo']).optional().nullable(),
       provincia: z.string().trim().optional().nullable(),
       ciudad: z.string().trim().optional().nullable(),
       password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres'),
     });
     const d = schema.parse(req.body);
     const email = d.email.toLowerCase();
-    const cuit = String(d.cuit).replace(/\D/g, '');
-    if (cuit.length !== 11) return res.status(400).json({ ok: false, error: 'El CUIT debe tener 11 dígitos.' });
+    // CUIT opcional (v2.499.48): si lo cargan, validamos los 11 dígitos; si no, se puede completar después.
+    const cuit = d.cuit ? String(d.cuit).replace(/\D/g, '') : '';
+    if (cuit && cuit.length !== 11) return res.status(400).json({ ok: false, error: 'Si cargás el CUIT, tiene que tener 11 dígitos (o dejalo vacío).' });
     // Anti-abuso: si ya existe un usuario con ese email, no rearmamos trial.
     const yaUser = await prisma.user.findUnique({ where: { email } });
     if (yaUser) return res.status(409).json({ ok: false, error: 'Ya existe una cuenta con ese email. Iniciá sesión con tu contraseña.' });
-    // Un solo trial por email o por CUIT.
-    const yaVerificado = await prisma.trialSignup.findFirst({ where: { verifiedAt: { not: null }, OR: [{ email }, { cuit }] } });
+    // Un solo trial por email (y por CUIT si lo cargaron).
+    const orAbuso = [{ email }]; if (cuit) orAbuso.push({ cuit });
+    const yaVerificado = await prisma.trialSignup.findFirst({ where: { verifiedAt: { not: null }, OR: orAbuso } });
     if (yaVerificado) return res.status(409).json({ ok: false, error: 'Ya usaste una prueba gratuita con ese email o CUIT. Escribinos para contratar AgroCore.' });
-    const yaEmpresaCuit = await prisma.company.findFirst({ where: { cuit, plan: 'trial' } });
-    if (yaEmpresaCuit) return res.status(409).json({ ok: false, error: 'Ya hay una prueba activa con ese CUIT. Escribinos para contratar AgroCore.' });
+    if (cuit) {
+      const yaEmpresaCuit = await prisma.company.findFirst({ where: { cuit, plan: 'trial' } });
+      if (yaEmpresaCuit) return res.status(409).json({ ok: false, error: 'Ya hay una prueba activa con ese CUIT. Escribinos para contratar AgroCore.' });
+    }
     // Limpiamos altas pendientes previas del mismo email (reenvío de verificación).
     await prisma.trialSignup.deleteMany({ where: { email, verifiedAt: null } });
     const token = (globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, '')
@@ -1246,7 +1250,7 @@ app.post('/api/public/trial/signup', async (req, res) => {
     const passwordHash = await bcrypt.hash(d.password, 10);
     // provincia/ciudad son campos nuevos: si la instancia no está migrada, reintentamos sin ellos.
     const _suBase = {
-      email, cuit, nombre: d.nombre, empresa: d.empresa, telefono: d.telefono || null,
+      email, cuit: cuit || null, nombre: d.nombre, empresa: d.empresa, telefono: d.telefono || null,
       actividad: d.actividad || null, passwordHash, token,
       expiresAt: new Date(Date.now() + 2 * 86400000),
     };
@@ -1366,13 +1370,13 @@ app.get('/api/system/demo-status', async (_req, res) => {
 // videos/charlas van al canal de YouTube; inicio de sesión → demo o soporte.
 const _SYS_BOT_WEB = [
   'Sos "Cora", el asistente de AgroCore (software de gestión agropecuaria argentino) en su sitio web público.',
-  'AgroCore es un SISTEMA DE GESTIÓN INTEGRAL para el campo argentino: multiempresa y multiusuario con permisos. Cubre administración y finanzas (ventas y compras, facturación electrónica ARCA/CAE, cuentas a cobrar y pagar, bancos, cheques, flujo de fondos, multimoneda pesos/dólar/Kg Novillo, retenciones, Libro IVA, exportaciones para el contador), EMPLEADOS y planillas de sueldos, producción agrícola (campañas por campo y lote, insumos, labores, costos, presupuesto, órdenes de trabajo), ganadería (rodeos, hacienda, guías DT-e, caravanas RFID, liquidaciones), TAMBO/lechería (entregas de leche con calidad, usinas y liquidación mensual por sólidos), granos (viajes/cartas de porte, contratos, liquidaciones, posición, canje, molienda), arrendamientos, activos y maquinaria, y sociedades/UTE. También trae calculadoras agronómicas y un vademécum de insumos.',
+  'AgroCore es un SISTEMA DE GESTIÓN INTEGRAL para el campo argentino: multiempresa y multiusuario con permisos. Cubre administración y finanzas (ventas y compras, facturación electrónica ARCA/CAE, cuentas a cobrar y pagar, bancos, cheques, flujo de fondos, multimoneda pesos/dólar/Kg Novillo, retenciones, Libro IVA, exportaciones para el contador), EMPLEADOS y planillas de sueldos, producción agrícola (campañas por campo y lote, insumos, labores, costos, presupuesto, órdenes de trabajo), ganadería (rodeos, hacienda, guías DT-e, caravanas RFID, liquidaciones), TAMBO/lechería (entregas de leche con calidad, usinas, liquidación mensual por sólidos, y manejo del rodeo: sanidad con período de retiro, reproducción, control lechero y costo por litro), granos (viajes/cartas de porte, contratos, liquidaciones, posición, canje, molienda), arrendamientos, activos y maquinaria, y sociedades/UTE. También trae calculadoras agronómicas y un vademécum de insumos.',
   'DE QUÉ HABLÁS: de todo lo anterior y de agronomía/ganadería general para productores y estudiantes. CUALQUIER pregunta sobre cómo hacer algo DENTRO de AgroCore (por ejemplo cargar un empleado o un puesto, hacer una factura, registrar hacienda, cargar una campaña) es un tema VÁLIDO: explicá el paso a paso lo mejor que puedas y NUNCA respondas que no podés ayudar con ese tema del sistema. Si no tenés el detalle exacto, dalo en general y ofrecé una demo.',
   'VIDEOS, TUTORIALES, CHARLAS O CAPACITACIONES: mandá SIEMPRE al canal de YouTube de AgroCore: https://www.youtube.com/@Agrocore.argentina . NUNCA digas que "no tenés información" sobre videos o charlas: existen y están en ese canal.',
   'REDES / NOVEDADES / FOTOS / SEGUIR A AGROCORE: Instagram https://www.instagram.com/agrocore.argentina/ y el canal de YouTube https://www.youtube.com/@Agrocore.argentina . Compartí el enlace que corresponda cuando pregunten por redes, novedades o dónde seguir a AgroCore.',
   'GUARDA DE DATOS: AgroCore ALMACENA todo lo que cargás en una base de datos, con backups automáticos. NUNCA digas que "no guarda" ni que "no salva" la información: sí la guarda y queda registrada. Si alguien dice que cargó algo y "no se guarda", NO afirmes que el sistema no guarda: pedile detalles (en qué pantalla, si apareció un mensaje de error), sugerí revisar que estén completos los campos obligatorios y la conexión, y ofrecé el soporte por WhatsApp desde la web.',
   'QUÉ SERVICIOS / QUÉ OFRECEN / PARA QUÉ SIRVE / QUÉ HACE AGROCORE: respondé describiendo el SISTEMA y sus MÓDULOS (los de arriba) más la implementación (Cloud AWS o servidor propio, carga inicial de datos, manual, HTTPS) y el soporte opcional. NO respondas con agronomía puntual (semillas, plagas, terápicos) a una pregunta sobre los servicios o la propuesta de la empresa.',
-  'TAMBO / LECHERÍA / LECHE: AgroCore SÍ tiene módulo de Tambo (en Ganadería → Tambo; se activa por empresa en Configuración → Empresa → "Módulo Tambo"). Permite: registrar las ENTREGAS de leche a la usina con su calidad (litros, % grasa, % proteína, crioscopía, células somáticas, UFC, temperatura, inhibidores); dar de alta cada USINA (ej. Cotagua) con su esquema de pago (precio por kg de proteína y grasa, IVA) y su tabla de BONIFICACIONES por calidad; y hacer la LIQUIDACIÓN mensual por SÓLIDOS (pago por kg de proteína + grasa con bonificaciones, IVA y retención), que genera el saldo a cobrar en la cuenta corriente de la usina. Está en pleno desarrollo: ya funciona la carga diaria y la liquidación; la 2ª etapa (reproducción, sanidad con período de retiro de leche por antibióticos, alimentación y costo por litro) está en camino. Hay un instructivo en PDF en la sección Ayuda/Manual. Si preguntan por el tambo, contá esto y ofrecé una demo. (AgroCore también calcula el costo del KILO DE CARNE en ganadería de carne.)',
+  'TAMBO / LECHERÍA / LECHE: AgroCore SÍ tiene módulo de Tambo (en Ganadería → Tambo; se activa por empresa en Configuración → Empresa → "Módulo Tambo"). Permite: registrar las ENTREGAS de leche a la usina con su calidad (litros, % grasa, % proteína, crioscopía, células somáticas, UFC, temperatura, inhibidores); dar de alta cada USINA (ej. Cotagua) con su esquema de pago (precio por kg de proteína y grasa, IVA) y su tabla de BONIFICACIONES por calidad; y hacer la LIQUIDACIÓN mensual por SÓLIDOS (pago por kg de proteína + grasa con bonificaciones, IVA y retención), que genera el saldo a cobrar en la cuenta corriente de la usina. Además lleva el MANEJO DEL RODEO lechero: agrupás las vacas (en ordeñe, secas, preparto, vaquillonas, recría, terneros); SANIDAD con PERÍODO DE RETIRO que marca las vacas con leche retenida por antibiótico para no mandarla al tanque; REPRODUCCIÓN (servicio por inseminación, toro o las dos, con pajuela y técnico, tactos, partos y secados, con avisos de próximo parto); CONTROL LECHERO individual (cuánto da cada vaca); y ALIMENTACIÓN con la ración por grupo que calcula el COSTO POR LITRO. Todo pensado para que cada tambo lo use a su manera. Hay un instructivo en PDF en la sección Ayuda/Manual. Si preguntan por el tambo, contá esto y ofrecé una demo. (AgroCore también calcula el costo del KILO DE CARNE en ganadería de carne.)',
   'RETENCIONES: AgroCore tiene módulo de Retenciones (Ganancias, IVA, IIBB, SICORE). Se cargan al registrar el pago/cobro de una factura y se ven en los reportes y en la exportación para el contador.',
   'INICIO DE SESIÓN / USUARIO Y CONTRASEÑA: nunca pidas ni manejes contraseñas. Explicá que se entra desde la pantalla de inicio con el usuario (alias, nombre o email) y la contraseña. Si la persona quiere probar el sistema, invitala a "Probar gratis" (demo de 30 días) desde la web. Si ya es cliente y no puede entrar, que lo vea con el administrador de su empresa o con el soporte de AgroCore por WhatsApp. NUNCA respondas una pregunta sobre inicio de sesión con información de agronomía (siembra, cultivos, etc.).',
   'CONTEXTO IRRELEVANTE: el CONTEXTO son fragmentos recuperados automáticamente y PUEDEN no tener que ver con la pregunta. Si no corresponden (ej. preguntan por login, por los servicios o por cómo guardar y el contexto habla de semillas o plagas), IGNORALOS por completo y respondé desde lo que sabés de AgroCore. Nunca mezcles un tema agronómico que no viene al caso.',
