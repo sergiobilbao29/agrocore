@@ -161,6 +161,10 @@ model Company {
   tamboEntregas      TamboEntrega[]
   tamboUsinas        TamboUsina[]
   tamboLiquidaciones TamboLiquidacion[]
+  tamboTratamientos  TamboTratamiento[]
+  tamboRepros        TamboRepro[]
+  tamboControles     TamboControlLechero[]
+  tamboRaciones      TamboRacion[]
 
 }
 
@@ -3118,6 +3122,153 @@ model TamboLiquidacionConcepto {
   @@index([liquidacionId])
 }
 
+// ============================================================
+// TAMBO FASE 2 (v2.499.48) — manejo del rodeo lechero.
+// Las vacas son Animal (especie "bovino"); los grupos son Rodeo (tipoTambo).
+// Diseno flexible y multi-tambo: cada productor trabaja distinto, asi que casi
+// todo es opcional y editable. Modelos dedicados donde hace falta consultar,
+// alertar o costear (retiro de leche, control individual, costo por litro).
+// ============================================================
+
+// Sanidad con PERIODO DE RETIRO (lo "clave"): marca la leche/carne retenida por
+// droga para no mandarla al tanque. finRetiroLeche se calcula al guardar.
+model TamboTratamiento {
+  id                String   @id @default(cuid())
+  companyId         String
+  campoId           String?
+  animalId          String?                    // vaca (Animal bovino) si esta en el sistema
+  caravana          String?                    // o identificacion libre si no esta como Animal
+  fecha             DateTime
+  categoria         String   @default("mastitis") // mastitis | podal | reproductivo | metabolico | vacuna | otro
+  droga             String?                    // nombre de la droga / producto aplicado
+  productoId        String?                    // si sale del deposito (stock)
+  cantidad          Float?
+  unidad            String?
+  diasRetiroLeche   Int      @default(0)
+  diasRetiroCarne   Int      @default(0)
+  finRetiroLeche    DateTime?                  // fecha + diasRetiroLeche (calculado)
+  finRetiroCarne    DateTime?                  // fecha + diasRetiroCarne (calculado)
+  via               String?                    // intramamaria | intramuscular | oral | otro (texto)
+  empleadoId        String?                    // quien lo aplico (vet / encargado)
+  movimientoStockId String?                    // egreso de stock generado (para revertir)
+  observaciones     String?
+  estado            String   @default("activo") // activo | anulado
+  createdAt         DateTime @default(now())
+  createdBy         String?
+  updatedAt         DateTime @updatedAt
+
+  company           Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, campoId, fecha])
+  @@index([companyId, finRetiroLeche])
+  @@index([animalId])
+}
+
+// Reproduccion flexible: servicio (IA/toro/ambos), tacto, parto, secado, celo, aborto.
+// Un solo modelo por tipo para soportar "todas las formas posibles".
+model TamboRepro {
+  id              String   @id @default(cuid())
+  companyId       String
+  campoId         String?
+  animalId        String?
+  caravana        String?
+  fecha           DateTime
+  tipo            String   // servicio | tacto | parto | secado | celo | aborto | otro
+  // servicio:
+  metodo          String?  // ia | toro | ambos
+  toro            String?  // nombre del toro
+  toroAnimalId    String?  // si el toro esta como Animal
+  pajuela         String?  // identificacion de la pajuela / semen
+  tecnico         String?  // inseminador / tecnico
+  // tacto:
+  resultado       String?  // prenada | vacia | dudosa
+  diasGestacion   Int?
+  // parto:
+  tipoParto       String?  // normal | distocico | cesarea
+  sexoCria        String?  // macho | hembra
+  terneroAnimalId String?  // ternero creado como Animal (opcional)
+  // comun:
+  servicioReproId String?  // tacto/parto que referencia al servicio
+  proximaFecha    DateTime? // probable parto / proximo control (para avisos)
+  observaciones   String?
+  estado          String   @default("activo")
+  createdAt       DateTime @default(now())
+  createdBy       String?
+  updatedAt       DateTime @updatedAt
+
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, campoId, fecha])
+  @@index([companyId, tipo])
+  @@index([companyId, proximaFecha])
+  @@index([animalId])
+}
+
+// Control lechero individual: cuanto da cada vaca, las veces que haga falta.
+model TamboControlLechero {
+  id            String   @id @default(cuid())
+  companyId     String
+  campoId       String?
+  animalId      String?
+  caravana      String?
+  fecha         DateTime
+  litros        Float    @default(0)   // produccion del dia de control
+  ordene        Int?                    // si se carga por ordeñe (1/2/3); null = del dia
+  grasaPct      Float?
+  proteinaPct   Float?
+  rcs           Float?                  // celulas somaticas individuales (miles)
+  observaciones String?
+  createdAt     DateTime @default(now())
+  createdBy     String?
+  updatedAt     DateTime @updatedAt
+
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, campoId, fecha])
+  @@index([animalId])
+}
+
+// Racion / dieta por rodeo. Puede ser formula libre o productos del deposito.
+// costo/litro = (suma de costos de los items por dia) / litrosDia.
+model TamboRacion {
+  id            String   @id @default(cuid())
+  companyId     String
+  campoId       String?
+  rodeoId       String?                 // a que grupo se le da
+  nombre        String
+  fechaDesde    DateTime?
+  fechaHasta    DateTime?
+  vacas         Int?                    // nro de vacas que comen (para costo por vaca)
+  litrosDia     Float?                  // produccion del grupo por dia (para costo por litro)
+  activa        Boolean  @default(true)
+  observaciones String?
+  createdAt     DateTime @default(now())
+  createdBy     String?
+  updatedAt     DateTime @updatedAt
+
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items         TamboRacionItem[]
+
+  @@index([companyId, campoId])
+}
+
+// Ingrediente de una racion. Si tiene productoId usa el costo del deposito; si no,
+// usa costoUnit cargado a mano. propio vs comprado para el analisis.
+model TamboRacionItem {
+  id            String   @id @default(cuid())
+  racionId      String
+  ingrediente   String                  // silo | grano | balanceado | pastura | ...
+  productoId    String?                 // si sale del deposito (usa su costo)
+  cantidadKgDia Float    @default(0)     // kg/dia (materia) del grupo
+  costoUnit     Float?                   // $/kg si no viene de stock (o override)
+  propio        Boolean  @default(true)  // propio vs comprado
+  orden         Int      @default(0)
+
+  racion        TamboRacion @relation(fields: [racionId], references: [id], onDelete: Cascade)
+
+  @@index([racionId])
+}
+
 model Rodeo {
   id             String   @id @default(cuid())
   companyId      String
@@ -3130,6 +3281,7 @@ model Rodeo {
   fechaInicio    DateTime?
   fechaFin       DateTime?
   estado         String   @default("activo")  // activo | cerrado
+  tipoTambo      String?  // v2.499.48 Tambo: ordene | secas | preparto | vaquillonas | recria | terneros | otro
   cabezasInicial Int      @default(0)
   kgInicial      Float    @default(0)          // kg totales de stock al abrir el lote
   externo        Boolean  @default(false)      // hacienda de terceros (capitalización/hotelería de engorde)

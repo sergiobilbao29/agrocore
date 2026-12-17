@@ -2955,6 +2955,7 @@ pages.ayuda = async function() {
       { f:'Instructivo-Manejo-Integral-Hacienda.pdf', t:'Manejo integral de la hacienda', d:'Todo el ciclo en una guía: pastura/alimento, rodeos, gastos, alimentación con descuento de stock, compras/ventas, guías, liquidaciones y costo por kg con la ganancia.' },
       { f:'Instructivo-Stock-Hacienda.pdf', t:'Stock de hacienda: declarado (SENASA) vs real', d:'Los dos números de cada campo y cómo cargarlos bien: el Declarado (SENASA) a mano y el Real con Movimientos (Ajuste/Conteo). Carga inicial, día a día, lectura de la diferencia y cómo corregir si se cargó mal.' },
       { f:'Instructivo-Circuito-Rodeos.pdf', t:'Circuito de rodeos', d:'Armar rodeos, imputar alimentación y ver el costo del lote.' },
+      { f:'Instructivo-Tambo.pdf', t:'Tambo (producción de leche, usinas y liquidación)', d:'Registrar las entregas de leche a la usina con su calidad (grasa, proteína, crioscopía, células, UFC), definir cada usina con su esquema de pago y su tabla de bonificaciones, y liquidar por mes: pago por kg de sólidos (proteína + grasa), bonificaciones por calidad editables, IVA y retención, con el saldo a cobrar en la cuenta corriente. Opt-in por empresa (Configuración → Empresa → Módulo Tambo).' },
       { f:'Instructivo-Guias-Hacienda.pdf', t:'Guías de hacienda', d:'Emitir y controlar guías.' },
       { f:'Instructivo-Haras-Caballos.pdf', t:'Haras / caballos', d:'Gestión de equinos.' },
       { f:'Instructivo-Caravanas-Electronicas-RFID.pdf', t:'Caravanas electrónicas (RFID)', d:'Importar caravanas a un rodeo desde el bastón, pesar por caravana con auto-mapeo al rodeo, avisar faltantes y seguir la evolución de peso y GDP en la ficha del animal.' },
@@ -3186,6 +3187,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'17/12/2026',
+      titulo:'🐄 v2.499.48 — Tambo (Fase 2): manejo del rodeo — sanidad con período de retiro, reproducción, control lechero y costo por litro',
+      desc:'El módulo Tambo suma el <b>manejo de las vacas</b>, pensado para que cada tambo lo use a su manera: <b>Rodeo</b> (agrupás por ordeñe, secas, preparto, vaquillonas, recría o terneros, e identificás por caravana o nombre); <b>Sanidad</b> con <b>período de retiro</b> — marca las <b>vacas con leche retenida por antibiótico</b> para no mandarla al tanque; <b>Reproducción</b> (servicio por inseminación, toro o las dos, con pajuela y técnico; tactos, partos y secados, con avisos de próximo parto); <b>Control lechero</b> individual (cuánto da cada vaca, las veces que haga falta); y <b>Alimentación</b> con la <b>ración por grupo</b> (ingredientes propios o del depósito) que calcula el <b>costo por litro</b>. Nuevas pestañas en <b>Ganadería → Tambo</b>.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'16/12/2026',
+      titulo:'📘 v2.499.47 — Instructivo del Tambo en el manual + Cora ya responde sobre el tambo',
+      desc:'Sumamos el <b>Instructivo del módulo Tambo</b> en <b>Ayuda / Manual → Forrajera y hacienda</b> (cómo activar, configurar, cargar entregas, usinas y liquidar). Además, <b>Cora</b> (el asistente de la web) ya conoce el módulo Tambo: cuando pregunten por tambo, leche o liquidación de usina, explica qué hace y ofrece una demo (antes decía que no existía).' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'16/12/2026',
       titulo:'🥛 v2.499.46 — Módulo Tambo (Etapa 2 completa): Entregas, Usinas y Liquidación mensual',
       desc:'En <b>Ganadería → Tambo</b> ya está el circuito completo del día a día: <b>(1) Entregas</b> de leche a la usina con la <b>calidad del informe</b> (% grasa, % proteína, crioscopía, células, UFC, urea, temperatura, inhibidores; avisa si la crioscopía supera 0,525 o hay antibióticos), con descuento opcional del tanque. <b>(2) Usinas</b> (Cotagua, Rogiero…) con su <b>esquema de pago</b> (precio por kg de proteína/grasa, umbral de grasa, fija por litro, IVA 21%) y su <b>tabla de bonificaciones por calidad</b> editable (con plantilla rápida). <b>(3) Liquidación mensual por sólidos</b>: elegís la usina y el mes, el sistema <b>trae las entregas</b>, calcula el pago (kg de proteína + grasa) y arma las <b>bonificaciones/descuentos</b> desde la tabla (todo <b>editable a mano</b>), con <b>retención</b> e <b>IVA</b>, y genera el <b>saldo en la cuenta corriente</b> de la usina para después cobrarlo (circuito de Cuentas a cobrar). <i>Reproducción, sanidad, alimentación y costo por litro llegan en la Fase 2. TRAE MIGRACIÓN.</i>' },
@@ -11923,8 +11930,19 @@ pages.tambo = async function(){
     try { usinas = (await api('/api/tambo/usinas')).data||[]; } catch {}
     try { liqs = (await api('/api/tambo/liquidaciones')).data||[]; } catch {}
   } catch(e){ return toast(e.message,'error'); }
+  // Fase 2 (manejo del rodeo lechero) — en paralelo, tolerante a errores
+  let animales=[], trodeos=[], trats=[], reten=[], repro=[], controles=[], raciones=[], productos=[];
+  const g=(p)=>p.then(r=>r.data||[]).catch(()=>[]);
+  try {
+    [animales,trodeos,trats,reten,repro,controles,raciones] = await Promise.all([
+      g(api('/api/tambo/animales')), g(api('/api/tambo/rodeos')), g(api('/api/tambo/tratamientos')),
+      g(api('/api/tambo/retenidas')), g(api('/api/tambo/repro')), g(api('/api/tambo/controles')), g(api('/api/tambo/raciones')) ]);
+  } catch {}
+  try { productos=(state.cache.productos)||(await api('/api/productos')).data||[]; state.cache.productos=productos; } catch {}
   state._tamboCampos=campos; state._tamboCfgs=cfgs; state._tamboRodeos=rodeos; state._tamboDeps=deps;
   state._tamboClientes=clientes; state._tamboEntregas=entregas; state._tamboUsinas=usinas; state._tamboLiqs=liqs;
+  state._tamboAnimales=animales; state._tamboTRodeos=trodeos; state._tamboTrats=trats; state._tamboReten=reten;
+  state._tamboRepro=repro; state._tamboControles=controles; state._tamboRaciones=raciones; state._tamboProductos=productos;
   if (!state._tamboTab) state._tamboTab = cfgs.length ? 'inicio' : 'config';
   tamboRender();
 };
@@ -11938,9 +11956,16 @@ function tamboRender(){
   else if (tab==='entregas') body = tamboEntregasHTML();
   else if (tab==='usinas') body = tamboUsinasHTML();
   else if (tab==='liquidaciones') body = tamboLiquidacionesHTML();
+  else if (tab==='rodeo') body = tamboRodeoHTML();
+  else if (tab==='sanidad') body = tamboSanidadHTML();
+  else if (tab==='repro') body = tamboReproHTML();
+  else if (tab==='control') body = tamboControlHTML();
+  else if (tab==='alimentacion') body = tamboAlimentacionHTML();
+  const reten=(state._tamboReten||[]).length;
   $('#page-body').innerHTML = `
     <div class="flex gap-2 flex-wrap mb-4">
-      ${tabBtn('inicio','🏠 Inicio')} ${tabBtn('entregas','🚚 Entregas')} ${tabBtn('usinas','🏭 Usinas')} ${tabBtn('liquidaciones','🧾 Liquidaciones')} ${tabBtn('config','⚙️ Configuración')}
+      ${tabBtn('inicio','🏠 Inicio')} ${tabBtn('entregas','🚚 Entregas')} ${tabBtn('usinas','🏭 Usinas')} ${tabBtn('liquidaciones','🧾 Liquidaciones')}
+      ${tabBtn('rodeo','🐄 Rodeo')} ${tabBtn('sanidad','💉 Sanidad'+(reten?` <span class="badge badge-red text-[10px]">${reten}</span>`:''))} ${tabBtn('repro','🐂 Reproducción')} ${tabBtn('control','📏 Control lechero')} ${tabBtn('alimentacion','🌾 Alimentación')} ${tabBtn('config','⚙️ Configuración')}
     </div>
     ${body}`;
 }
@@ -12307,6 +12332,338 @@ async function tamboLiqDel(id){
   if(!confirm('¿Anular esta liquidación? Se borra el saldo de la cuenta corriente y las entregas vuelven a quedar libres.')) return;
   try{ await api('/api/tambo/liquidaciones/'+id,{method:'DELETE'}); toast('Liquidación anulada','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); }
 }
+
+// ============================================================
+// TAMBO FASE 2 (frontend) — Rodeo, Sanidad, Reproducción, Control lechero, Alimentación
+// ============================================================
+const TAMBO_TIPOS_GRUPO=[['ordene','En ordeñe'],['secas','Secas'],['preparto','Preparto'],['vaquillonas','Vaquillonas'],['recria','Recría'],['terneros','Terneros'],['otro','Otro']];
+const _tbM=(x)=>'$ '+fmtN(Number(x)||0,2);
+const _tbDate=(f)=> f?String(f).slice(0,10):'';
+const _tbToday=()=>new Date().toISOString().slice(0,10);
+function _tbCampoNom(id){ return (state._tamboCampos||[]).find(c=>c.id===id)?.nombre||'—'; }
+function _tbGrupoNom(id){ return (state._tamboTRodeos||[]).find(r=>r.id===id)?.nombre||'—'; }
+function _tbTipoGrupoLbl(t){ return (TAMBO_TIPOS_GRUPO.find(x=>x[0]===t)||[,''])[1]||(t||'—'); }
+function _tbAnimalNom(id){ const a=(state._tamboAnimales||[]).find(x=>x.id===id); return a?(a.caravanaVisual||a.nombre||'Vaca'):''; }
+function _tbCampoOpts(sel){ return (state._tamboCampos||[]).map(c=>`<option value="${esc(c.id)}" ${sel===c.id?'selected':''}>${esc(c.nombre||'Campo')}</option>`).join(''); }
+function _tbGrupoOpts(sel,blank){ return (blank?`<option value="">${esc(blank)}</option>`:'')+(state._tamboTRodeos||[]).map(r=>`<option value="${esc(r.id)}" ${sel===r.id?'selected':''}>${esc(r.nombre)}${r.tipoTambo?' ('+esc(_tbTipoGrupoLbl(r.tipoTambo))+')':''}</option>`).join(''); }
+function _tbAnimalOpts(sel){ return `<option value="">— Elegí la vaca (opcional) —</option>`+(state._tamboAnimales||[]).map(a=>`<option value="${esc(a.id)}" ${sel===a.id?'selected':''}>${esc(a.caravanaVisual||a.nombre||'Vaca')}${a.caravanaVisual&&a.nombre&&a.nombre!==a.caravanaVisual?' · '+esc(a.nombre):''}</option>`).join(''); }
+function _tbDefCampo(){ return (state._tamboCfgs||[])[0]?.campoId || (state._tamboCampos||[])[0]?.id || ''; }
+function _tbVacaCell(r){ return r.animalId?esc(_tbAnimalNom(r.animalId)):(r.caravana?esc(r.caravana):'—'); }
+
+// ---------- RODEO (grupos + vacas) ----------
+function tamboRodeoHTML(){
+  const grupos=state._tamboTRodeos||[]; const vacas=state._tamboAnimales||[];
+  const gRows=grupos.map(g=>`<tr>
+    <td class="font-medium">${esc(g.nombre)}</td>
+    <td class="text-xs">${esc(_tbTipoGrupoLbl(g.tipoTambo))}</td>
+    <td class="text-right">${g.cabezas||0}</td>
+    <td class="text-right whitespace-nowrap">${can('stock:update')?`<button class="btn btn-ghost text-xs" title="Editar" onclick='tamboGrupoForm(${JSON.stringify(g.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" title="Eliminar" onclick='tamboGrupoDel(${JSON.stringify(g.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="4" class="text-center text-slate-400 py-4">Sin grupos. Creá "En ordeñe", "Secas", etc.</td></tr>`;
+  const vRows=vacas.map(a=>`<tr>
+    <td class="font-medium">${esc(a.caravanaVisual||'—')}</td>
+    <td class="text-xs">${esc(a.nombre||'')}</td>
+    <td class="text-xs">${esc(a.categoria||'—')}</td>
+    <td class="text-xs">${a.rodeoId?esc(_tbGrupoNom(a.rodeoId)):'—'}</td>
+    <td class="text-right whitespace-nowrap">${can('stock:update')?`<button class="btn btn-ghost text-xs" title="Editar" onclick='tamboVacaForm(${JSON.stringify(a.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" title="Eliminar" onclick='tamboVacaDel(${JSON.stringify(a.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="5" class="text-center text-slate-400 py-4">Sin vacas cargadas. Podés cargarlas acá o dejarlas sueltas (escribiendo la caravana a mano en cada registro).</td></tr>`;
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="kpi p-0 overflow-hidden">
+        <div class="flex items-center justify-between p-3"><div class="font-semibold text-slate-800">🐄 Grupos / rodeos</div>${can('stock:create')?`<button class="btn btn-primary text-xs" onclick="tamboGrupoForm()">+ Grupo</button>`:''}</div>
+        <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Nombre</th><th>Tipo</th><th class="text-right">Cabezas</th><th></th></tr></thead><tbody>${gRows}</tbody></table></div>
+      </div>
+      <div class="kpi p-0 overflow-hidden">
+        <div class="flex items-center justify-between p-3"><div class="font-semibold text-slate-800">Vacas (${vacas.length})</div>${can('stock:create')?`<button class="btn btn-primary text-xs" onclick="tamboVacaForm()">+ Vaca</button>`:''}</div>
+        <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Caravana</th><th>Nombre</th><th>Categoría</th><th>Grupo</th><th></th></tr></thead><tbody>${vRows}</tbody></table></div>
+      </div>
+    </div>
+    <div class="text-[11px] text-slate-400 mt-2">Agrupás las vacas como trabajes (ordeñe, secas, preparto, etc.). Identificás por caravana o nombre. Cada tambo lo arma a su manera.</div>`;
+}
+function tamboGrupoForm(id){
+  const g=id?(state._tamboTRodeos||[]).find(x=>x.id===id):null;
+  const tipoOpts=`<option value="">— Sin tipo —</option>`+TAMBO_TIPOS_GRUPO.map(t=>`<option value="${t[0]}" ${g?.tipoTambo===t[0]?'selected':''}>${t[1]}</option>`).join('');
+  openModal({ title:id?'✏️ Editar grupo':'🐄 Nuevo grupo', size:'max-w-md',
+    body:`<div class="grid grid-cols-1 gap-3">
+      <div><label class="label">Nombre *</label><input id="tg-nombre" class="input" value="${esc(g?.nombre||'')}" placeholder="Ej: Vacas en ordeñe"/></div>
+      <div><label class="label">Tipo</label><select id="tg-tipo" class="input">${tipoOpts}</select></div>
+      <div><label class="label">Campo</label><select id="tg-campo" class="input"><option value="">— Sin asignar —</option>${_tbCampoOpts(g?.campoId)}</select></div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboGrupoGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+async function tamboGrupoGuardar(id){
+  const body={ nombre:$('#tg-nombre')?.value?.trim(), tipoTambo:$('#tg-tipo')?.value||null, campoId:$('#tg-campo')?.value||null };
+  if(!body.nombre) return toast('Poné el nombre del grupo','error');
+  try{ await api(id?'/api/tambo/rodeos/'+id:'/api/tambo/rodeos',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Grupo guardado','success'); closeModal(); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboGrupoDel(id){ if(!confirm('¿Eliminar este grupo?'))return; try{ await api('/api/tambo/rodeos/'+id,{method:'DELETE'}); toast('Grupo eliminado','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); } }
+function tamboVacaForm(id){
+  const a=id?(state._tamboAnimales||[]).find(x=>x.id===id):null;
+  openModal({ title:id?'✏️ Editar vaca':'🐄 Nueva vaca', size:'max-w-lg',
+    body:`<div class="grid grid-cols-2 gap-3">
+      <div><label class="label">Caravana</label><input id="tv-caravana" class="input" value="${esc(a?.caravanaVisual||'')}" placeholder="N° / visual"/></div>
+      <div><label class="label">Nombre (opcional)</label><input id="tv-nombre" class="input" value="${esc(a?.nombre||'')}"/></div>
+      <div><label class="label">RFID (opcional)</label><input id="tv-rfid" class="input" value="${esc(a?.caravanaRfid||'')}"/></div>
+      <div><label class="label">Categoría</label><input id="tv-cat" class="input" value="${esc(a?.categoria||'')}" placeholder="vaca, vaquillona, ternero…"/></div>
+      <div><label class="label">Grupo</label><select id="tv-grupo" class="input">${_tbGrupoOpts(a?.rodeoId,'— Sin grupo —')}</select></div>
+      <div><label class="label">Fecha nacimiento</label><input id="tv-nac" type="date" class="input" value="${_tbDate(a?.fechaNac)}"/></div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboVacaGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+async function tamboVacaGuardar(id){
+  const body={ caravana:$('#tv-caravana')?.value?.trim()||null, caravanaVisual:$('#tv-caravana')?.value?.trim()||null, nombre:$('#tv-nombre')?.value?.trim()||null,
+    caravanaRfid:$('#tv-rfid')?.value?.trim()||null, categoria:$('#tv-cat')?.value?.trim()||null, rodeoId:$('#tv-grupo')?.value||null, fechaNac:$('#tv-nac')?.value||null,
+    campoId:_tbDefCampo()||null };
+  if(!body.caravana && !body.nombre) return toast('Poné al menos la caravana o el nombre','error');
+  try{ await api(id?'/api/tambo/animales/'+id:'/api/tambo/animales',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Vaca guardada','success'); closeModal(); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboVacaDel(id){ if(!confirm('¿Eliminar esta vaca?'))return; try{ await api('/api/tambo/animales/'+id,{method:'DELETE'}); toast('Vaca eliminada','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); } }
+
+// ---------- SANIDAD (con período de retiro) ----------
+const TAMBO_CAT_SAN=[['mastitis','Mastitis'],['podal','Podal'],['reproductivo','Reproductivo'],['metabolico','Metabólico'],['vacuna','Vacuna'],['otro','Otro']];
+function tamboSanidadHTML(){
+  const reten=state._tamboReten||[]; const trats=state._tamboTrats||[];
+  const hoy=new Date(); hoy.setHours(0,0,0,0);
+  const retRows=reten.map(r=>{ const dias=Math.max(0,Math.ceil((new Date(r.finRetiroLeche)-hoy)/86400000));
+    return `<tr><td class="font-medium">${_tbVacaCell(r)}</td><td class="text-xs">${esc(r.droga||r.categoria||'—')}</td><td class="text-xs">${_tbDate(r.fecha)}</td><td class="text-right text-rose-700 font-semibold">${_tbDate(r.finRetiroLeche)}</td><td class="text-right text-xs">${dias} día(s)</td></tr>`; }).join('');
+  const panel = reten.length
+    ? `<div class="bg-rose-50 border border-rose-300 rounded-lg p-3 mb-4"><div class="font-semibold text-rose-800 mb-2">🚫 Leche retenida — NO mandar al tanque (${reten.length})</div>
+        <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Vaca</th><th>Droga/Motivo</th><th>Aplicado</th><th class="text-right">Libre el</th><th class="text-right">Faltan</th></tr></thead><tbody>${retRows}</tbody></table></div></div>`
+    : `<div class="bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm rounded-lg p-3 mb-4">✅ No hay vacas con leche retenida por antibiótico hoy.</div>`;
+  const rows=trats.map(t=>`<tr>
+    <td>${_tbDate(t.fecha)}</td><td class="font-medium">${_tbVacaCell(t)}</td><td class="text-xs">${esc(_tbCatSanLbl(t.categoria))}</td><td class="text-xs">${esc(t.droga||'—')}</td>
+    <td class="text-right text-xs">${t.diasRetiroLeche||0}d / ${t.diasRetiroCarne||0}d</td>
+    <td class="text-xs ${t.finRetiroLeche&&new Date(t.finRetiroLeche)>=hoy?'text-rose-700 font-semibold':'text-slate-500'}">${t.finRetiroLeche?_tbDate(t.finRetiroLeche):'—'}</td>
+    <td class="text-right whitespace-nowrap">${can('stock:update')?`<button class="btn btn-ghost text-xs" onclick='tamboTratForm(${JSON.stringify(t.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='tamboTratDel(${JSON.stringify(t.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="7" class="text-center text-slate-400 py-6">Sin tratamientos cargados.</td></tr>`;
+  return `${panel}
+    <div class="flex items-center justify-between mb-3"><div class="text-sm text-slate-600">${trats.length} tratamiento(s)</div>${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboTratForm()">+ Nuevo tratamiento</button>`:''}</div>
+    <div class="kpi p-0 overflow-hidden"><div class="overflow-x-auto"><table class="data text-sm">
+      <thead><tr><th>Fecha</th><th>Vaca</th><th>Categoría</th><th>Droga</th><th class="text-right">Retiro L/C</th><th>Leche libre</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="text-[11px] text-slate-400 mt-2">Retiro L/C = días de retiro de leche / de carne. Mientras "Leche libre" esté en rojo, esa vaca no va al tanque.</div>`;
+}
+function _tbCatSanLbl(c){ return (TAMBO_CAT_SAN.find(x=>x[0]===c)||[,''])[1]||(c||'—'); }
+function tamboTratForm(id){
+  const t=id?(state._tamboTrats||[]).find(x=>x.id===id):null;
+  const catOpts=TAMBO_CAT_SAN.map(c=>`<option value="${c[0]}" ${(t?.categoria||'mastitis')===c[0]?'selected':''}>${c[1]}</option>`).join('');
+  const prodOpts=`<option value="">— Sin descontar de stock —</option>`+(state._tamboProductos||[]).map(p=>`<option value="${esc(p.id)}" ${t?.productoId===p.id?'selected':''}>${esc(p.nombre||'')}</option>`).join('');
+  openModal({ title:id?'✏️ Editar tratamiento':'💉 Nuevo tratamiento', size:'max-w-2xl',
+    body:`<div class="grid grid-cols-2 gap-3">
+      <div><label class="label">Fecha *</label><input id="ts-fecha" type="date" class="input" value="${t?_tbDate(t.fecha):_tbToday()}"/></div>
+      <div><label class="label">Categoría</label><select id="ts-cat" class="input">${catOpts}</select></div>
+      <div><label class="label">Vaca</label><select id="ts-animal" class="input">${_tbAnimalOpts(t?.animalId)}</select></div>
+      <div><label class="label">… o caravana libre</label><input id="ts-caravana" class="input" value="${esc(t?.caravana||'')}" placeholder="si no está en la lista"/></div>
+      <div><label class="label">Droga / producto</label><input id="ts-droga" class="input" value="${esc(t?.droga||'')}" placeholder="Ej: Mastijet"/></div>
+      <div><label class="label">Vía</label><input id="ts-via" class="input" value="${esc(t?.via||'')}" placeholder="intramamaria, IM, oral…"/></div>
+      <div class="col-span-2 grid grid-cols-3 gap-3 bg-rose-50 border border-rose-200 rounded-lg p-2">
+        <div><label class="label text-xs text-rose-800">Retiro leche (días) *</label><input id="ts-retl" type="number" min="0" class="input" value="${t?.diasRetiroLeche!=null?t.diasRetiroLeche:''}" placeholder="0"/></div>
+        <div><label class="label text-xs text-rose-800">Retiro carne (días)</label><input id="ts-retc" type="number" min="0" class="input" value="${t?.diasRetiroCarne!=null?t.diasRetiroCarne:''}" placeholder="0"/></div>
+        <div class="flex items-end text-[11px] text-rose-700">El sistema marca la leche retenida hasta esa fecha.</div>
+      </div>
+      <div><label class="label">Descontar de stock (opcional)</label><select id="ts-prod" class="input">${prodOpts}</select></div>
+      <div><label class="label">Cantidad</label><input id="ts-cant" type="number" step="0.01" class="input" value="${t?.cantidad!=null?t.cantidad:''}"/></div>
+      <div class="col-span-2"><label class="label">Observaciones</label><input id="ts-obs" class="input" value="${esc(t?.observaciones||'')}"/></div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboTratGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+async function tamboTratGuardar(id){
+  const n=(s)=>{const v=$(s)?.value;return (v!==''&&v!=null)?Number(v):null;};
+  const body={ fecha:$('#ts-fecha')?.value||null, categoria:$('#ts-cat')?.value, animalId:$('#ts-animal')?.value||null, caravana:$('#ts-caravana')?.value?.trim()||null,
+    droga:$('#ts-droga')?.value?.trim()||null, via:$('#ts-via')?.value?.trim()||null, diasRetiroLeche:n('#ts-retl')||0, diasRetiroCarne:n('#ts-retc')||0,
+    productoId:$('#ts-prod')?.value||null, cantidad:n('#ts-cant'), observaciones:$('#ts-obs')?.value?.trim()||null, campoId:_tbDefCampo()||null };
+  if(!body.animalId && !body.caravana) return toast('Elegí la vaca o escribí la caravana','error');
+  try{ await api(id?'/api/tambo/tratamientos/'+id:'/api/tambo/tratamientos',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Tratamiento guardado','success'); closeModal(); delete state.cache.stock; pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboTratDel(id){ if(!confirm('¿Eliminar este tratamiento?'))return; try{ await api('/api/tambo/tratamientos/'+id,{method:'DELETE'}); toast('Eliminado','success'); delete state.cache.stock; pages.tambo(); }catch(e){ toast(e.message,'error'); } }
+
+// ---------- REPRODUCCIÓN ----------
+const TAMBO_REPRO_TIPOS=[['servicio','Servicio / inseminación'],['tacto','Tacto (diagnóstico)'],['parto','Parto'],['secado','Secado'],['celo','Celo'],['aborto','Aborto'],['otro','Otro']];
+function _tbReproTipoLbl(t){ return (TAMBO_REPRO_TIPOS.find(x=>x[0]===t)||[,''])[1]||(t||'—'); }
+function tamboReproHTML(){
+  const repro=state._tamboRepro||[]; const filtro=state._tamboReproFiltro||'';
+  const hoy=new Date(); hoy.setHours(0,0,0,0);
+  const avisos=repro.filter(r=>r.proximaFecha && new Date(r.proximaFecha)>=hoy).sort((a,b)=>new Date(a.proximaFecha)-new Date(b.proximaFecha)).slice(0,8);
+  const avisoPanel = avisos.length? `<div class="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-4"><div class="font-semibold text-sky-800 mb-1">🔔 Próximos (parto / control)</div><div class="text-xs text-sky-900">${avisos.map(a=>`${_tbDate(a.proximaFecha)} · ${_tbVacaCell(a)} · ${esc(_tbReproTipoLbl(a.tipo))}`).join(' &nbsp;|&nbsp; ')}</div></div>`:'';
+  const list=filtro?repro.filter(r=>r.tipo===filtro):repro;
+  const rows=list.map(r=>`<tr>
+    <td>${_tbDate(r.fecha)}</td><td class="font-medium">${_tbVacaCell(r)}</td><td class="text-xs">${esc(_tbReproTipoLbl(r.tipo))}</td>
+    <td class="text-xs">${esc(_tbReproDetalle(r))}</td>
+    <td class="text-xs">${r.proximaFecha?_tbDate(r.proximaFecha):'—'}</td>
+    <td class="text-right whitespace-nowrap">${can('stock:update')?`<button class="btn btn-ghost text-xs" onclick='tamboReproForm(${JSON.stringify(r.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='tamboReproDel(${JSON.stringify(r.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="6" class="text-center text-slate-400 py-6">Sin registros.</td></tr>`;
+  const filOpts=`<option value="">Todos</option>`+TAMBO_REPRO_TIPOS.map(t=>`<option value="${t[0]}" ${filtro===t[0]?'selected':''}>${t[1]}</option>`).join('');
+  return `${avisoPanel}
+    <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+      <div class="flex items-center gap-2"><span class="text-sm text-slate-600">${list.length} registro(s)</span>
+        <select class="input text-sm" style="width:auto" onchange="state._tamboReproFiltro=this.value;tamboRender()">${filOpts}</select></div>
+      ${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboReproForm()">+ Nuevo registro</button>`:''}
+    </div>
+    <div class="kpi p-0 overflow-hidden"><div class="overflow-x-auto"><table class="data text-sm">
+      <thead><tr><th>Fecha</th><th>Vaca</th><th>Tipo</th><th>Detalle</th><th>Próximo</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="text-[11px] text-slate-400 mt-2">Soporta inseminación, toro o las dos, con pajuela y técnico; tactos, partos y secados. Cargá lo que uses.</div>`;
+}
+function _tbReproDetalle(r){
+  if(r.tipo==='servicio'){ const m={ia:'IA',toro:'Toro',ambos:'IA+Toro'}[r.metodo]||r.metodo||''; return [m, r.toro&&('Toro '+r.toro), r.pajuela&&('Pajuela '+r.pajuela), r.tecnico&&('Téc. '+r.tecnico)].filter(Boolean).join(' · ')||'—'; }
+  if(r.tipo==='tacto'){ return [r.resultado, r.diasGestacion&&(r.diasGestacion+' días')].filter(Boolean).join(' · ')||'—'; }
+  if(r.tipo==='parto'){ return [r.tipoParto, r.sexoCria&&('cría '+r.sexoCria), r.terneroAnimalId&&'→ ternero creado'].filter(Boolean).join(' · ')||'—'; }
+  return r.observaciones||'—';
+}
+function tamboReproForm(id){
+  const r=id?(state._tamboRepro||[]).find(x=>x.id===id):null;
+  const tipo=r?.tipo||'servicio';
+  const tipoOpts=TAMBO_REPRO_TIPOS.map(t=>`<option value="${t[0]}" ${tipo===t[0]?'selected':''}>${t[1]}</option>`).join('');
+  const metodoOpts=['','ia','toro','ambos'].map(m=>`<option value="${m}" ${(r?.metodo||'')===m?'selected':''}>${({'':'—',ia:'Inseminación (IA)',toro:'Toro',ambos:'Las dos'})[m]}</option>`).join('');
+  const resOpts=['','prenada','vacia','dudosa'].map(m=>`<option value="${m}" ${(r?.resultado||'')===m?'selected':''}>${({'':'—',prenada:'Preñada',vacia:'Vacía',dudosa:'Dudosa'})[m]}</option>`).join('');
+  const partoOpts=['','normal','distocico','cesarea'].map(m=>`<option value="${m}" ${(r?.tipoParto||'')===m?'selected':''}>${({'':'—',normal:'Normal',distocico:'Distócico',cesarea:'Cesárea'})[m]}</option>`).join('');
+  const sexoOpts=['','macho','hembra'].map(m=>`<option value="${m}" ${(r?.sexoCria||'')===m?'selected':''}>${({'':'—',macho:'Macho',hembra:'Hembra'})[m]}</option>`).join('');
+  openModal({ title:id?'✏️ Editar registro':'🐂 Nuevo registro reproductivo', size:'max-w-2xl',
+    body:`<div class="grid grid-cols-2 gap-3">
+      <div><label class="label">Fecha *</label><input id="tr-fecha" type="date" class="input" value="${r?_tbDate(r.fecha):_tbToday()}"/></div>
+      <div><label class="label">Tipo *</label><select id="tr-tipo" class="input" onchange="_tbReproToggle(this.value)">${tipoOpts}</select></div>
+      <div><label class="label">Vaca</label><select id="tr-animal" class="input">${_tbAnimalOpts(r?.animalId)}</select></div>
+      <div><label class="label">… o caravana libre</label><input id="tr-caravana" class="input" value="${esc(r?.caravana||'')}"/></div>
+      <div id="tr-g-servicio" class="col-span-2 grid grid-cols-2 gap-3" style="display:none">
+        <div><label class="label">Método</label><select id="tr-metodo" class="input">${metodoOpts}</select></div>
+        <div><label class="label">Toro</label><input id="tr-toro" class="input" value="${esc(r?.toro||'')}"/></div>
+        <div><label class="label">Pajuela / semen</label><input id="tr-pajuela" class="input" value="${esc(r?.pajuela||'')}"/></div>
+        <div><label class="label">Técnico / inseminador</label><input id="tr-tecnico" class="input" value="${esc(r?.tecnico||'')}"/></div>
+      </div>
+      <div id="tr-g-tacto" class="col-span-2 grid grid-cols-2 gap-3" style="display:none">
+        <div><label class="label">Resultado</label><select id="tr-res" class="input">${resOpts}</select></div>
+        <div><label class="label">Días de gestación</label><input id="tr-gest" type="number" class="input" value="${r?.diasGestacion!=null?r.diasGestacion:''}"/></div>
+      </div>
+      <div id="tr-g-parto" class="col-span-2 grid grid-cols-2 gap-3" style="display:none">
+        <div><label class="label">Tipo de parto</label><select id="tr-parto" class="input">${partoOpts}</select></div>
+        <div><label class="label">Sexo de la cría</label><select id="tr-sexo" class="input">${sexoOpts}</select></div>
+        <div class="col-span-2 flex items-center gap-2"><label class="flex items-center gap-2 text-sm"><input id="tr-crearter" type="checkbox"/> Crear el ternero como animal</label>
+          <input id="tr-tercar" class="input" placeholder="caravana del ternero" style="max-width:220px"/></div>
+      </div>
+      <div><label class="label">Próxima fecha (parto probable / control)</label><input id="tr-proxima" type="date" class="input" value="${_tbDate(r?.proximaFecha)}"/></div>
+      <div><label class="label">Observaciones</label><input id="tr-obs" class="input" value="${esc(r?.observaciones||'')}"/></div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboReproGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+  _tbReproToggle(tipo);
+}
+function _tbReproToggle(tipo){ ['servicio','tacto','parto'].forEach(g=>{ const el=$('#tr-g-'+g); if(el) el.style.display=(tipo===g)?'grid':'none'; }); }
+async function tamboReproGuardar(id){
+  const n=(s)=>{const v=$(s)?.value;return (v!==''&&v!=null)?Number(v):null;};
+  const body={ fecha:$('#tr-fecha')?.value||null, tipo:$('#tr-tipo')?.value||'servicio', animalId:$('#tr-animal')?.value||null, caravana:$('#tr-caravana')?.value?.trim()||null,
+    metodo:$('#tr-metodo')?.value||null, toro:$('#tr-toro')?.value?.trim()||null, pajuela:$('#tr-pajuela')?.value?.trim()||null, tecnico:$('#tr-tecnico')?.value?.trim()||null,
+    resultado:$('#tr-res')?.value||null, diasGestacion:n('#tr-gest'), tipoParto:$('#tr-parto')?.value||null, sexoCria:$('#tr-sexo')?.value||null,
+    crearTernero:$('#tr-crearter')?.checked||false, terneroCaravana:$('#tr-tercar')?.value?.trim()||null, terneroRodeoId:null,
+    proximaFecha:$('#tr-proxima')?.value||null, observaciones:$('#tr-obs')?.value?.trim()||null, campoId:_tbDefCampo()||null };
+  if(!body.animalId && !body.caravana) return toast('Elegí la vaca o escribí la caravana','error');
+  try{ await api(id?'/api/tambo/repro/'+id:'/api/tambo/repro',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Registro guardado','success'); closeModal(); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboReproDel(id){ if(!confirm('¿Eliminar este registro?'))return; try{ await api('/api/tambo/repro/'+id,{method:'DELETE'}); toast('Eliminado','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); } }
+
+// ---------- CONTROL LECHERO ----------
+function tamboControlHTML(){
+  const ctrl=state._tamboControles||[];
+  const rows=ctrl.map(c=>`<tr>
+    <td>${_tbDate(c.fecha)}</td><td class="font-medium">${_tbVacaCell(c)}</td><td class="text-right">${fmtN(c.litros,1)} L</td>
+    <td class="text-right text-xs">${c.grasaPct!=null?fmtN(c.grasaPct,2)+'%':'—'}</td><td class="text-right text-xs">${c.proteinaPct!=null?fmtN(c.proteinaPct,2)+'%':'—'}</td>
+    <td class="text-right text-xs">${c.rcs!=null?fmtN(c.rcs,0):'—'}</td>
+    <td class="text-right whitespace-nowrap">${can('stock:update')?`<button class="btn btn-ghost text-xs" onclick='tamboControlForm(${JSON.stringify(c.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='tamboControlDel(${JSON.stringify(c.id)})'>🗑️</button>`:''}</td>
+  </tr>`).join('')||`<tr><td colspan="7" class="text-center text-slate-400 py-6">Sin controles cargados.</td></tr>`;
+  return `
+    <div class="flex items-center justify-between mb-3"><div class="text-sm text-slate-600">${ctrl.length} control(es)</div>${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboControlForm()">+ Nuevo control</button>`:''}</div>
+    <div class="kpi p-0 overflow-hidden"><div class="overflow-x-auto"><table class="data text-sm">
+      <thead><tr><th>Fecha</th><th>Vaca</th><th class="text-right">Litros</th><th class="text-right">%GB</th><th class="text-right">%Prot</th><th class="text-right">RCS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="text-[11px] text-slate-400 mt-2">RCS = células somáticas individuales (miles). Cargás el control las veces que haga falta por vaca.</div>`;
+}
+function tamboControlForm(id){
+  const c=id?(state._tamboControles||[]).find(x=>x.id===id):null;
+  openModal({ title:id?'✏️ Editar control':'📏 Nuevo control lechero', size:'max-w-xl',
+    body:`<div class="grid grid-cols-2 gap-3">
+      <div><label class="label">Fecha *</label><input id="tc-fecha" type="date" class="input" value="${c?_tbDate(c.fecha):_tbToday()}"/></div>
+      <div><label class="label">Vaca</label><select id="tc-animal" class="input">${_tbAnimalOpts(c?.animalId)}</select></div>
+      <div><label class="label">… o caravana libre</label><input id="tc-caravana" class="input" value="${esc(c?.caravana||'')}"/></div>
+      <div><label class="label">Litros *</label><input id="tc-litros" type="number" step="0.01" class="input" value="${c?.litros!=null?c.litros:''}"/></div>
+      <div><label class="label">% Grasa</label><input id="tc-gb" type="number" step="0.01" class="input" value="${c?.grasaPct!=null?c.grasaPct:''}"/></div>
+      <div><label class="label">% Proteína</label><input id="tc-prot" type="number" step="0.01" class="input" value="${c?.proteinaPct!=null?c.proteinaPct:''}"/></div>
+      <div><label class="label">RCS (miles)</label><input id="tc-rcs" type="number" step="1" class="input" value="${c?.rcs!=null?c.rcs:''}"/></div>
+      <div><label class="label">Ordeñe (opcional)</label><input id="tc-ordene" type="number" min="1" max="3" class="input" value="${c?.ordene!=null?c.ordene:''}" placeholder="1/2/3"/></div>
+      <div class="col-span-2"><label class="label">Observaciones</label><input id="tc-obs" class="input" value="${esc(c?.observaciones||'')}"/></div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboControlGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+async function tamboControlGuardar(id){
+  const n=(s)=>{const v=$(s)?.value;return (v!==''&&v!=null)?Number(v):null;};
+  const body={ fecha:$('#tc-fecha')?.value||null, animalId:$('#tc-animal')?.value||null, caravana:$('#tc-caravana')?.value?.trim()||null,
+    litros:Number($('#tc-litros')?.value||0), grasaPct:n('#tc-gb'), proteinaPct:n('#tc-prot'), rcs:n('#tc-rcs'), ordene:n('#tc-ordene'),
+    observaciones:$('#tc-obs')?.value?.trim()||null, campoId:_tbDefCampo()||null };
+  if(!body.animalId && !body.caravana) return toast('Elegí la vaca o escribí la caravana','error');
+  try{ await api(id?'/api/tambo/controles/'+id:'/api/tambo/controles',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Control guardado','success'); closeModal(); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboControlDel(id){ if(!confirm('¿Eliminar este control?'))return; try{ await api('/api/tambo/controles/'+id,{method:'DELETE'}); toast('Eliminado','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); } }
+
+// ---------- ALIMENTACIÓN (raciones + costo por litro) ----------
+function tamboAlimentacionHTML(){
+  const rac=state._tamboRaciones||[];
+  const cards=rac.map(r=>{ const c=r._costos||{}; return `
+    <div class="kpi">
+      <div class="flex items-center justify-between"><div class="font-semibold text-slate-800">🌾 ${esc(r.nombre)}</div>
+        <div>${can('stock:update')?`<button class="btn btn-ghost text-xs" onclick='tamboRacionForm(${JSON.stringify(r.id)})'>✏️</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='tamboRacionDel(${JSON.stringify(r.id)})'>🗑️</button>`:''}</div></div>
+      <div class="text-xs text-slate-500 mt-1">${r.rodeoId?('Grupo: '+esc(_tbGrupoNom(r.rodeoId))+' · '):''}${r.vacas?r.vacas+' vacas · ':''}${r.litrosDia?fmtN(r.litrosDia,0)+' L/día':''}</div>
+      <div class="flex gap-4 mt-2 text-sm flex-wrap">
+        <div><div class="text-[11px] text-slate-400">Costo/día</div><div class="font-semibold">${_tbM(c.costoDia)}</div></div>
+        <div><div class="text-[11px] text-slate-400">Costo por litro</div><div class="font-semibold text-emerald-700">${c.costoPorLitro!=null?_tbM(c.costoPorLitro):'—'}</div></div>
+        <div><div class="text-[11px] text-slate-400">Costo por vaca</div><div class="font-semibold">${c.costoPorVaca!=null?_tbM(c.costoPorVaca):'—'}</div></div>
+        <div><div class="text-[11px] text-slate-400">kg MS/día</div><div class="font-semibold">${fmtN(c.kgMsDia||0,1)}</div></div>
+      </div>
+      <div class="text-[11px] text-slate-500 mt-2">${(r.items||[]).map(i=>esc(i.ingrediente)+' '+fmtN(i.cantidadKgDia,1)+'kg'+(i.costoUnit!=null?' @'+_tbM(i.costoUnit):'')).join(' · ')||'Sin ingredientes'}</div>
+    </div>`; }).join('')||`<div class="stub-card">Sin raciones. Creá una dieta por grupo y cargá sus ingredientes para sacar el costo por litro.</div>`;
+  return `
+    <div class="flex items-center justify-between mb-3"><div class="text-sm text-slate-600">${rac.length} ración(es)</div>${can('stock:create')?`<button class="btn btn-primary text-sm" onclick="tamboRacionForm()">+ Nueva ración</button>`:''}</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cards}</div>
+    <div class="text-[11px] text-slate-400 mt-2">Costo por litro = (suma de costos de los ingredientes por día) ÷ litros producidos por día. Podés usar productos del depósito o cargar el $/kg a mano.</div>`;
+}
+function _tbRacItemRow(it){ it=it||{};
+  const prodOpts=`<option value="">— Libre —</option>`+(state._tamboProductos||[]).map(p=>`<option value="${esc(p.id)}" ${it.productoId===p.id?'selected':''}>${esc(p.nombre||'')}</option>`).join('');
+  return `<tr class="trac-item">
+    <td><input class="input input-sm tri-ing" value="${esc(it.ingrediente||'')}" placeholder="silo, grano…"/></td>
+    <td><select class="input input-sm tri-prod">${prodOpts}</select></td>
+    <td><input class="input input-sm tri-cant text-right" type="number" step="0.01" value="${it.cantidadKgDia!=null?it.cantidadKgDia:''}" placeholder="kg/día"/></td>
+    <td><input class="input input-sm tri-costo text-right" type="number" step="0.01" value="${it.costoUnit!=null?it.costoUnit:''}" placeholder="$/kg"/></td>
+    <td class="text-center"><input type="checkbox" class="tri-propio" ${it.propio!==false?'checked':''} title="Propio"/></td>
+    <td class="text-center"><button class="btn btn-ghost text-xs text-red-600" onclick="this.closest('tr').remove()">✕</button></td>
+  </tr>`;
+}
+function tamboRacItemAdd(){ const t=$('#trac-items'); if(t) t.insertAdjacentHTML('beforeend', _tbRacItemRow({})); }
+function tamboRacionForm(id){
+  const r=id?(state._tamboRaciones||[]).find(x=>x.id===id):null;
+  const items=(r?.items&&r.items.length)?r.items:[{},{}];
+  openModal({ title:id?'✏️ Editar ración':'🌾 Nueva ración', size:'max-w-3xl',
+    body:`<div class="grid grid-cols-2 gap-3 mb-3">
+      <div><label class="label">Nombre *</label><input id="tra-nombre" class="input" value="${esc(r?.nombre||'')}" placeholder="Ej: Ración vacas en ordeñe"/></div>
+      <div><label class="label">Grupo</label><select id="tra-grupo" class="input">${_tbGrupoOpts(r?.rodeoId,'— Sin grupo —')}</select></div>
+      <div><label class="label">N° de vacas</label><input id="tra-vacas" type="number" class="input" value="${r?.vacas!=null?r.vacas:''}"/></div>
+      <div><label class="label">Litros producidos / día</label><input id="tra-litros" type="number" step="0.01" class="input" value="${r?.litrosDia!=null?r.litrosDia:''}" placeholder="para el costo/litro"/></div>
+    </div>
+    <div class="flex items-center justify-between mb-1"><div class="text-sm font-medium text-slate-700">Ingredientes</div><button class="btn btn-secondary text-xs" onclick="tamboRacItemAdd()">+ Ingrediente</button></div>
+    <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Ingrediente</th><th>Producto (stock)</th><th class="text-right">kg/día</th><th class="text-right">$/kg</th><th class="text-center">Propio</th><th></th></tr></thead>
+      <tbody id="trac-items">${items.map(_tbRacItemRow).join('')}</tbody></table></div>
+    <div class="mt-3"><label class="label">Observaciones</label><input id="tra-obs" class="input" value="${esc(r?.observaciones||'')}"/></div>
+    <div class="text-[11px] text-slate-400 mt-1">Si elegís un producto del stock, cargá igual su $/kg (o dejalo y luego lo ajustás). Costo/litro = costos ÷ litros/día.</div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tamboRacionGuardar(${JSON.stringify(id||null)})'>💾 Guardar</button>` });
+}
+function _tbReadRacItems(){
+  return Array.from(document.querySelectorAll('#trac-items .trac-item')).map(tr=>({
+    ingrediente: tr.querySelector('.tri-ing')?.value?.trim()||'',
+    productoId: tr.querySelector('.tri-prod')?.value||null,
+    cantidadKgDia: Number(tr.querySelector('.tri-cant')?.value||0),
+    costoUnit: tr.querySelector('.tri-costo')?.value!==''?Number(tr.querySelector('.tri-costo')?.value):null,
+    propio: tr.querySelector('.tri-propio')?.checked!==false,
+  })).filter(i=>i.ingrediente||i.productoId);
+}
+async function tamboRacionGuardar(id){
+  const n=(s)=>{const v=$(s)?.value;return (v!==''&&v!=null)?Number(v):null;};
+  const body={ nombre:$('#tra-nombre')?.value?.trim(), rodeoId:$('#tra-grupo')?.value||null, vacas:n('#tra-vacas'), litrosDia:n('#tra-litros'),
+    observaciones:$('#tra-obs')?.value?.trim()||null, campoId:_tbDefCampo()||null, items:_tbReadRacItems() };
+  if(!body.nombre) return toast('Poné el nombre de la ración','error');
+  try{ await api(id?'/api/tambo/raciones/'+id:'/api/tambo/raciones',{method:id?'PUT':'POST',body:JSON.stringify(body)}); toast('Ración guardada','success'); closeModal(); pages.tambo(); }catch(e){ toast(e.message,'error'); }
+}
+async function tamboRacionDel(id){ if(!confirm('¿Eliminar esta ración?'))return; try{ await api('/api/tambo/raciones/'+id,{method:'DELETE'}); toast('Eliminada','success'); pages.tambo(); }catch(e){ toast(e.message,'error'); } }
 
 pages.secado = async function() {
   setHeader('Secadero', 'Secado de grano (arroz y otros) con merma por humedad');
