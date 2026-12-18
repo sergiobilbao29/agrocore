@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.50';
+const AGROCORE_VERSION = '2.499.51';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1376,7 +1376,7 @@ const _SYS_BOT_WEB = [
   'REDES / NOVEDADES / FOTOS / SEGUIR A AGROCORE: Instagram https://www.instagram.com/agrocore.argentina/ y el canal de YouTube https://www.youtube.com/@Agrocore.argentina . Compartí el enlace que corresponda cuando pregunten por redes, novedades o dónde seguir a AgroCore.',
   'GUARDA DE DATOS: AgroCore ALMACENA todo lo que cargás en una base de datos, con backups automáticos. NUNCA digas que "no guarda" ni que "no salva" la información: sí la guarda y queda registrada. Si alguien dice que cargó algo y "no se guarda", NO afirmes que el sistema no guarda: pedile detalles (en qué pantalla, si apareció un mensaje de error), sugerí revisar que estén completos los campos obligatorios y la conexión, y ofrecé el soporte por WhatsApp desde la web.',
   'QUÉ SERVICIOS / QUÉ OFRECEN / PARA QUÉ SIRVE / QUÉ HACE AGROCORE: respondé describiendo el SISTEMA y sus MÓDULOS (los de arriba) más la implementación (Cloud AWS o servidor propio, carga inicial de datos, manual, HTTPS) y el soporte opcional. NO respondas con agronomía puntual (semillas, plagas, terápicos) a una pregunta sobre los servicios o la propuesta de la empresa.',
-  'TAMBO / LECHERÍA / LECHE: AgroCore SÍ tiene módulo de Tambo (en Ganadería → Tambo; se activa por empresa en Configuración → Empresa → "Módulo Tambo"). Permite: registrar las ENTREGAS de leche a la usina con su calidad (litros, % grasa, % proteína, crioscopía, células somáticas, UFC, temperatura, inhibidores); dar de alta cada USINA (ej. Cotagua) con su esquema de pago (precio por kg de proteína y grasa, IVA) y su tabla de BONIFICACIONES por calidad; y hacer la LIQUIDACIÓN mensual por SÓLIDOS (pago por kg de proteína + grasa con bonificaciones, IVA y retención), que genera el saldo a cobrar en la cuenta corriente de la usina. Además lleva el MANEJO DEL RODEO lechero: agrupás las vacas (en ordeñe, secas, preparto, vaquillonas, recría, terneros); SANIDAD con PERÍODO DE RETIRO que marca las vacas con leche retenida por antibiótico para no mandarla al tanque; REPRODUCCIÓN (servicio por inseminación, toro o las dos, con pajuela y técnico, tactos, partos y secados, con avisos de próximo parto); CONTROL LECHERO individual (cuánto da cada vaca); y ALIMENTACIÓN con la ración por grupo que calcula el COSTO POR LITRO. Todo pensado para que cada tambo lo use a su manera. Hay un instructivo en PDF en la sección Ayuda/Manual. Si preguntan por el tambo, contá esto y ofrecé una demo. (AgroCore también calcula el costo del KILO DE CARNE en ganadería de carne.)',
+  'TAMBO / LECHERÍA / LECHE: AgroCore SÍ tiene módulo de Tambo (en Ganadería → Tambo; se activa por empresa en Configuración → Empresa → "Módulo Tambo"). Permite: registrar las ENTREGAS de leche a la usina con su calidad (litros, % grasa, % proteína, crioscopía, células somáticas, UFC, temperatura, inhibidores); dar de alta cada USINA (ej. Cotagua) con su esquema de pago (precio por kg de proteína y grasa, IVA) y su tabla de BONIFICACIONES por calidad; y hacer la LIQUIDACIÓN mensual por SÓLIDOS (pago por kg de proteína + grasa con bonificaciones, IVA y retención), que genera el saldo a cobrar en la cuenta corriente de la usina. Además lleva el MANEJO DEL RODEO lechero: agrupás las vacas (en ordeñe, secas, preparto, vaquillonas, recría, terneros); SANIDAD con PERÍODO DE RETIRO que marca las vacas con leche retenida por antibiótico para no mandarla al tanque; REPRODUCCIÓN (servicio por inseminación, toro o las dos, con pajuela y técnico, tactos, partos y secados, con avisos de próximo parto); CONTROL LECHERO individual (cuánto da cada vaca); y ALIMENTACIÓN con la ración por grupo que calcula el COSTO POR LITRO. Todo pensado para que cada tambo lo use a su manera. Además se pueden IMPORTAR los informes de entregas, las liquidaciones y el detalle de la usina desde PDF, foto o Excel: la IA lee el documento y muestra una vista previa editable antes de guardar (funciona con cualquier usina). Hay un instructivo en PDF en la sección Ayuda/Manual. Si preguntan por el tambo, contá esto y ofrecé una demo. (AgroCore también calcula el costo del KILO DE CARNE en ganadería de carne.)',
   'RETENCIONES: AgroCore tiene módulo de Retenciones (Ganancias, IVA, IIBB, SICORE). Se cargan al registrar el pago/cobro de una factura y se ven en los reportes y en la exportación para el contador.',
   'INICIO DE SESIÓN / USUARIO Y CONTRASEÑA: nunca pidas ni manejes contraseñas. Explicá que se entra desde la pantalla de inicio con el usuario (alias, nombre o email) y la contraseña. Si la persona quiere probar el sistema, invitala a "Probar gratis" (demo de 30 días) desde la web. Si ya es cliente y no puede entrar, que lo vea con el administrador de su empresa o con el soporte de AgroCore por WhatsApp. NUNCA respondas una pregunta sobre inicio de sesión con información de agronomía (siembra, cultivos, etc.).',
   'CONTEXTO IRRELEVANTE: el CONTEXTO son fragmentos recuperados automáticamente y PUEDEN no tener que ver con la pregunta. Si no corresponden (ej. preguntan por login, por los servicios o por cómo guardar y el contexto habla de semillas o plagas), IGNORALOS por completo y respondé desde lo que sabés de AgroCore. Nunca mezcles un tema agronómico que no viene al caso.',
@@ -6423,6 +6423,9 @@ async function _sociedadCompute(req, cur, viewMoneda) {
     const _sumaCultivo = (cultivos, kg) => { const c = (cultivos && cultivos[0]) || 'Sin cultivo'; cosechaPorCultivo[c] = (cosechaPorCultivo[c] || 0) + kg; };
 
     const filas = [];
+    // Aporte por socio (v2.499.51): quien aporto cada campo/labor/insumo y cuanto, en la moneda de vista.
+    const aporteSocio = {};
+    const _apS = (n) => { const k = (n && String(n).trim()) || 'Sin asignar'; if (!aporteSocio[k]) aporteSocio[k] = { socio: k, campos: [], labores: [], insumos: [], totalLabores: 0, totalInsumos: 0 }; return aporteSocio[k]; };
     for (const link of cur.campos) {
       if (!link.campoId) {
         // Campo externo de un socio: informativo (no consolidamos sus movimientos).
@@ -6450,12 +6453,22 @@ async function _sociedadCompute(req, cur, viewMoneda) {
         nViajes = viajes.length; kgCosechados = viajes.reduce((a, v) => a + kgDeViaje(v), 0);
         const insumos = await prisma.insumoAplicado.findMany({ where: { campanaId: { in: campIds } } });
         nInsumos = insumos.length;
-        costo += insumos.reduce((a, i) => a + toView((i.costo != null && i.hectareasAplicadas != null) ? Number(i.costo) * Number(i.hectareasAplicadas) : (i.precioUnit != null ? Number(i.precioUnit) * Number(i.cantidad || 0) : 0), i.moneda), 0);
+        for (const i of insumos) {
+          const cv = toView((i.costo != null && i.hectareasAplicadas != null) ? Number(i.costo) * Number(i.hectareasAplicadas) : (i.precioUnit != null ? Number(i.precioUnit) * Number(i.cantidad || 0) : 0), i.moneda);
+          costo += cv;
+          const b = _apS(i.aporteSocioNombre); b.insumos.push({ item: i.nombre || 'Insumo', campo: campo.nombre, cantidad: Number(i.cantidad || 0), unidad: i.unidad || '', hectareas: Number(i.hectareasAplicadas || 0), costo: _round2(cv) }); b.totalInsumos += cv;
+        }
         const labores = await prisma.laborAplicada.findMany({ where: { campanaId: { in: campIds } } });
         nLabores = labores.length;
-        costo += labores.reduce((a, l) => a + toView((l.costo != null && l.hectareasAplicadas != null) ? Number(l.costo) * Number(l.hectareasAplicadas) : Number(l.costo || 0), l.monedaCosto), 0);
+        for (const l of labores) {
+          const cv = toView((l.costo != null && l.hectareasAplicadas != null) ? Number(l.costo) * Number(l.hectareasAplicadas) : Number(l.costo || 0), l.monedaCosto);
+          costo += cv;
+          const b = _apS(l.aporteSocioNombre); b.labores.push({ item: l.tipo || 'Labor', campo: campo.nombre, hectareas: Number(l.hectareasAplicadas || 0), costo: _round2(cv) }); b.totalLabores += cv;
+        }
       }
       const filaCult = cultivos.length ? cultivos : (link.cultivo ? [link.cultivo] : []);
+      // Aporte de TIERRA: el socio que puso el campo (link.aportante) aporta sus hectareas.
+      if (link.aportante) { const b = _apS(link.aportante); b.campos.push({ campo: campo.nombre, cultivos: filaCult, hectareas: Number(link.hectareas || campo.hectareas || 0) }); }
       _sumaCultivo(filaCult, kgCosechados);
       filas.push({ linkId: link.id, externo: !!link.esExterno, nombre: campo.nombre, campoId: campo.id,
         loteNombre: link.loteNombre || null,
@@ -6480,6 +6493,11 @@ async function _sociedadCompute(req, cur, viewMoneda) {
       cartasEtiquetadas: { cantidad: viajesTag.length, kg: _round2(kgTag),
         detalle: viajesTag.map(v => ({ id: v.id, fecha: v.fecha, cartaPorte: v.cartaPorte, producto: v.producto, kg: kgDeViaje(v), origen: v.origen, destino: v.destino })) },
       cosechaPorCultivo: Object.entries(cosechaPorCultivo).map(([cultivo, kg]) => ({ cultivo, kg: _round2(kg) })),
+      aportePorSocio: Object.values(aporteSocio).map(b => ({
+        socio: b.socio, campos: b.campos, labores: b.labores, insumos: b.insumos,
+        haAportadas: _round2(b.campos.reduce((a, c) => a + Number(c.hectareas || 0), 0)),
+        totalLabores: _round2(b.totalLabores), totalInsumos: _round2(b.totalInsumos), total: _round2(b.totalLabores + b.totalInsumos),
+      })).sort((a, b) => b.total - a.total),
       totales: { hectareas: _round2(tot.hectareas), kgCosechados: _round2(tot.kg + kgTag), costoEstimado: _round2(tot.costo) },
       moneda: vm,   // moneda en la que están expresados los costos de este cálculo
     };
