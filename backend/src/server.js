@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.49';
+const AGROCORE_VERSION = '2.499.50';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -13611,6 +13611,113 @@ app.delete('/api/tambo/raciones/:id', requireCompany, requirePermission('stock:d
     if (!ex) return res.status(404).json({ ok: false, error: 'No encontrada' });
     await prisma.tamboRacion.delete({ where: { id: ex.id } });
     res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// ============================================================
+// TAMBO - IMPORTAR desde PDF / foto / Excel (v2.499.50)
+// Lee el informe de entregas, la liquidacion o el detalle de liquidacion de
+// cualquier usina con la IA (OpenAI vision/texto) y devuelve los datos para una
+// vista previa editable. El guardado real lo hace el frontend con los endpoints
+// que ya existen (entregas / liquidaciones / usinas).
+// ============================================================
+async function _iaTamboExtraer({ buffer, mime, textoDoc }, tipo) {
+  const cfg = await _iaConfig();
+  if (!cfg.apiKey) throw new Error('La IA no esta configurada. Cargá la API key de OpenAI en Configuración → Asistente IA.');
+  const t = ['entregas', 'liquidacion', 'detalle'].includes(tipo) ? tipo : 'auto';
+  const sys = [
+    'Sos un asistente que lee documentos de un TAMBO (produccion de leche) en Argentina y devuelve SOLO un JSON.',
+    'El documento puede ser un INFORME DE ENTREGAS, una LIQUIDACION mensual, o el DETALLE/estructura de pago de una usina.',
+    (t === 'auto'
+      ? 'Detecta de cual de los tres se trata y poné "tipo" en consecuencia ("entregas" | "liquidacion" | "detalle").'
+      : 'El usuario indica que es de tipo "' + t + '". Devolvé ese tipo.'),
+    'FORMAS SEGUN EL TIPO:',
+    '1) tipo="entregas": { "tipo":"entregas", "usina":"nombre de la usina/cooperativa si aparece", "entregas":[ {',
+    '   "fecha":"AAAA-MM-DD", "litros":numero, "grasaPct":numero, "proteinaPct":numero, "crioscopia":numero,',
+    '   "celulasSomaticas":numero_en_miles, "ufc":numero_en_miles, "urea":numero, "temperatura":numero, "inhibidores":true/false } ] }',
+    '   Incluí UNA fila por cada entrega/dia del informe. Omití los campos que no esten.',
+    '2) tipo="liquidacion": { "tipo":"liquidacion", "usina":"...", "periodo":"ej oct-26 o mes/anio", "fecha":"AAAA-MM-DD",',
+    '   "litros":numero, "kgProteina":numero, "kgGrasa":numero, "kgGrasaSupera":numero, "precioKgProteina":numero,',
+    '   "precioKgGrasa":numero, "bonificaciones":[ {"concepto":"texto","importe":numero_puede_ser_negativo} ],',
+    '   "retencion":numero_negativo_si_hay, "alicuotaIva":numero (en general 21), "neto":numero_a_cobrar }',
+    '3) tipo="detalle": { "tipo":"detalle", "usina":"...", "precioKgProteina":numero, "precioKgGrasa":numero,',
+    '   "umbralGrasa":numero, "alicuotaIva":numero, "bonificaciones":[ {',
+    '   "tipo":"celulas|ufc|temperatura|volumen|sanidad|otro", "etiqueta":"texto", "desde":numero, "hasta":numero,',
+    '   "valorPorKgProteina":numero_puede_ser_negativo } ] }  (una fila por cada banda/rango de la tabla de bonificaciones)',
+    'REGLAS: numeros SIN separador de miles y con punto decimal (ej 4312.50). Celulas somaticas y UFC en MILES (si ves 287000, poné 287).',
+    'Las fechas SIEMPRE AAAA-MM-DD. Copiá los numeros EXACTO. Si un dato no esta, omitilo. Respondé SOLO el JSON, sin texto extra.',
+  ].join('\n');
+  const userContent = [];
+  if (textoDoc) userContent.push({ type: 'text', text: 'Documento del tambo (texto extraido):\n' + String(textoDoc).slice(0, 14000) });
+  else {
+    userContent.push({ type: 'text', text: 'Analizá esta imagen de un documento del tambo y extraé los datos.' });
+    userContent.push({ type: 'image_url', image_url: { url: `data:${mime || 'image/jpeg'};base64,${buffer.toString('base64')}` } });
+  }
+  const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', headers: { 'Authorization': `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: cfg.model || 'gpt-4o-mini', temperature: 0, max_tokens: 2500, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sys }, { role: 'user', content: userContent }] }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(to);
+    if (!r.ok) throw new Error('La IA respondió con error (HTTP ' + r.status + ').');
+    const j = await r.json();
+    const out = (j?.choices?.[0]?.message?.content || '').trim();
+    try { return JSON.parse(out); } catch { throw new Error('No se pudo leer el documento (respuesta no válida).'); }
+  } catch (e) { clearTimeout(to); if (e.name === 'AbortError') throw new Error('La lectura tardó demasiado; probá con una imagen más chica o un PDF.'); throw e; }
+}
+
+app.post('/api/tambo/import', requireCompany, requirePermission('stock:create'), upload.single('archivo'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ ok: false, error: 'Falta el archivo.' });
+    const tipo = String(req.body.tipo || 'auto');
+    const name = req.file.originalname || ''; const mime = req.file.mimetype || ''; const buf = req.file.buffer;
+    const esImagen = /^image\//.test(mime) || /\.(jpe?g|png|webp|heic|heif)$/i.test(name);
+    const esPdf = /pdf/.test(mime) || /\.pdf$/i.test(name);
+    const esExcel = /sheet|excel|csv/.test(mime) || /\.(xlsx|xls|csv)$/i.test(name);
+    let textoDoc = null;
+    if (esPdf) {
+      try { const pdfParse = await getPdfParse(); textoDoc = (await pdfParse(buf)).text || ''; } catch (_) { textoDoc = ''; }
+      if (String(textoDoc).trim().length < 30) return res.status(400).json({ ok: false, error: 'El PDF parece escaneado (sin texto). Sacale una foto o una captura de pantalla y subila como imagen.' });
+    } else if (esExcel) {
+      try {
+        const wb = XLSX.read(buf, { type: 'buffer', raw: false, cellDates: false });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+        textoDoc = rows.map(r => (Array.isArray(r) ? r.join('\t') : '')).join('\n');
+      } catch (e) { return res.status(400).json({ ok: false, error: 'No se pudo leer el Excel: ' + e.message }); }
+      if (String(textoDoc).trim().length < 10) return res.status(400).json({ ok: false, error: 'El Excel está vacío o no se pudo leer.' });
+    } else if (!esImagen) {
+      return res.status(400).json({ ok: false, error: 'Formato no soportado. Subí un PDF, una foto (JPG/PNG) o un Excel.' });
+    }
+    const data = await _iaTamboExtraer({ buffer: buf, mime, textoDoc }, tipo);
+    if (!data || !data.tipo) return res.status(422).json({ ok: false, error: 'No pude reconocer los datos del documento. Probá con una foto más nítida o indicá el tipo.' });
+    res.json({ ok: true, data });
+  } catch (e) { res.status(400).json({ ok: false, error: e.message || 'No se pudo importar.' }); }
+});
+
+// Alta masiva de entregas (se usa al confirmar el import del informe de entregas).
+app.post('/api/tambo/entregas/bulk', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    if (!b.campoId) return res.status(400).json({ ok: false, error: 'Falta el campo del tambo' });
+    const campo = await prisma.campo.findFirst({ where: { id: String(b.campoId), companyId: req.companyId } });
+    if (!campo) return res.status(400).json({ ok: false, error: 'Campo no válido' });
+    const filas = (Array.isArray(b.filas) ? b.filas : []).filter(f => f && Number(f.litros) > 0);
+    if (!filas.length) return res.status(400).json({ ok: false, error: 'No hay entregas válidas para cargar.' });
+    const cfg = b.tanqueDepositoId ? await prisma.tamboConfig.findFirst({ where: { companyId: req.companyId, campoId: campo.id } }) : null;
+    const out = await prisma.$transaction(async (tx) => {
+      const r = [];
+      for (const f of filas) {
+        const base = _tamboEntregaData({ usinaClienteId: b.usinaClienteId || null, tanqueDepositoId: b.tanqueDepositoId || null, ...f });
+        const ent = await tx.tamboEntrega.create({ data: { companyId: req.companyId, campoId: campo.id, ...base, createdBy: req.user?.id || null } });
+        if (ent.tanqueDepositoId && cfg?.productoLecheId) await tx.movimiento.create({ data: { companyId: req.companyId, productoId: cfg.productoLecheId, depositoId: ent.tanqueDepositoId, fecha: ent.fecha, tipo: 'egreso', motivo: 'tambo_entrega', cantidad: ent.litros, referencia: 'TENT-' + ent.id, observaciones: 'Entrega de leche a la usina', userId: req.user?.id || null } });
+        r.push(ent);
+      }
+      return r;
+    });
+    res.status(201).json({ ok: true, data: out, creadas: out.length });
   } catch (e) { next(e); }
 });
 
