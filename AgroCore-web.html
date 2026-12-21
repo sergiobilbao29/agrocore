@@ -3189,6 +3189,12 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'🧮 v2.499.59 — La Calculadora de tarifa ahora trae tus labores del catálogo',
+      desc:'En la <b>Calculadora de tarifa</b>, el selector <b>Máquina / labor</b> ya no muestra solo las cinco de ejemplo: abajo, en <b>“Tus labores del catálogo”</b>, aparecen las labores que tenés cargadas en tu <b>catálogo</b>. Elegís cualquiera y calculás su tarifa (arranca con valores del modelo más parecido y los editás a tu caso); se guardan por labor. Con <b>“Usar de precio de referencia”</b> la tarifa vuelve a esa labor del catálogo. Así la Calculadora y el catálogo quedan atados en los dos sentidos.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'🤖 v2.499.58 — Cora y el manual ya conocen las herramientas del contratista',
+      desc:'El asistente <b>Cora</b> (en el sistema y en la web) y el <b>manual</b> ahora explican las cuatro herramientas de <b>Servicios a terceros</b> (Calculadora de tarifa, Gasoil y horas, Mantenimiento y Contrato + mensajes) y su integración con Activos, clientes, campos, stock y facturación. Si preguntás por tarifas, gasoil, mantenimiento o cómo cobrarle a un cliente, te lleva a la herramienta que corresponde.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
       titulo:'📝 v2.499.57 — Contrato/mensajes con clientes y facturas reales + tarifa al catálogo',
       desc:'Se terminó de integrar el resto de las herramientas del contratista. En <b>📝 Contrato y mensajes</b>: elegís el <b>cliente de tu base</b> y se completan solos su nombre, CUIT y domicilio; el contratista viene de tu empresa; la <b>labor</b> sale del catálogo; y la <b>tarifa</b> la traés con un toque desde la Calculadora. En los <b>mensajes de cobro</b>, elegís una <b>factura impaga</b> del cliente y el mensaje se arma con el N° de factura, el total y la fecha reales. Además, en la <b>🧮 Calculadora de tarifa</b> ahora podés tocar <b>“Usar de precio de referencia”</b> y la tarifa queda cargada en el <b>catálogo de labores</b>, lista para cuando cargás un servicio o una sociedad. Tercer y último paso de la integración.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
@@ -33843,7 +33849,25 @@ const CC_DEF = {
   sel: 'cosecha',
 };
 function _ccKey(){ return 'cc_contratista_'+(state.companyId||'x'); }
-function _ccLoad(){ try{ const raw=localStorage.getItem(_ccKey()); if(raw){ const s=JSON.parse(raw); return { g:{...CC_DEF.g,...(s.g||{})}, m:Object.fromEntries(Object.keys(CC_DEF.m).map(k=>[k,{...CC_DEF.m[k],...((s.m||{})[k]||{})}])), sel:s.sel||'cosecha' }; } }catch{} return JSON.parse(JSON.stringify(CC_DEF)); }
+function _ccLoad(){ try{ const raw=localStorage.getItem(_ccKey()); if(raw){ const s=JSON.parse(raw); const m={}; Object.keys(CC_DEF.m).forEach(k=>{ m[k]={...CC_DEF.m[k],...((s.m||{})[k]||{})}; }); Object.keys(s.m||{}).forEach(k=>{ if(!m[k]) m[k]=s.m[k]; }); return { g:{...CC_DEF.g,...(s.g||{})}, m, sel:s.sel||'cosecha' }; } }catch{} return JSON.parse(JSON.stringify(CC_DEF)); }
+// Entrada de maquina/labor derivada de un item del catalogo de labores.
+function _ccEntryFromCatalogo(c){
+  const nom=(c.nombre||'').toLowerCase();
+  let base='siembra';
+  if(/cosech|trill/.test(nom)) base='cosecha';
+  else if(/siembr|sembr/.test(nom)) base='siembra';
+  else if(/pulver|fumig|aplic/.test(nom)) base='pulverizacion';
+  else if(/picad/.test(nom)) base='picado';
+  else if(/rollo|enfard|fardo/.test(nom)) base='rollos';
+  const t=JSON.parse(JSON.stringify(CC_DEF.m[base]));
+  t.label=c.nombre||'Labor'; t.unidad=/rollo|enfard|fardo/.test(nom)?'rollo':'ha';
+  t._catId=c.id; t._catBase=base;
+  return t;
+}
+// Suma al selector las labores del catalogo que todavia no esten (conserva lo ya editado).
+function _ccMergeCatalogo(cats){
+  (cats||[]).forEach(c=>{ const key='cat_'+c.id; if(!state._cc.m[key]) state._cc.m[key]=_ccEntryFromCatalogo(c); });
+}
 function _ccSave(){ try{ localStorage.setItem(_ccKey(), JSON.stringify(state._cc)); }catch{} }
 function _ccCompute(g, m){
   const d=Number(g.dolar)||1;
@@ -33869,17 +33893,23 @@ function _ccCompute(g, m){
   return { amort,interes,rep,seg,sueldos,fijos,un,gasoilU,insU,variableU,costoU,tarifa,iibbU,gananciaU,gananciaAnio:gananciaU*un,contribU,peUnid };
 }
 function _ccN(x,dec){ return fmtN(x||0,dec==null?0:dec); }
-function calcContratista(){
+async function calcContratista(){
   state._cc = _ccLoad();
+  try{ if(!state.cache.laboresCat){ const cats=(await api('/api/catalogos')).data||[]; state.cache.catalogos=cats; state.cache.laboresCat=cats.filter(c=>c.tipo==='Labor'); } }catch{}
+  _ccMergeCatalogo(state.cache.laboresCat||[]);
+  if(!state._cc.m[state._cc.sel]) state._cc.sel='cosecha';
   openModal({ title:'🧮 Calculadora de tarifa del contratista', size:'max-w-5xl', body:_ccBody(),
-    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_ccKey()); state._cc=JSON.parse(JSON.stringify(CC_DEF)); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc();}">↺ Valores de referencia</button><button class="btn btn-secondary" onclick="calcContratistaUsarRef()">📌 Usar de precio de referencia</button><button class="btn btn-primary" onclick="calcContratistaPDF()">📄 PDF</button>` });
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_ccKey()); state._cc=JSON.parse(JSON.stringify(CC_DEF)); _ccMergeCatalogo(state.cache.laboresCat||[]); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc();}">↺ Valores de referencia</button><button class="btn btn-secondary" onclick="calcContratistaUsarRef()">📌 Usar de precio de referencia</button><button class="btn btn-primary" onclick="calcContratistaPDF()">📄 PDF</button>` });
   calcContratistaRecalc();
 }
 function _ccInp(id,val,step,hint){ return `<div><label class="label text-[11px]">${esc(id.replace('cc-',''))}</label><input id="${id}" type="number" step="${step||'0.01'}" class="input text-sm" value="${val!=null?val:''}" oninput="calcContratistaRecalc()"/>${hint?`<div class="text-[10px] text-slate-400">${hint}</div>`:''}</div>`; }
 function _ccBody(){
   const g=state._cc.g, sel=state._cc.sel, m=state._cc.m[sel];
   const un=m.unidad;
-  const maqOpts=Object.keys(state._cc.m).map(k=>`<option value="${k}" ${sel===k?'selected':''}>${esc(state._cc.m[k].label)}</option>`).join('');
+  const _ccOpt=k=>`<option value="${k}" ${sel===k?'selected':''}>${esc(state._cc.m[k].label)}</option>`;
+  const baseKeys=Object.keys(state._cc.m).filter(k=>!state._cc.m[k]._catId);
+  const catKeys=Object.keys(state._cc.m).filter(k=>state._cc.m[k]._catId);
+  const maqOpts=`<optgroup label="Modelos base">${baseKeys.map(_ccOpt).join('')}</optgroup>`+(catKeys.length?`<optgroup label="Tus labores del catálogo">${catKeys.map(_ccOpt).join('')}</optgroup>`:'');
   return `
   <div class="text-[11px] text-slate-500 mb-3">Cargá <b>tus</b> números (los de ejemplo son de referencia FACMA/UATRE dic-2026). Calcula el <b>costo real</b> por ${un}, la <b>tarifa a cobrar</b> con tu margen, tu <b>ganancia</b> y el <b>punto de equilibrio</b>. Se guarda en este dispositivo.</div>
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
