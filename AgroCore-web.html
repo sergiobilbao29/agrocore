@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'🧾 v2.499.62 — Elegir de una lista: contraparte en Movimientos diarios y banco del cheque',
+      desc:'Dos comodidades para no escribir a mano (y no crear datos repetidos): (1) en <b>Tesorería → Movimientos diarios</b>, el campo <b>Contraparte</b> ahora <b>sugiere tus proveedores y clientes</b> cargados (igual podés escribir una anotación libre); (2) al <b>pagar con varios cheques</b> (Cuentas por pagar → varios medios), el <b>Banco</b> de cada cheque nuevo ahora <b>sugiere tus cuentas bancarias y el catálogo de bancos</b>, así no tipeás el nombre y evitás que, por un error de tipeo, aparezca un “banco nuevo” en la lista de cheques. Pedidos de Renzo.' },
     { tag:'Correción', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'21/12/2026',
       titulo:'🏦 v2.499.61 — Importar resumen: respeta CR/DB (crédito/débito) del banco',
       desc:'Al <b>importar un resumen</b> (ej. Banco Nación), si el banco rotula cada movimiento con <b>CR</b> (crédito, entra) o <b>DB</b> (débito, sale) y no trae el signo en el número, ahora se respeta <b>ese</b> rótulo en vez de deducir el signo por la variación del saldo. Antes, una <b>transferencia recibida</b> podía quedar como <b>enviada/negativa</b> (le pasó a una de $20.000.000 del Nación que figuraba “CR TRANSF RECIBIDA” pero entraba como salida). Ahora cada movimiento toma el signo que dice el banco.' },
@@ -25926,8 +25929,14 @@ function pagoLegRecursoHTML(metodo){
     return `<select class="input text-sm" data-leg-cheque onchange="pagoLegChequeChange(this)"><option value="">— Cheque en cartera —</option>${chs.map(c=>`<option value="${esc(c.id)}" data-monto="${c.monto||0}">${c.tipo==='propio'?'🧾':'📩'} N° ${esc(c.nroCheque||c.numero||'')} · ${esc(c.banco||'')} · ${fmt$(c.monto||0)}</option>`).join('')}</select>`;
   }
   if (metodo==='cheque_nuevo') {   // cheque nuevo: propio (pago) o recibido (cobro)
+    // Banco: sugerimos tus CUENTAS bancarias cargadas + el catálogo de bancos, para no
+    // tipear a mano (un typo creaba un "banco nuevo" en la lista de cheques).
+    const ctasB = (state.cache.bancoCuentas||[]).map(c=>(c.banco||c.nombre||'').trim()).filter(Boolean);
+    const catB  = (state.cache.catalogos||[]).filter(c=>c.tipo==='Banco').map(c=>(c.nombre||'').trim()).filter(Boolean);
+    const bancos = [...new Set([...ctasB, ...catB])].sort((a,b)=>a.localeCompare(b));
     return `<div class="grid grid-cols-3 gap-1">
-      <input class="input text-sm" data-leg-chn-banco placeholder="Banco"/>
+      <input class="input text-sm" data-leg-chn-banco list="leg-chn-banco-list" placeholder="Banco"/>
+      <datalist id="leg-chn-banco-list">${bancos.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>
       <input class="input text-sm" data-leg-chn-nro placeholder="N° cheque"/>
       <input class="input text-sm" type="date" data-leg-chn-fpago title="Fecha de pago"/>
     </div>`;
@@ -40130,6 +40139,14 @@ async function movDiariosAbrir(pre=null) {
   if (!(state.cache.categoriasGasto||[]).length && can('finanzas:create')) {
     try { await api('/api/categorias-gasto/sembrar', { method:'POST', body: JSON.stringify({}) }); state.cache.categoriasGasto = (await api('/api/categorias-gasto')).data || []; } catch {}
   }
+  // Proveedores y clientes para sugerir en "Contraparte" (que no se escriba a mano).
+  if (!state.cache.proveedores) { try { state.cache.proveedores = (await api('/api/proveedores')).data || []; } catch {} }
+  if (!state.cache.clientes)    { try { state.cache.clientes    = (await api('/api/clientes')).data || []; } catch {} }
+  const _mdContrapOpts = [
+    ...(state.cache.proveedores||[]).map(p => p.razonSocial || p.nombreFantasia || p.nombre),
+    ...(state.cache.clientes||[]).map(c => c.razonSocial || c.nombreFantasia || c.nombre),
+  ].filter(Boolean);
+  const _mdContrapList = [...new Set(_mdContrapOpts)].sort((a,b)=>String(a).localeCompare(String(b)));
   const rootsG = (state.cache.categoriasGasto||[]).filter(c => !c.padreId).sort((a,b)=>(a.orden-b.orden)||(a.nombre||'').localeCompare(b.nombre||''));
   openModal({
     title: pre ? '✏️ Editar movimiento diario' : '+ Nuevo movimiento diario', size:'max-w-2xl',
@@ -40181,7 +40198,8 @@ async function movDiariosAbrir(pre=null) {
         </div>
         <div class="col-span-2">
           <label class="label">Contraparte (opcional)</label>
-          <input id="md-contrap" class="input" placeholder="Nombre del proveedor/cliente o anotación libre"/>
+          <input id="md-contrap" class="input" list="md-contrap-list" placeholder="Proveedor/cliente de la lista o anotación libre"/>
+          <datalist id="md-contrap-list">${_mdContrapList.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
         </div>
         <div class="col-span-2">
           <label class="label">Método de pago *</label>
