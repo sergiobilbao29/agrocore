@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Correción', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'21/12/2026',
+      titulo:'🏦 v2.499.61 — Importar resumen: respeta CR/DB (crédito/débito) del banco',
+      desc:'Al <b>importar un resumen</b> (ej. Banco Nación), si el banco rotula cada movimiento con <b>CR</b> (crédito, entra) o <b>DB</b> (débito, sale) y no trae el signo en el número, ahora se respeta <b>ese</b> rótulo en vez de deducir el signo por la variación del saldo. Antes, una <b>transferencia recibida</b> podía quedar como <b>enviada/negativa</b> (le pasó a una de $20.000.000 del Nación que figuraba “CR TRANSF RECIBIDA” pero entraba como salida). Ahora cada movimiento toma el signo que dice el banco.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
       titulo:'⛽ v2.499.60 — Sociedades: aportes generales por socio (no por campo)',
       desc:'En <b>Producción → Sociedades/UTE</b>, en el tablero hay un cuadro nuevo <b>“Aportes generales”</b>, aparte de los campos: ahí anotás, por socio, lo que se aportó <b>por fuera de un campo puntual</b> — gasoil, alquileres, fletes, etc. (concepto, monto y moneda $ o US$). Esos aportes <b>suman a lo invertido por cada socio</b> en el panel “Aporte por socio” (ahora con una columna <b>Generales</b>) y en la <b>liquidación</b>, y salen en el <b>PDF</b>. Pedido de Denise.' },

@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.60';
+const AGROCORE_VERSION = '2.499.61';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25011,6 +25011,18 @@ function _bancoTipoDesdeConcepto(concepto, signo) {
 }
 // Parser determinístico del texto del PDF (sin IA). Pensado para resúmenes tipo
 // homebanking (Technisys y similares): fecha en 1 o 2 líneas + concepto + "$ -x,xx".
+// Signo EXPLÍCITO por palabra clave del concepto del banco. Muchos bancos (ej. Banco
+// Nación) rotulan cada movimiento con "CR"/"CREDITO"/"RECIBIDA" (entra, +1) o
+// "DB"/"DEBITO"/"ENVIADA" (sale, -1). Eso es la verdad del banco y manda sobre cualquier
+// deducción por saldo. Devuelve +1 (crédito), -1 (débito) o 0 (no se sabe).
+function _signoPorConceptoBanco(concepto) {
+  const c = ' ' + String(concepto || '').toUpperCase().replace(/[.\-]/g, ' ').replace(/\s{2,}/g, ' ') + ' ';
+  const credito = /(\sCR\s)|CR[EÉ]DITO|\sACRED|ACREDIT|RECIBID|DEP[OÓ]SITO|\sA FAVOR|\sHABER\s|\sABONO|DEVOLUC|REINTEGR|TRANSF\s+RECIB/.test(c);
+  const debito  = /(\sDB\s)|D[EÉ]BITO|DEBIN|ENVIAD|EXTRACC|\sCOMISION|IMPUESTO|RETENC|TRANSF\s+ENVIAD|DEB\s+AUTOM/.test(c);
+  if (credito && !debito) return 1;
+  if (debito && !credito) return -1;
+  return 0;
+}
 function _parseResumenBancarioTexto(texto) {
   texto = String(texto || '');
   // Normalización de formato numérico: algunos bancos (ej. Banco del Sol) usan formato
@@ -25147,27 +25159,37 @@ function _parseResumenBancarioTexto(texto) {
   // deducimos el signo de cada movimiento por la VARIACIÓN del saldo. Probamos las dos
   // direcciones posibles del archivo (viejo→nuevo o nuevo→viejo) y usamos la que mejor
   // reproduce los importes. Si no hay saldos confiables, se deja como viene (crédito).
-  if (_sinSignoExplicito && movs.length >= 2) {
-    const S = movs.map(m => (m.saldo != null && isFinite(m.saldo)) ? m.saldo : null);
-    const I = movs.map(m => Math.abs(Number(m.importe) || 0));
-    const cerca = (a, b) => Math.abs(a - b) < 1;
-    let okFwd = 0, okBwd = 0;
-    for (let i = 1; i < movs.length; i++) if (S[i] != null && S[i-1] != null && cerca(Math.abs(S[i] - S[i-1]), I[i])) okFwd++;
-    for (let i = 0; i < movs.length - 1; i++) if (S[i] != null && S[i+1] != null && cerca(Math.abs(S[i] - S[i+1]), I[i])) okBwd++;
-    if (okFwd > 0 || okBwd > 0) {
-      // Saldo inicial (para firmar el primer/último movimiento de la cadena).
-      let saldoIni = null;
-      const mi = texto.match(/SALDO\s+INICIAL[\s\S]{0,80}?(-?\d[\d.]*,\d{2})(?!\d)/i);
-      if (mi) saldoIni = _numAr(mi[1]);
-      if (okFwd >= okBwd) {   // archivo viejo→nuevo: saldo[i] = saldo[i-1] + importe[i]
-        if (saldoIni != null && S[0] != null) { const d = Math.round((S[0] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[0])) movs[0].importe = d; }
-        for (let i = 1; i < movs.length; i++) { if (S[i] != null && S[i-1] != null) { const d = Math.round((S[i] - S[i-1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
-      } else {   // archivo nuevo→viejo: saldo[i] = saldo[i+1] + importe[i]
-        for (let i = 0; i < movs.length - 1; i++) { if (S[i] != null && S[i+1] != null) { const d = Math.round((S[i] - S[i+1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
-        if (saldoIni != null && S[movs.length-1] != null) { const d = Math.round((S[movs.length-1] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[movs.length-1])) movs[movs.length-1].importe = d; }
+  if (_sinSignoExplicito) {
+    // 1) PRIORIDAD: el banco ya rotula cada movimiento con CR/DB (crédito/débito).
+    //    Respetamos ese signo y lo "fijamos" para que la deducción por saldo no lo pise.
+    for (const m of movs) {
+      const s = _signoPorConceptoBanco(m.concepto);
+      if (s !== 0) { m.importe = Math.abs(Number(m.importe) || 0) * s; m._fix = true; }
+    }
+    // 2) El resto (sin marcador CR/DB): deducimos el signo por la variación del saldo.
+    if (movs.length >= 2) {
+      const S = movs.map(m => (m.saldo != null && isFinite(m.saldo)) ? m.saldo : null);
+      const I = movs.map(m => Math.abs(Number(m.importe) || 0));
+      const cerca = (a, b) => Math.abs(a - b) < 1;
+      let okFwd = 0, okBwd = 0;
+      for (let i = 1; i < movs.length; i++) if (S[i] != null && S[i-1] != null && cerca(Math.abs(S[i] - S[i-1]), I[i])) okFwd++;
+      for (let i = 0; i < movs.length - 1; i++) if (S[i] != null && S[i+1] != null && cerca(Math.abs(S[i] - S[i+1]), I[i])) okBwd++;
+      if (okFwd > 0 || okBwd > 0) {
+        // Saldo inicial (para firmar el primer/último movimiento de la cadena).
+        let saldoIni = null;
+        const mi = texto.match(/SALDO\s+INICIAL[\s\S]{0,80}?(-?\d[\d.]*,\d{2})(?!\d)/i);
+        if (mi) saldoIni = _numAr(mi[1]);
+        if (okFwd >= okBwd) {   // archivo viejo→nuevo: saldo[i] = saldo[i-1] + importe[i]
+          if (!movs[0]._fix && saldoIni != null && S[0] != null) { const d = Math.round((S[0] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[0])) movs[0].importe = d; }
+          for (let i = 1; i < movs.length; i++) { if (!movs[i]._fix && S[i] != null && S[i-1] != null) { const d = Math.round((S[i] - S[i-1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
+        } else {   // archivo nuevo→viejo: saldo[i] = saldo[i+1] + importe[i]
+          for (let i = 0; i < movs.length - 1; i++) { if (!movs[i]._fix && S[i] != null && S[i+1] != null) { const d = Math.round((S[i] - S[i+1]) * 100) / 100; movs[i].importe = cerca(Math.abs(d), I[i]) ? d : (d < 0 ? -I[i] : I[i]); } }
+          if (!movs[movs.length-1]._fix && saldoIni != null && S[movs.length-1] != null) { const d = Math.round((S[movs.length-1] - saldoIni) * 100) / 100; if (cerca(Math.abs(d), I[movs.length-1])) movs[movs.length-1].importe = d; }
+        }
       }
     }
   }
+  for (const m of movs) delete m._fix;
   return movs;
 }
 // Parser con IA (más robusto entre bancos): manda el texto y pide un JSON.
