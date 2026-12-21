@@ -132,6 +132,7 @@ model Company {
   faenas             Faena[]
   activosFijos       ActivoFijo[]
   mantenimientos     MantenimientoActivo[]
+  registrosGasoil    RegistroGasoil[]
   balanceAjustes     BalanceAjusteManual[]
   rodeos             Rodeo[]
   rodeoEventos       RodeoEvento[]
@@ -2916,6 +2917,8 @@ model ActivoFijo {
   controlaUso    Boolean  @default(false)
   unidadUso      String?  // km | horas
   usoActual      Float?   @default(0)       // ultima lectura de km/horas
+  gasoilLhaEsp   Float?                     // consumo esperado litros/ha (Control de gasoil del contratista)
+  gasoilHaHoraEsp Float?                    // rendimiento esperado ha/hora (Control de gasoil del contratista)
   ubicacion      String?
   // ---- Seguro ----
   asegurado      Boolean  @default(false)
@@ -2931,6 +2934,7 @@ model ActivoFijo {
 
   company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
   mantenimientos MantenimientoActivo[]
+  registrosGasoil RegistroGasoil[]
   adjuntos       Adjunto[]
 
   @@index([companyId])
@@ -2955,6 +2959,40 @@ model MantenimientoActivo {
 
   company       Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
   activo        ActivoFijo @relation(fields: [activoFijoId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([activoFijoId])
+}
+
+// ============================================================
+// REGISTRO DE GASOIL Y HORAS (Control del contratista). Cada trabajo con una
+// maquina: litros cargados, hectareas hechas y horas de motor. El sistema calcula
+// litros/ha (gasto) y ha/hora (rendimiento) y los compara con lo esperado de la
+// maquina (ActivoFijo.gasoilLhaEsp / gasoilHaHoraEsp). Puede descontar el gasoil
+// del stock (Movimiento egreso) y actualizar el horimetro del activo.
+// ============================================================
+model RegistroGasoil {
+  id            String   @id @default(cuid())
+  companyId     String
+  fecha         DateTime
+  activoFijoId  String?               // maquina (link a Activos y maquinaria)
+  maquinaNombre String?               // nombre libre si no hay activo
+  clienteId     String?               // contacto/cliente del trabajo
+  clienteNombre String?
+  campoId       String?
+  loteId        String?
+  lugarTexto    String?               // campo/lote en texto si no se eligen
+  hectareas     Float?
+  horas         Float?                // horas de motor del trabajo
+  litros        Float?                // litros de gasoil cargados
+  lhaEsp        Float?                // esperado litros/ha al momento (copia del activo)
+  hhaEsp        Float?                // esperado ha/hora al momento (copia del activo)
+  movimientoId  String?               // Movimiento de egreso de stock, si descuenta gasoil
+  observaciones String?
+  createdAt     DateTime @default(now())
+
+  company       Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  activo        ActivoFijo? @relation(fields: [activoFijoId], references: [id], onDelete: SetNull)
 
   @@index([companyId])
   @@index([activoFijoId])
