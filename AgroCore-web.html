@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
+      titulo:'🚜 v2.499.63 — Servicios a terceros: 3 herramientas más para el contratista',
+      desc:'Sumamos tres herramientas en <b>Producción → Servicios a terceros</b>: (1) <b>🧾 Presupuesto</b>: elegís el cliente y las labores del catálogo, cargás las hectáreas y sale la cotización con neto, IVA y total, lista para <b>PDF</b> o <b>WhatsApp</b>; (2) <b>🚛 Traslado y flete</b>: calcula cuánto te cuesta mover la máquina (gasoil, desgaste del camión y carretón, chofer, escolta, permisos, peajes, viáticos) y la <b>tarifa por viaje y por km</b>, comparada con contratar un fletero; (3) <b>🔁 Recambio de máquina</b>: compara <b>arreglar / comprar nueva / usada / venderla y contratar a otro</b> con el costo <b>por hectárea a 5 años</b> y te dice cuál conviene. Todas con PDF y valores de referencia editables.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
       titulo:'🧾 v2.499.62 — Elegir de una lista: contraparte en Movimientos diarios y banco del cheque',
       desc:'Dos comodidades para no escribir a mano (y no crear datos repetidos): (1) en <b>Tesorería → Movimientos diarios</b>, el campo <b>Contraparte</b> ahora <b>sugiere tus proveedores y clientes</b> cargados (igual podés escribir una anotación libre); (2) al <b>pagar con varios cheques</b> (Cuentas por pagar → varios medios), el <b>Banco</b> de cada cheque nuevo ahora <b>sugiere tus cuentas bancarias y el catálogo de bancos</b>, así no tipeás el nombre y evitás que, por un error de tipeo, aparezca un “banco nuevo” en la lista de cheques. Pedidos de Renzo.' },
@@ -34513,6 +34516,262 @@ function coMensajes(){
 function coFacPick(id){ state._co=state._co||{}; state._co._facId=id||null; coMensajes(); }
 function coCopy(i){ const el=document.getElementById('co-msg-'+i); if(!el) return; el.select(); try{ navigator.clipboard.writeText(el.value); }catch{ document.execCommand('copy'); } toast('Mensaje copiado','success'); }
 
+/* ===================== Más herramientas del contratista ===================== */
+function _ctM(v){ return '$ '+fmtN(v||0,0); }
+
+/* ---------- Recambio de máquina: arreglar / nueva / usada / contratar ---------- */
+const RC_DEF = {
+  g:{ dolar:1550, gasoil:2439, haAnio:2200, tasaPlata:0.08 },
+  op:[
+    { nombre:'La arreglo y sigo', comparar:true,  precio:0,      entrega:0,      financiado:0,      tasaFin:0,    plazoMeses:0,  arregloAhora:35000, tallerAnio:25000, tallerSube:0.15, gasoilLha:10.6, fijosAnio:8000, pagaOtroHa:0,      residual:0.15 },
+    { nombre:'Compro nueva',      comparar:true,  precio:450000, entrega:120000, financiado:250000, tasaFin:0.06, plazoMeses:48, arregloAhora:0,     tallerAnio:6000,  tallerSube:0.10, gasoilLha:10.6, fijosAnio:9000, pagaOtroHa:0,      residual:0.45 },
+    { nombre:'Compro usada',      comparar:true,  precio:220000, entrega:120000, financiado:0,      tasaFin:0,    plazoMeses:0,  arregloAhora:15000, tallerAnio:12000, tallerSube:0.10, gasoilLha:10.6, fijosAnio:8500, pagaOtroHa:0,      residual:0.30 },
+    { nombre:'La vendo y contrato',comparar:true, precio:0,      entrega:150000, financiado:0,      tasaFin:0,    plazoMeses:0,  arregloAhora:0,     tallerAnio:0,     tallerSube:0,    gasoilLha:0,    fijosAnio:0,    pagaOtroHa:125000, residual:0 },
+  ],
+};
+const RC_FIELDS = [
+  ['precio','Precio de la máquina (US$)'],['entrega','Lo que te dan por la tuya / venta (US$)'],
+  ['financiado','Plata que financiás (US$)'],['tasaFin','Tasa anual financiación (ej 0.06)'],['plazoMeses','Plazo financiación (meses)'],
+  ['arregloAhora','Arreglo / puesta a punto ahora (US$)'],['tallerAnio','Taller y repuestos por año (US$)'],['tallerSube','Suba del taller por año (ej 0.1)'],
+  ['gasoilLha','Gasoil (litros/ha)'],['fijosAnio','Sueldos, seguro y fijos por año (US$)'],['pagaOtroHa','Lo que le pagás al otro ($/ha)'],['residual','Valor al final (% del precio, ej 0.3)'],
+];
+function _rcKey(){ return 'cc_recambio_'+(state.companyId||'x'); }
+function _rcLoad(){ try{ const r=localStorage.getItem(_rcKey()); if(r){ const s=JSON.parse(r); return { g:{...RC_DEF.g,...(s.g||{})}, op:(s.op&&s.op.length===4)?s.op.map((o,i)=>({...RC_DEF.op[i],...o})):JSON.parse(JSON.stringify(RC_DEF.op)) }; } }catch{} return JSON.parse(JSON.stringify(RC_DEF)); }
+function _rcSave(){ try{ localStorage.setItem(_rcKey(), JSON.stringify(state._rc)); }catch{} }
+function recambioMaquina(){
+  state._rc=_rcLoad();
+  openModal({ title:'🔁 ¿La cambio, la arreglo o la vendo? (recambio de máquina)', size:'max-w-6xl', body:_rcBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_rcKey()); state._rc=JSON.parse(JSON.stringify(RC_DEF)); document.getElementById('modal-body').innerHTML=_rcBody(); rcRecalc();}">↺ Referencia</button><button class="btn btn-primary" onclick="recambioPDF()">📄 PDF</button>` });
+  rcRecalc();
+}
+function _rcBody(){
+  const g=state._rc.g, op=state._rc.op;
+  const gi=(k,lbl,st)=>`<div><label class="label text-[11px]">${lbl}</label><input id="rc-g-${k}" type="number" step="${st||'0.01'}" class="input text-sm" value="${g[k]}" oninput="rcRecalc()"/></div>`;
+  const headCols=op.map((o,i)=>`<th class="p-1"><input id="rc-o${i}-nombre" class="input input-sm w-full font-semibold" value="${esc(o.nombre)}" oninput="rcRecalc()"><label class="flex items-center gap-1 justify-center text-[10px] text-slate-500 mt-1"><input type="checkbox" id="rc-o${i}-comparar" ${o.comparar?'checked':''} onchange="rcRecalc()"> comparar</label></th>`).join('');
+  const rows=RC_FIELDS.map(([k,lbl])=>`<tr><td class="text-[11px] text-slate-600 pr-2">${lbl}</td>${op.map((o,i)=>`<td class="p-1"><input id="rc-o${i}-${k}" type="number" step="0.01" class="input input-sm w-full text-right" value="${o[k]}" oninput="rcRecalc()"></td>`).join('')}</tr>`).join('');
+  return `<div class="space-y-3">
+    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Compará <b>arreglar y seguir</b>, <b>comprar nueva</b>, <b>comprar usada</b> y <b>venderla y contratar a otro</b>. Carga los valores de la máquina en <b>US$</b> (se pasan a pesos con tu dólar) y el sistema calcula el <b>costo por hectárea a 5 años</b> de cada opción y te dice cuál conviene. Destildá “comparar” en la que no quieras.</div>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">${gi('dolar','Dólar ($/US$)','1')}${gi('gasoil','Gasoil ($/litro)','1')}${gi('haAnio','Hectáreas por año','1')}${gi('tasaPlata','Costo de la plata (%/año US$)')}</div>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="text-left text-[11px] text-slate-500">Dato</th>${headCols}</tr></thead><tbody>${rows}</tbody></table></div>
+    <div id="rc-res"></div>
+  </div>`;
+}
+function rcReadInputs(){
+  const g=state._rc.g; ['dolar','gasoil','haAnio','tasaPlata'].forEach(k=>{ const e=document.getElementById('rc-g-'+k); if(e&&e.value!=='') g[k]=Number(e.value); });
+  state._rc.op.forEach((o,i)=>{ const n=document.getElementById('rc-o'+i+'-nombre'); if(n) o.nombre=n.value; const c=document.getElementById('rc-o'+i+'-comparar'); if(c) o.comparar=c.checked; RC_FIELDS.forEach(([k])=>{ const e=document.getElementById('rc-o'+i+'-'+k); if(e&&e.value!=='') o[k]=Number(e.value); }); });
+  _rcSave();
+}
+function _rcCompute(g,o){
+  const d=Number(g.dolar)||1; const haAnio=Number(g.haAnio)||1;
+  const desembolso = ((Number(o.precio)||0)-(Number(o.entrega)||0)-(Number(o.financiado)||0))*d + (Number(o.arregloAhora)||0)*d;
+  let cuota=0; const fin=Number(o.financiado)||0, plz=Number(o.plazoMeses)||0, r=(Number(o.tasaFin)||0)/12;
+  if(fin>0&&plz>0){ cuota = r>0 ? fin*r/(1-Math.pow(1+r,-plz)) : fin/plz; cuota*=d; }
+  const anios=[]; let total=desembolso;
+  for(let n=1;n<=5;n++){
+    const mesesEnAnio = Math.max(0, Math.min(plz-(n-1)*12, 12));
+    const cuotas_n = cuota*mesesEnAnio;
+    const taller_n = (Number(o.tallerAnio)||0)*d*Math.pow(1+(Number(o.tallerSube)||0), n-1);
+    const gasoil_n = haAnio*(Number(o.gasoilLha)||0)*(Number(g.gasoil)||0);
+    const fijos_n = (Number(o.fijosAnio)||0)*d;
+    const otro_n = haAnio*(Number(o.pagaOtroHa)||0);
+    const totalYear = cuotas_n+taller_n+gasoil_n+fijos_n+otro_n;
+    anios.push({ total:totalYear }); total+=totalYear;
+  }
+  const residualFin = (Number(o.precio)||0)*(Number(o.residual)||0)*d; total -= residualFin;
+  const costoHa = total/(haAnio*5);
+  return { desembolso, cuota, anios, residualFin, total, costoHa };
+}
+function rcRecalc(){
+  rcReadInputs();
+  const g=state._rc.g; const comp=state._rc.op.map(o=>({o, r:_rcCompute(g,o)}));
+  let mejor=null; comp.filter(x=>x.o.comparar).forEach(x=>{ if(mejor===null||x.r.costoHa<mejor.r.costoHa) mejor=x; });
+  const res=document.getElementById('rc-res'); if(!res) return;
+  res.innerHTML=`<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b"><th>Opción</th><th class="text-right">Desembolso hoy</th><th class="text-right">Total 5 años</th><th class="text-right">Costo por ha (5 años)</th><th></th></tr></thead>
+    <tbody>${comp.map(x=>`<tr class="${x.o.comparar?'':'opacity-40'} ${(mejor&&x===mejor)?'bg-emerald-50':''}">
+      <td class="font-medium">${esc(x.o.nombre)}</td><td class="text-right">${_ctM(x.r.desembolso)}</td><td class="text-right">${_ctM(x.r.total)}</td>
+      <td class="text-right font-semibold ${(mejor&&x===mejor)?'text-emerald-700':''}">${_ctM(x.r.costoHa)}</td>
+      <td>${(mejor&&x===mejor)?'<span class="badge badge-green">✔ La que conviene</span>':''}</td></tr>`).join('')}</tbody></table></div>
+    ${mejor?`<div class="text-sm mt-2 text-slate-700">👉 Según estos números, lo más barato por hectárea es <b>${esc(mejor.o.nombre)}</b> (${_ctM(mejor.r.costoHa)}/ha). Incluye cuotas, taller, gasoil, fijos y lo que le pagás al otro, menos lo que vale la máquina al final.</div>`:''}`;
+}
+function recambioPDF(){
+  rcReadInputs();
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const g=state._rc.g; const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=42;
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Recambio de máquina: arreglar / comprar / contratar', pageW/2, y, {align:'center'}); y+=16;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · Dólar '+_ctM(g.dolar)+' · Gasoil '+_ctM(g.gasoil)+'/l · '+fmtN(g.haAnio,0)+' ha/año · costo por ha a 5 años', pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
+  const comp=state._rc.op.filter(o=>o.comparar).map(o=>({o,r:_rcCompute(g,o)}));
+  let mejor=null; comp.forEach(x=>{ if(mejor===null||x.r.costoHa<mejor.r.costoHa) mejor=x; });
+  doc.autoTable({ startY:y+10, head:[['Opción','Desembolso hoy','Total 5 años','Costo por ha']], body:comp.map(x=>[x.o.nombre,_ctM(x.r.desembolso),_ctM(x.r.total),_ctM(x.r.costoHa)+((mejor&&x===mejor)?'  (conviene)':'')]),
+    styles:{fontSize:9,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}}, margin:{left:40,right:40},
+    didParseCell:function(dd){ if(dd.section==='body'&&mejor&&comp[dd.row.index]===mejor){ dd.cell.styles.fillColor=[220,252,231]; dd.cell.styles.fontStyle='bold'; } } });
+  if(mejor){ doc.setFontSize(10); doc.text('Conviene: '+mejor.o.nombre+' ('+_ctM(mejor.r.costoHa)+'/ha).', 40, doc.lastAutoTable.finalY+20); }
+  doc.setFontSize(8); doc.setTextColor(120); doc.text('Valores de referencia editables. No reemplaza el consejo de tu contador.', 40, doc.lastAutoTable.finalY+36);
+  doc.save('Recambio-de-maquina.pdf');
+}
+
+/* ---------- Traslado y flete de la máquina ---------- */
+const TF_DEF = { kmIda:120, kmVuelta:120, dias:1, consCargado:45, consVacio:35, gasoil:2439, valorEquipo:90000, dolar:1550, residual:0.3, kmVida:600000, costoKm:600, segAnio:3000000, viajesAnio:40, jornal:90000, cargas:0.45, escolta:true, escoltaKm:1500, escoltaFijo:0, permisos:60000, peajes:20000, viaticos:30000, otros:0, margen:0.2, iibb:0.03, fleteroKm:9500, fleteroAparte:0 };
+function _tfKey(){ return 'cc_traslado_'+(state.companyId||'x'); }
+function _tfLoad(){ try{ const r=localStorage.getItem(_tfKey()); if(r) return {...TF_DEF,...JSON.parse(r)}; }catch{} return {...TF_DEF}; }
+function _tfSave(){ try{ localStorage.setItem(_tfKey(), JSON.stringify(state._tf)); }catch{} }
+function trasladoFlete(){
+  state._tf=_tfLoad();
+  openModal({ title:'🚛 Traslado y flete de la máquina', size:'max-w-5xl', body:_tfBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_tfKey()); state._tf={...TF_DEF}; document.getElementById('modal-body').innerHTML=_tfBody(); tfRecalc();}">↺ Referencia</button><button class="btn btn-primary" onclick="trasladoPDF()">📄 PDF</button>` });
+  tfRecalc();
+}
+function _tfIn(k,lbl,st){ return `<div><label class="label text-[11px]">${lbl}</label><input id="tf-${k}" type="number" step="${st||'0.01'}" class="input text-sm" value="${state._tf[k]}" oninput="tfRecalc()"/></div>`; }
+function _tfBody(){
+  const t=state._tf;
+  return `<div class="space-y-3">
+    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Calcula cuánto te cuesta <b>mover la máquina</b> (gasoil, desgaste del camión y el carretón, chofer, escolta, permisos, peajes, viáticos) y la <b>tarifa a cobrar</b> por viaje y por km, comparada con <b>contratar un fletero</b>.</div>
+    <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
+      <div class="col-span-2 lg:col-span-3 font-semibold text-slate-700 text-sm">El viaje</div>
+      ${_tfIn('kmIda','Km de ida (con máquina)','1')}${_tfIn('kmVuelta','Km de vuelta (vacío)','1')}${_tfIn('dias','Días que lleva','1')}
+      <div class="col-span-2 lg:col-span-3 font-semibold text-slate-700 text-sm">El camión y el carretón</div>
+      ${_tfIn('consCargado','Consumo cargado (l/100km)','0.1')}${_tfIn('consVacio','Consumo vacío (l/100km)','0.1')}${_tfIn('gasoil','Gasoil ($/litro)','1')}
+      ${_tfIn('valorEquipo','Valor camión+carretón (US$)','1000')}${_tfIn('dolar','Dólar ($/US$)','1')}${_tfIn('residual','Residual (% del valor)')}
+      ${_tfIn('kmVida','Km de vida útil total','1000')}${_tfIn('costoKm','Cubiertas/service/rep. ($/km)','1')}${_tfIn('segAnio','Seguro+patente+VTV por año ($)','1000')}
+      ${_tfIn('viajesAnio','Traslados por año','1')}
+      <div class="col-span-2 lg:col-span-3 font-semibold text-slate-700 text-sm">Chofer, escolta y papeles</div>
+      ${_tfIn('jornal','Jornal del chofer ($/día)','1000')}${_tfIn('cargas','Cargas sobre el jornal (ej 0.45)')}
+      <div><label class="label text-[11px]">¿Lleva escolta?</label><select id="tf-escolta" class="input text-sm" onchange="tfRecalc()"><option value="1" ${t.escolta?'selected':''}>Sí</option><option value="0" ${!t.escolta?'selected':''}>No</option></select></div>
+      ${_tfIn('escoltaKm','Escolta ($/km cargado)','1')}${_tfIn('escoltaFijo','Escolta fijo ($/viaje)','1')}${_tfIn('permisos','Permisos ($/viaje)','1')}
+      ${_tfIn('peajes','Peajes y balanzas ($/viaje)','1')}${_tfIn('viaticos','Viáticos ($/viaje)','1')}${_tfIn('otros','Otros ($/viaje)','1')}
+      <div class="col-span-2 lg:col-span-3 font-semibold text-slate-700 text-sm">Lo que querés ganar / el fletero</div>
+      ${_tfIn('margen','Margen (% sobre costo, ej 0.2)')}${_tfIn('iibb','Ingresos Brutos (ej 0.03)')}
+      ${_tfIn('fleteroKm','Fletero ($/km cargado)','1')}${_tfIn('fleteroAparte','Fletero: aparte ($/viaje)','1')}
+    </div>
+    <div id="tf-res"></div>
+  </div>`;
+}
+function _tfReadInputs(){
+  const t=state._tf; Object.keys(TF_DEF).forEach(k=>{ if(k==='escolta') return; const e=document.getElementById('tf-'+k); if(e&&e.value!=='') t[k]=Number(e.value); });
+  const es=document.getElementById('tf-escolta'); if(es) t.escolta=(es.value==='1'); _tfSave();
+}
+function _tfCompute(t){
+  const d=Number(t.dolar)||1;
+  const litros=((Number(t.kmIda)||0)*(Number(t.consCargado)||0)+(Number(t.kmVuelta)||0)*(Number(t.consVacio)||0))/100;
+  const gasoil=litros*(Number(t.gasoil)||0);
+  const kmTot=(Number(t.kmIda)||0)+(Number(t.kmVuelta)||0);
+  const amort = (Number(t.kmVida)||0)>0 ? ((Number(t.valorEquipo)||0)*(1-(Number(t.residual)||0))*d/(Number(t.kmVida)||1))*kmTot : 0;
+  const mantenim = (Number(t.costoKm)||0)*kmTot;
+  const chofer = (Number(t.jornal)||0)*(1+(Number(t.cargas)||0))*(Number(t.dias)||0);
+  const escolta = t.escolta ? ((Number(t.escoltaKm)||0)*(Number(t.kmIda)||0)+(Number(t.escoltaFijo)||0)) : 0;
+  const fijosViaje = (Number(t.viajesAnio)||0)>0 ? (Number(t.segAnio)||0)/(Number(t.viajesAnio)||1) : 0;
+  const varios=(Number(t.permisos)||0)+(Number(t.peajes)||0)+(Number(t.viaticos)||0)+(Number(t.otros)||0);
+  const costo = gasoil+amort+mantenim+chofer+escolta+fijosViaje+varios;
+  const iibb=Number(t.iibb)||0, margen=Number(t.margen)||0;
+  const tarifa = iibb<1 ? costo*(1+margen)/(1-iibb) : costo*(1+margen);
+  const tarifaKm = (Number(t.kmIda)||0)>0 ? tarifa/(Number(t.kmIda)||1) : 0;
+  const fletero = (Number(t.fleteroKm)||0)*(Number(t.kmIda)||0)+(Number(t.fleteroAparte)||0);
+  return { litros, gasoil, amort, mantenim, chofer, escolta, fijosViaje, varios, costo, tarifa, tarifaKm, fletero };
+}
+function tfRecalc(){
+  _tfReadInputs(); const r=_tfCompute(state._tf); const res=document.getElementById('tf-res'); if(!res) return;
+  const conviene = r.fletero>0 ? (r.costo<r.fletero?'Te conviene hacerlo con tu equipo':'Te conviene contratar al fletero') : '';
+  res.innerHTML=`<div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+    <div class="kpi"><div class="text-[11px] text-slate-500">Costo del traslado</div><div class="text-lg font-bold text-amber-700">${_ctM(r.costo)}</div></div>
+    <div class="kpi"><div class="text-[11px] text-slate-500">Tarifa a cobrar (viaje)</div><div class="text-lg font-bold text-emerald-700">${_ctM(r.tarifa)}</div></div>
+    <div class="kpi"><div class="text-[11px] text-slate-500">Tarifa por km (cargado)</div><div class="text-lg font-bold text-emerald-700">${_ctM(r.tarifaKm)}</div></div>
+    <div class="kpi"><div class="text-[11px] text-slate-500">Si lo hace el fletero</div><div class="text-lg font-bold text-slate-700">${r.fletero?_ctM(r.fletero):'—'}</div></div>
+  </div>
+  <div class="text-[12px] text-slate-600 mt-2">Desglose: gasoil ${_ctM(r.gasoil)} · desgaste equipo ${_ctM(r.amort+r.mantenim)} · chofer ${_ctM(r.chofer)} · escolta ${_ctM(r.escolta)} · seguro (parte) ${_ctM(r.fijosViaje)} · permisos/peajes/viáticos ${_ctM(r.varios)} (${fmtN(r.litros,0)} litros, ${fmtN((Number(state._tf.kmIda)||0)+(Number(state._tf.kmVuelta)||0),0)} km).${conviene?` <b>${conviene}</b>.`:''}</div>`;
+}
+function trasladoPDF(){
+  _tfReadInputs(); const t=state._tf; const r=_tfCompute(t);
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=42;
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Traslado y flete de la máquina', pageW/2, y, {align:'center'}); y+=16;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · '+fmtN(t.kmIda,0)+' km ida + '+fmtN(t.kmVuelta,0)+' km vuelta · '+fmtN(t.dias,0)+' día(s)', pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
+  doc.autoTable({ startY:y+10, head:[['Concepto','Monto']], body:[
+    ['Gasoil ('+fmtN(r.litros,0)+' l)',_ctM(r.gasoil)],['Desgaste del equipo (amortización)',_ctM(r.amort)],['Cubiertas/service/reparaciones',_ctM(r.mantenim)],
+    ['Chofer (con cargas)',_ctM(r.chofer)],['Escolta',_ctM(r.escolta)],['Seguro/patente/VTV (parte del viaje)',_ctM(r.fijosViaje)],
+    ['Permisos/peajes/viáticos/otros',_ctM(r.varios)],['COSTO DEL TRASLADO',_ctM(r.costo)],
+  ], styles:{fontSize:9,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{1:{halign:'right'}}, margin:{left:40,right:40},
+     didParseCell:function(dd){ if(dd.section==='body'&&dd.row.index===7){ dd.cell.styles.fontStyle='bold'; dd.cell.styles.fillColor=[254,243,199]; } } });
+  let y2=doc.lastAutoTable.finalY+16;
+  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.text('Tarifa a cobrar (con tu margen): '+_ctM(r.tarifa)+' por viaje · '+_ctM(r.tarifaKm)+' por km', 40, y2); y2+=16;
+  doc.setFont('helvetica','normal'); doc.setFontSize(10); if(r.fletero) doc.text('Si lo hace un fletero: '+_ctM(r.fletero)+'. '+(r.costo<r.fletero?'Conviene tu equipo.':'Conviene el fletero.'), 40, y2);
+  doc.save('Traslado-y-flete.pdf');
+}
+
+/* ---------- Presupuestador / cotización rápida ---------- */
+async function presupuestador(){
+  if(!can('produccion:read')) return toast('No tenés permiso para esta sección','warn');
+  const data={ clientes:[], laboresCat:[] };
+  try{ data.clientes=(await api('/api/clientes')).data||[]; }catch{}
+  try{ if(!state.cache.laboresCat){ const cats=(await api('/api/catalogos')).data||[]; state.cache.catalogos=cats; state.cache.laboresCat=cats.filter(c=>c.tipo==='Labor'); } data.laboresCat=state.cache.laboresCat||[]; }catch{}
+  state._pz={ ...data, rows:[{labor:'',ha:'',tarifa:''}], iva:21, traslado:'', cliId:'', obs:'' };
+  openModal({ title:'🧾 Presupuestador / cotización rápida', size:'max-w-3xl', body:_pzBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="pzMsg()">💬 WhatsApp</button><button class="btn btn-primary" onclick="pzPDF()">📄 PDF</button>` });
+}
+function _pzCli(c){ return c?(c.razonSocial||c.nombreFantasia||c.nombre||'—'):'—'; }
+function _pzBody(){
+  const p=state._pz;
+  const cliOpts=(p.clientes||[]).slice().sort((a,b)=>String(_pzCli(a)).localeCompare(String(_pzCli(b)))).map(c=>`<option value="${esc(c.id)}" ${p.cliId===c.id?'selected':''}>${esc(_pzCli(c))}</option>`).join('');
+  const laborOpts=(p.laboresCat||[]).map(x=>`<option value="${esc(x.nombre)}" data-precio="${x.precioReferencia||''}">`).join('');
+  const rows=(p.rows||[]).map((r,i)=>`<tr>
+    <td><input class="input input-sm w-full" list="pz-lab" value="${esc(r.labor||'')}" oninput="pzUpd(${i},'labor',this.value)" placeholder="Labor"></td>
+    <td><input class="input input-sm w-24 text-right" type="number" step="0.01" value="${r.ha!=null?r.ha:''}" oninput="pzUpd(${i},'ha',this.value)" placeholder="ha"></td>
+    <td><input class="input input-sm w-28 text-right" type="number" step="0.01" value="${r.tarifa!=null?r.tarifa:''}" oninput="pzUpd(${i},'tarifa',this.value)" placeholder="$/ha"></td>
+    <td class="text-right text-sm font-medium">${_ctM((Number(r.ha)||0)*(Number(r.tarifa)||0))}</td>
+    <td class="text-center"><button class="text-red-500 text-xs" onclick="pzDel(${i})">✕</button></td></tr>`).join('');
+  return `<div class="space-y-3">
+    <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Elegí el <b>cliente</b> y cargá las <b>labores</b> (salen del catálogo con su tarifa) y las <b>hectáreas</b>. Sale el presupuesto con neto, IVA y total, listo para <b>PDF</b> o <b>WhatsApp</b>.</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <label class="block"><span class="text-[11px] text-slate-500">Cliente</span><select id="pz-cli" class="input input-sm w-full" onchange="pzUpdCli(this.value)"><option value="">— elegir —</option>${cliOpts}</select></label>
+      <label class="block"><span class="text-[11px] text-slate-500">IVA (%)</span><input id="pz-iva" class="input input-sm w-full" type="number" step="0.5" value="${p.iva}" oninput="state._pz.iva=Number(this.value)||0; pzTot()"></label>
+    </div>
+    <datalist id="pz-lab">${laborOpts}</datalist>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b"><th>Labor</th><th class="text-right">Ha / rollos</th><th class="text-right">Tarifa</th><th class="text-right">Subtotal</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="flex items-center justify-between flex-wrap gap-2">
+      <button class="btn btn-secondary btn-sm" onclick="pzAdd()">＋ Labor</button>
+      <label class="text-[12px] text-slate-600">Traslado (opcional): <input id="pz-tras" class="input input-sm w-28 text-right inline-block" type="number" step="0.01" value="${p.traslado!=null?p.traslado:''}" oninput="state._pz.traslado=this.value; pzTot()" placeholder="$"></label>
+    </div>
+    <div id="pz-tot" class="text-right"></div>
+  </div>`;
+}
+function pzUpd(i,f,v){ state._pz.rows[i][f]=v; if(f==='labor'){ const cat=(state._pz.laboresCat||[]).find(c=>(c.nombre||'').trim().toLowerCase()===v.trim().toLowerCase()); if(cat&&cat.precioReferencia&&!state._pz.rows[i].tarifa){ state._pz.rows[i].tarifa=cat.precioReferencia; const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); return; } } pzTot(); }
+function pzUpdCli(v){ state._pz.cliId=v; }
+function pzAdd(){ state._pz.rows.push({labor:'',ha:'',tarifa:''}); const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); }
+function pzDel(i){ state._pz.rows.splice(i,1); if(!state._pz.rows.length) state._pz.rows=[{labor:'',ha:'',tarifa:''}]; const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); }
+function _pzCompute(){
+  const p=state._pz; const items=(p.rows||[]).map(r=>({ labor:r.labor||'', ha:Number(r.ha)||0, tarifa:Number(r.tarifa)||0, sub:(Number(r.ha)||0)*(Number(r.tarifa)||0) })).filter(x=>x.sub>0||x.labor);
+  const tras=Number(p.traslado)||0; const neto=items.reduce((a,x)=>a+x.sub,0)+tras;
+  const iva=neto*((Number(p.iva)||0)/100); const total=neto+iva;
+  return { items, tras, neto, iva, total };
+}
+function pzTot(){ const c=_pzCompute(); const d=document.getElementById('pz-tot'); if(d) d.innerHTML=`<div class="inline-block text-sm bg-slate-50 border rounded p-2 text-right"><div>Neto: <b>${_ctM(c.neto)}</b></div><div>IVA (${fmtN(state._pz.iva,1)}%): ${_ctM(c.iva)}</div><div class="text-emerald-700 font-bold text-base">Total: ${_ctM(c.total)}</div></div>`; }
+function pzPDF(){
+  const p=state._pz; const c=_pzCompute(); if(!c.items.length) return toast('Cargá al menos una labor','warn');
+  const cli=(p.clientes||[]).find(x=>x.id===p.cliId);
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const empresa=((state.user&&state.user.companies||[]).find(x=>x.id===state.companyId)||{}).name||'';
+  const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=46;
+  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.text('Presupuesto de labores', pageW/2, y, {align:'center'}); y+=18;
+  doc.setFont('helvetica','normal'); doc.setFontSize(10);
+  if(empresa){ doc.text('De: '+empresa, 40, y); y+=14; }
+  if(cli){ doc.text('Para: '+_pzCli(cli)+(cli.cuit?(' · CUIT '+cli.cuit):''), 40, y); y+=14; }
+  doc.text('Fecha: '+new Date().toLocaleDateString('es-AR'), 40, y); y+=6;
+  const body=c.items.map(x=>[x.labor, fmtN(x.ha,1), _ctM(x.tarifa), _ctM(x.sub)]);
+  if(c.tras) body.push(['Traslado','','',_ctM(c.tras)]);
+  doc.autoTable({ startY:y+10, head:[['Labor','Ha / rollos','Tarifa','Subtotal']], body,
+    foot:[['','','Neto',_ctM(c.neto)],['','','IVA',_ctM(c.iva)],['','','TOTAL',_ctM(c.total)]],
+    styles:{fontSize:9,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, footStyles:{fillColor:[240,253,244],textColor:[20,83,45],fontStyle:'bold'}, columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}}, margin:{left:40,right:40} });
+  doc.setFontSize(8); doc.setTextColor(120); doc.text('Presupuesto orientativo. Precios sujetos a confirmación. Ajuste por gasoil según lista FACMA.', 40, doc.lastAutoTable.finalY+20);
+  doc.save('Presupuesto'+(cli?'-'+_pzCli(cli).replace(/[^a-zA-Z0-9]+/g,'-'):'')+'.pdf');
+}
+function pzMsg(){
+  const p=state._pz; const c=_pzCompute(); if(!c.items.length) return toast('Cargá al menos una labor','warn');
+  const cli=(p.clientes||[]).find(x=>x.id===p.cliId); const nom=cli?_pzCli(cli):'';
+  const lineas=c.items.map(x=>`• ${x.labor}: ${fmtN(x.ha,1)} ha x ${_ctM(x.tarifa)} = ${_ctM(x.sub)}`).join('\n');
+  const txt=`Hola${nom?' '+nom:''}, te paso el presupuesto:\n${lineas}${c.tras?`\n• Traslado: ${_ctM(c.tras)}`:''}\nNeto: ${_ctM(c.neto)}\nIVA (${fmtN(p.iva,1)}%): ${_ctM(c.iva)}\n*Total: ${_ctM(c.total)}*\nPrecios sujetos a confirmación, con ajuste por gasoil (lista FACMA). ¿Lo cerramos?`;
+  openModal({ title:'💬 Presupuesto para WhatsApp', size:'max-w-lg', body:`<textarea id="pz-msg" class="input w-full text-sm" rows="10" style="white-space:pre-wrap">${esc(txt)}</textarea>`,
+    footer:`<button class="btn btn-secondary" onclick="presupuestador()">← Volver</button><button class="btn btn-primary" onclick="(function(){var e=document.getElementById('pz-msg'); e.select(); try{navigator.clipboard.writeText(e.value);}catch(_){document.execCommand('copy');} toast('Presupuesto copiado','success');})()">📋 Copiar</button>` });
+}
+
 pages.serviciosTerceros = async function() {
   setHeader('Servicios a terceros', 'Labores realizadas a clientes: cobralas con factura y cargá el % de ganancia al empleado.');
   if (!can('produccion:read')) { $('#page-body').innerHTML = stubPage('serviciosTerceros','Servicios a terceros'); return; }
@@ -34598,6 +34857,9 @@ pages.serviciosTerceros = async function() {
         <button class="btn btn-secondary text-sm" onclick="gasoilHoras()">⛽ Gasoil y horas</button>
         <button class="btn btn-secondary text-sm" onclick="planMantenimiento()">🔧 Mantenimiento</button>
         <button class="btn btn-secondary text-sm" onclick="contratoLabores()">📝 Contrato y mensajes</button>
+        <button class="btn btn-secondary text-sm" onclick="presupuestador()">🧾 Presupuesto</button>
+        <button class="btn btn-secondary text-sm" onclick="trasladoFlete()">🚛 Traslado y flete</button>
+        <button class="btn btn-secondary text-sm" onclick="recambioMaquina()">🔁 Recambio de máquina</button>
         ${can('ventas:create')?`<button id="serv-fact-sel" class="btn btn-secondary text-sm" onclick="facturarServiciosSel()" disabled>🧾 Facturar seleccionados</button>`:''}
         ${can('produccion:create')?`<button class="btn btn-primary text-sm" onclick="laborForm(true, null, null, true)">🤝 Nuevo servicio</button>`:''}
       </div>
