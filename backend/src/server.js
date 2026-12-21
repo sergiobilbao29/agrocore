@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.59';
+const AGROCORE_VERSION = '2.499.60';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6493,17 +6493,35 @@ async function _sociedadCompute(req, cur, viewMoneda) {
     const tot = filas.reduce((a, f) => ({
       hectareas: a.hectareas + f.hectareas, kg: a.kg + f.kgCosechados, costo: a.costo + f.costoEstimado,
     }), { hectareas: 0, kg: 0, costo: 0 });
+    // APORTES GENERALES (no por campo): gasoil, alquileres, etc. Se cargan por socio
+    // (viven en liquidacion.aportes) y suman a lo invertido por cada socio.
+    const _aportesGen = Array.isArray(cur.liquidacion && cur.liquidacion.aportes) ? cur.liquidacion.aportes : [];
+    const aportesGenerales = _aportesGen.map((a, idx) => ({
+      idx, socio: (a.socio && String(a.socio).trim()) || 'Sin asignar',
+      concepto: a.concepto || a.tipo || 'Aporte', tipo: a.tipo || null,
+      monto: _round2(toView(a.monto, a.moneda)), montoOrig: Number(a.monto) || 0, moneda: a.moneda || vm,
+    }));
+    const genPorSocio = {};
+    for (const a of aportesGenerales) genPorSocio[a.socio] = _round2((genPorSocio[a.socio] || 0) + a.monto);
+    // Los socios que sólo tienen aportes generales también aparecen en el panel.
+    for (const k of Object.keys(genPorSocio)) { if (!aporteSocio[k]) aporteSocio[k] = { socio: k, campos: [], labores: [], insumos: [], totalLabores: 0, totalInsumos: 0 }; }
+    const aportesGeneralesTotal = _round2(aportesGenerales.reduce((a, x) => a + x.monto, 0));
     return {
       sociedad: { id: cur.id, nombre: cur.nombre, ciclo: cur.ciclo, activa: cur.activa, socios: cur.socios || [], observaciones: cur.observaciones },
       filas,
       cartasEtiquetadas: { cantidad: viajesTag.length, kg: _round2(kgTag),
         detalle: viajesTag.map(v => ({ id: v.id, fecha: v.fecha, cartaPorte: v.cartaPorte, producto: v.producto, kg: kgDeViaje(v), origen: v.origen, destino: v.destino })) },
       cosechaPorCultivo: Object.entries(cosechaPorCultivo).map(([cultivo, kg]) => ({ cultivo, kg: _round2(kg) })),
-      aportePorSocio: Object.values(aporteSocio).map(b => ({
-        socio: b.socio, campos: b.campos, labores: b.labores, insumos: b.insumos,
-        haAportadas: _round2(b.campos.reduce((a, c) => a + Number(c.hectareas || 0), 0)),
-        totalLabores: _round2(b.totalLabores), totalInsumos: _round2(b.totalInsumos), total: _round2(b.totalLabores + b.totalInsumos),
-      })).sort((a, b) => b.total - a.total),
+      aportesGenerales, aportesGeneralesTotal,
+      aportePorSocio: Object.values(aporteSocio).map(b => {
+        const tg = _round2(genPorSocio[b.socio] || 0);
+        return {
+          socio: b.socio, campos: b.campos, labores: b.labores, insumos: b.insumos,
+          haAportadas: _round2(b.campos.reduce((a, c) => a + Number(c.hectareas || 0), 0)),
+          totalLabores: _round2(b.totalLabores), totalInsumos: _round2(b.totalInsumos),
+          totalGeneral: tg, total: _round2(b.totalLabores + b.totalInsumos + tg),
+        };
+      }).sort((a, b) => b.total - a.total),
       totales: { hectareas: _round2(tot.hectareas), kgCosechados: _round2(tot.kg + kgTag), costoEstimado: _round2(tot.costo) },
       moneda: vm,   // moneda en la que están expresados los costos de este cálculo
     };
@@ -6539,6 +6557,22 @@ app.put('/api/sociedades/:id/liquidacion', requireCompany, requirePermission('pr
       ...(d.socios !== undefined ? { socios: d.socios } : {}),
       ...(d.liquidacion !== undefined ? { liquidacion: d.liquidacion } : {}),
     }});
+    res.json({ ok: true, data: soc });
+  } catch (e) { next(e); }
+});
+
+// Guardar SOLO los aportes generales (no por campo): gasoil, alquileres, etc.
+// Viven en liquidacion.aportes; preservamos el resto de la config de liquidacion.
+app.put('/api/sociedades/:id/aportes-generales', requireCompany, requirePermission('produccion:update'), async (req, res, next) => {
+  try {
+    const cur = await _sociedadDelGrupo(req, req.params.id);
+    if (!cur) return res.status(404).json({ ok: false, error: 'Sociedad no encontrada' });
+    const d = z.object({ aportes: z.array(z.object({
+      socio: z.string().nullable().optional(), concepto: z.string().nullable().optional(),
+      tipo: z.string().nullable().optional(), monto: z.coerce.number(), moneda: z.string().nullable().optional(),
+    })).default([]) }).parse(req.body);
+    const liq = Object.assign({}, cur.liquidacion || {}, { aportes: d.aportes });
+    const soc = await prisma.sociedad.update({ where: { id: cur.id }, data: { liquidacion: liq } });
     res.json({ ok: true, data: soc });
   } catch (e) { next(e); }
 });

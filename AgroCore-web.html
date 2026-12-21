@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
+      titulo:'⛽ v2.499.60 — Sociedades: aportes generales por socio (no por campo)',
+      desc:'En <b>Producción → Sociedades/UTE</b>, en el tablero hay un cuadro nuevo <b>“Aportes generales”</b>, aparte de los campos: ahí anotás, por socio, lo que se aportó <b>por fuera de un campo puntual</b> — gasoil, alquileres, fletes, etc. (concepto, monto y moneda $ o US$). Esos aportes <b>suman a lo invertido por cada socio</b> en el panel “Aporte por socio” (ahora con una columna <b>Generales</b>) y en la <b>liquidación</b>, y salen en el <b>PDF</b>. Pedido de Denise.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
       titulo:'🧮 v2.499.59 — La Calculadora de tarifa ahora trae tus labores del catálogo',
       desc:'En la <b>Calculadora de tarifa</b>, el selector <b>Máquina / labor</b> ya no muestra solo las cinco de ejemplo: abajo, en <b>“Tus labores del catálogo”</b>, aparecen las labores que tenés cargadas en tu <b>catálogo</b>. Elegís cualquiera y calculás su tarifa (arranca con valores del modelo más parecido y los editás a tu caso); se guardan por labor. Con <b>“Usar de precio de referencia”</b> la tarifa vuelve a esa labor del catálogo. Así la Calculadora y el catálogo quedan atados en los dos sentidos.' },
@@ -11116,19 +11119,60 @@ async function socTablero(id){
       <table class="data"><thead><tr><th>Campo</th><th class="text-right">Ha</th><th>Cultivo</th><th class="text-right">Cosechado</th><th class="text-right">Viajes</th><th class="text-right">Trabajos</th><th class="text-right">Costo est.</th><th></th></tr></thead>
         <tbody>${filas}</tbody></table>
     </div>
+    <div class="kpi p-0 overflow-hidden mb-3">
+      <div class="flex items-center justify-between p-3 flex-wrap gap-2"><div class="font-semibold text-slate-800">⛽ Aportes generales <span class="text-xs text-slate-500 font-normal">(lo que NO va por un campo: gasoil, alquileres, etc. — en ${mon==='ARS'?'$':'US$'})</span></div>
+        ${canU?`<button class="btn btn-secondary text-xs" onclick='socAporteGen(${JSON.stringify(id)})'>✏️ Cargar / editar</button>`:''}</div>
+      ${(t.aportesGenerales&&t.aportesGenerales.length)?`<div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Socio</th><th>Concepto</th><th class="text-right">Monto</th></tr></thead>
+        <tbody>${t.aportesGenerales.map(a=>`<tr><td class="font-medium">${esc(a.socio)}</td><td>${esc(a.concepto)}</td><td class="text-right">${fmtMon(a.monto)}${a.moneda&&a.moneda!==mon?` <span class="text-[10px] text-slate-400">(${fmtN(a.montoOrig)} ${esc(a.moneda)})</span>`:''}</td></tr>`).join('')}
+        <tr class="bg-slate-50 font-semibold"><td colspan="2" class="text-right">Total aportes generales</td><td class="text-right text-emerald-700">${fmtMon(t.aportesGeneralesTotal||0)}</td></tr></tbody></table></div>`
+        :`<div class="p-3 text-sm text-slate-400">Todavía no cargaste aportes generales. ${canU?'Tocá <b>Cargar / editar</b> para anotar, por ejemplo, cuánto gasoil o alquiler puso cada socio por fuera de los campos.':''}</div>`}
+    </div>
     ${(t.aportePorSocio&&t.aportePorSocio.length)?`
     <div class="kpi p-0 overflow-hidden mb-3">
-      <div class="flex items-center justify-between p-3 flex-wrap gap-2"><div class="font-semibold text-slate-800">🤝 Aporte por socio <span class="text-xs text-slate-500 font-normal">(en ${mon==='ARS'?'$':'US$'})</span></div>
+      <div class="flex items-center justify-between p-3 flex-wrap gap-2"><div class="font-semibold text-slate-800">🤝 Aporte por socio <span class="text-xs text-slate-500 font-normal">(campos + generales, en ${mon==='ARS'?'$':'US$'})</span></div>
         <div class="flex gap-2">${canU?`<button class="btn btn-secondary text-xs" onclick='socAporteDetalle(${JSON.stringify(id)})'>👁️ Ver detalle</button>`:''}<button class="btn btn-secondary text-xs" onclick='socAportePDF(${JSON.stringify(id)})'>📄 PDF</button></div></div>
-      <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Socio</th><th class="text-right">Ha aportadas</th><th class="text-right">Labores</th><th class="text-right">Insumos</th><th class="text-right">Total aportado</th></tr></thead>
-        <tbody>${t.aportePorSocio.map(a=>`<tr><td class="font-medium">${esc(a.socio)}</td><td class="text-right">${a.haAportadas?fmtN(a.haAportadas):'—'}</td><td class="text-right">${a.totalLabores?fmtMon(a.totalLabores):'—'}</td><td class="text-right">${a.totalInsumos?fmtMon(a.totalInsumos):'—'}</td><td class="text-right font-semibold text-emerald-700">${fmtMon(a.total)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="overflow-x-auto"><table class="data text-sm"><thead><tr><th>Socio</th><th class="text-right">Ha aportadas</th><th class="text-right">Labores</th><th class="text-right">Insumos</th><th class="text-right">Generales</th><th class="text-right">Total aportado</th></tr></thead>
+        <tbody>${t.aportePorSocio.map(a=>`<tr><td class="font-medium">${esc(a.socio)}</td><td class="text-right">${a.haAportadas?fmtN(a.haAportadas):'—'}</td><td class="text-right">${a.totalLabores?fmtMon(a.totalLabores):'—'}</td><td class="text-right">${a.totalInsumos?fmtMon(a.totalInsumos):'—'}</td><td class="text-right">${a.totalGeneral?fmtMon(a.totalGeneral):'—'}</td><td class="text-right font-semibold text-emerald-700">${fmtMon(a.total)}</td></tr>`).join('')}</tbody></table></div>
     </div>`:''}
     ${ct.cantidad?`<div class="kpi mb-3"><div class="text-sm font-medium text-slate-700 mb-1">📩 Cartas de porte etiquetadas a la sociedad (${ct.cantidad}) — ${fmtN(ct.kg)} kg</div>
       <table class="data text-sm"><thead><tr><th>Fecha</th><th>Carta de porte</th><th>Producto</th><th>Origen→Destino</th><th class="text-right">Kg</th></tr></thead>
       <tbody>${ct.detalle.map(v=>`<tr><td>${fmtFecha(v.fecha)}</td><td class="font-mono text-xs">${esc(v.cartaPorte||'—')}</td><td>${esc(v.producto||'—')}</td><td class="text-xs">${esc(v.origen||'')} → ${esc(v.destino||'')}</td><td class="text-right">${fmtN(v.kg)}</td></tr>`).join('')}</tbody></table></div>`:''}
     <div class="text-[11px] text-slate-500">La cosecha sale de las cartas de porte (viajes) de los campos de la sociedad. Para sumar una carta que salió de un socio, editá el viaje y elegí esta sociedad. El costo estimado suma labores + insumos según la moneda de carga.<br>💡 Con <b>➕ Cargar labor / insumo</b> cargás directo en cualquier campo (de la empresa que sea, o externo) sin cambiar de empresa: el dato queda guardado en la empresa dueña del campo y se ve también en su producción. Sólo se consolidan las campañas del ciclo de la sociedad que no estén cerradas.</div>`;
 }
-function _socAporteData(){ const t=state._socTablero||{}; return { ap:(t.aportePorSocio||[]), mon:(state._socMoneda||'USD'), soc:(t.sociedad||{}) }; }
+function socAporteGen(id){
+  const t=state._socTablero||{}; const soc=t.sociedad||{};
+  const mon=(state._socMoneda||'USD');
+  // Editamos con los valores ORIGINALES (sin convertir) de cada aporte.
+  state._socGenRows=(t.aportesGenerales||[]).map(a=>({ socio:(a.socio==='Sin asignar'?'':a.socio)||'', concepto:a.concepto||'', monto:(a.montoOrig!=null?a.montoOrig:a.monto), moneda:a.moneda||mon }));
+  if(!state._socGenRows.length) state._socGenRows=[{ socio:'', concepto:'', monto:'', moneda:mon }];
+  openModal({ title:'⛽ Aportes generales (no por campo)', size:'max-w-2xl', body:_socGenBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-secondary" onclick="socGenAdd()">＋ Fila</button><button class="btn btn-primary" onclick='socGenSave(${JSON.stringify(id)})'>💾 Guardar</button>` });
+}
+function _socGenBody(){
+  const t=state._socTablero||{}; const soc=t.sociedad||{};
+  const socs=(soc.socios||[]).map(s=>s.nombre);
+  const rows=(state._socGenRows||[]);
+  const trs=rows.map((r,i)=>`<tr>
+    <td><select class="input input-sm" onchange="socGenUpd(${i},'socio',this.value)"><option value="">Sin asignar</option>${socs.map(n=>`<option value="${esc(n)}" ${r.socio===n?'selected':''}>${esc(n)}</option>`).join('')}</select></td>
+    <td><input class="input input-sm w-full" value="${esc(r.concepto||'')}" oninput="socGenUpd(${i},'concepto',this.value)" placeholder="Gasoil, alquiler, flete…"></td>
+    <td><input class="input input-sm w-28 text-right" type="number" step="0.01" value="${r.monto!=null?r.monto:''}" oninput="socGenUpd(${i},'monto',this.value)" placeholder="monto"></td>
+    <td><select class="input input-sm" onchange="socGenUpd(${i},'moneda',this.value)"><option value="USD" ${r.moneda==='USD'?'selected':''}>US$</option><option value="ARS" ${r.moneda==='ARS'?'selected':''}>$</option></select></td>
+    <td class="text-center"><button class="text-red-500 text-xs" onclick="socGenDel(${i})">✕</button></td></tr>`).join('');
+  return `<div class="space-y-3">
+    <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Anotá acá lo que cada socio aportó <b>por fuera de un campo puntual</b> (gasoil, alquileres, fletes, etc.). Suma a <b>lo invertido por cada socio</b> en el panel “Aporte por socio” y en la liquidación.</div>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b"><th>Socio</th><th>Concepto</th><th class="text-right">Monto</th><th>Moneda</th><th></th></tr></thead>
+      <tbody>${trs}</tbody></table></div>
+  </div>`;
+}
+function socGenUpd(i,f,v){ if(!state._socGenRows[i]) return; state._socGenRows[i][f]=(f==='monto'? v : v); }
+function socGenAdd(){ state._socGenRows.push({ socio:'', concepto:'', monto:'', moneda:(state._socMoneda||'USD') }); const b=document.getElementById('modal-body'); if(b) b.innerHTML=_socGenBody(); }
+function socGenDel(i){ state._socGenRows.splice(i,1); if(!state._socGenRows.length) state._socGenRows=[{ socio:'', concepto:'', monto:'', moneda:(state._socMoneda||'USD') }]; const b=document.getElementById('modal-body'); if(b) b.innerHTML=_socGenBody(); }
+async function socGenSave(id){
+  const aportes=(state._socGenRows||[]).map(r=>({ socio:(r.socio||'').trim()||null, concepto:(r.concepto||'').trim()||null, monto:Number(String(r.monto).toString().replace(',','.'))||0, moneda:r.moneda==='ARS'?'ARS':'USD' })).filter(a=>a.monto>0 || a.concepto);
+  try{ await api('/api/sociedades/'+id+'/aportes-generales',{method:'PUT',body:JSON.stringify({aportes})}); closeModal(); toast('Aportes generales guardados','success'); socTablero(id); }
+  catch(e){ toast(e.message,'error'); }
+}
+function _socAporteData(){ const t=state._socTablero||{}; return { ap:(t.aportePorSocio||[]), mon:(state._socMoneda||'USD'), soc:(t.sociedad||{}), gen:(t.aportesGenerales||[]), genTot:(t.aportesGeneralesTotal||0) }; }
 function socAporteDetalle(id){
   const {ap,mon,soc}=_socAporteData();
   const fmtMon=(v)=>(mon==='ARS'?'$ ':'US$ ')+fmtN(v||0);
@@ -11148,7 +11192,7 @@ function socAporteDetalle(id){
     footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-primary" onclick='socAportePDF(${JSON.stringify(id)})'>📄 Descargar PDF</button>` });
 }
 function socAportePDF(id){
-  const {ap,mon,soc}=_socAporteData();
+  const {ap,mon,soc,gen}=_socAporteData();
   if(!ap.length) return toast('Todavía no hay aportes cargados','warn');
   const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
   const money=(v)=>(mon==='ARS'?'$ ':'US$ ')+Number(v||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -11162,6 +11206,8 @@ function socAportePDF(id){
     if(a.campos.length){ doc.autoTable({ startY:y+4, head:[['Campo aportado','Cultivo','Ha']], body:a.campos.map(c=>[c.campo,(c.cultivos||[]).join(', '),fmtN(c.hectareas)]), styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:[21,128,61]}, columnStyles:{2:{halign:'right'}}, margin:{left:40,right:40} }); y=doc.lastAutoTable.finalY; }
     if(a.labores.length){ doc.autoTable({ startY:y+6, head:[['Labor','Campo','Ha','Costo']], body:a.labores.map(l=>[l.item,l.campo,fmtN(l.hectareas),money(l.costo)]), foot:[['','','Labores',money(a.totalLabores)]], styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:[21,128,61]}, footStyles:{fillColor:[240,253,244],textColor:[20,83,45],fontStyle:'bold'}, columnStyles:{2:{halign:'right'},3:{halign:'right'}}, margin:{left:40,right:40} }); y=doc.lastAutoTable.finalY; }
     if(a.insumos.length){ doc.autoTable({ startY:y+6, head:[['Insumo','Campo','Cant.','Costo']], body:a.insumos.map(i=>[i.item,i.campo,(fmtN(i.cantidad)+' '+(i.unidad||'')),money(i.costo)]), foot:[['','','Insumos',money(a.totalInsumos)]], styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:[21,128,61]}, footStyles:{fillColor:[240,253,244],textColor:[20,83,45],fontStyle:'bold'}, columnStyles:{2:{halign:'right'},3:{halign:'right'}}, margin:{left:40,right:40} }); y=doc.lastAutoTable.finalY; }
+    const _gs=(gen||[]).filter(x=>(x.socio||'Sin asignar')===a.socio);
+    if(_gs.length){ doc.autoTable({ startY:y+6, head:[['Aporte general (no por campo)','Monto']], body:_gs.map(x=>[x.concepto,money(x.monto)]), foot:[['Generales',money(a.totalGeneral)]], styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:[21,128,61]}, footStyles:{fillColor:[240,253,244],textColor:[20,83,45],fontStyle:'bold'}, columnStyles:{1:{halign:'right'}}, margin:{left:40,right:40} }); y=doc.lastAutoTable.finalY; }
     y+=16;
   });
   doc.save('Aporte-por-socio-'+((soc.nombre||'sociedad').replace(/[^a-zA-Z0-9]+/g,'-'))+'.pdf');
