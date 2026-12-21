@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.51';
+const AGROCORE_VERSION = '2.499.52';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6146,9 +6146,12 @@ app.get('/api/sociedades/:id/carga-datos', requireCompany, requirePermission('pr
 async function _sociedadEnsureCampana(link, cur, cultivoFallback) {
   const campo = await prisma.campo.findFirst({ where: { id: link.campoId }, include: { lotes: { select: { id: true } } } });
   if (!campo) throw Object.assign(new Error('Campo no encontrado'), { status: 404 });
-  let loteId = campo.lotes[0]?.id;
+  // Respetar el LOTE del aporte: si el campo se agregó a la sociedad como un lote
+  // puntual, la labor/insumo va a la campaña de ESE lote (no a la del primer lote),
+  // así coincide con el tablero (que filtra por link.loteId).
+  let loteId = link.loteId || campo.lotes[0]?.id;
   if (!loteId) { const l = await prisma.lote.create({ data: { campoId: campo.id, nombre: 'Lote único', hectareas: Number(campo.hectareas || 0) } }); loteId = l.id; }
-  const loteIds = campo.lotes.map(l => l.id); if (!loteIds.includes(loteId)) loteIds.push(loteId);
+  const loteIds = link.loteId ? [loteId] : campo.lotes.map(l => l.id); if (!loteIds.includes(loteId)) loteIds.push(loteId);
   const ciclo = (cur.ciclo || '').trim();
   let campana = (await prisma.campana.findMany({ where: { loteId: { in: loteIds }, companyId: link.companyId }, orderBy: { createdAt: 'desc' } }))
     .filter(c => String(c.estado || '') !== 'cerrada')
@@ -6268,7 +6271,9 @@ app.get('/api/sociedades/:id/campo/:linkId/detalle', requireCompany, requirePerm
     if (!_grupoCompanyIds(req).includes(link.companyId)) return res.status(403).json({ ok: false, error: 'Sin acceso a la empresa del campo' });
     const campo = await prisma.campo.findFirst({ where: { id: link.campoId }, include: { lotes: { select: { id: true } } } });
     if (!campo) return res.status(404).json({ ok: false, error: 'Campo no encontrado' });
-    const loteIds = campo.lotes.map(l => l.id);
+    // Mismo criterio de lote que el tablero y la carga: si el aporte es por un lote
+    // puntual, mostramos solo ESE lote (para que detalle y tablero coincidan).
+    const loteIds = link.loteId ? [link.loteId] : campo.lotes.map(l => l.id);
     const ciclo = (cur.ciclo || '').trim();
     let campanas = loteIds.length ? await prisma.campana.findMany({ where: { loteId: { in: loteIds }, companyId: link.companyId } }) : [];
     campanas = campanas.filter(c => String(c.estado || '') !== 'cerrada').filter(c => !ciclo || String(c.ciclo || '').trim() === ciclo);

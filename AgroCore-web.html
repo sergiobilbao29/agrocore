@@ -3187,6 +3187,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Correción', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'21/12/2026',
+      titulo:'🐛 v2.499.52 — Arreglos: ticket duplicado y campo de sociedad que figuraba vacío',
+      desc:'(1) <b>Carga de ticket:</b> si se tocaba <b>Guardar</b> dos veces (doble click o doble toque, común en tablet o con la red lenta) se cargaba el <b>ticket duplicado</b>. Ahora el botón se <b>bloquea</b> mientras guarda, así no se repite. (2) <b>Sociedades/UTE:</b> cuando agregabas un campo por un <b>lote puntual</b> y cargabas labores/insumos, quedaban en la campaña de <b>otro lote</b> y el tablero mostraba el campo como <b>vacío</b> (aunque en el detalle estaba todo). Ahora la carga y el detalle usan el <b>mismo lote</b> del aporte, así coinciden con el tablero.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'18/12/2026',
       titulo:'🤝 v2.499.51 — Sociedades/UTE: labor desde el catálogo + Aporte por socio (total y detalle en PDF)',
       desc:'En <b>Producción → Sociedades/UTE</b>: (1) al <b>cargar una labor</b> ya la elegís del <b>catálogo</b> y te trae el <b>precio por hectárea</b> solo (cargás el precio una vez en el catálogo y listo); (2) nuevo panel <b>Aporte por socio</b> en el tablero con el <b>total en US$/$ que aportó cada socio</b>; y (3) <b>Ver detalle</b> + <b>PDF</b>: un resumen bien detallado por socio (qué campos y hectáreas aportó, qué labores hizo en qué campo y qué insumos puso, con sus costos), para imprimir o compartir con los socios.' },
@@ -35162,7 +35165,7 @@ function ticketForm(pre){
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
   state._tkCajaOpts = cajaOpts; state._tkBancoOpts = bancoOpts; // para construir filas de pago combinado
   openModal({ title:'Nuevo ticket', size:'max-w-3xl', body,
-    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button id="tk-btn-save" class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
   // Contacto preseleccionado (ej. abierto desde la Ficha Cliente/Proveedor).
   ticketModo((pre && pre.modo) || 'ingreso');
   if (pre && pre.contactoId) {
@@ -35363,6 +35366,7 @@ function ticketCanjeRetira(){
   if(dep){ dep.disabled = !retira; dep.style.opacity = retira ? '1' : '0.5'; }
 }
 async function ticketSave(){
+  if(window._tkSaving) return;   // anti doble-click/doble-tap: evita que se cargue el ticket duplicado
   const g=(id)=>(document.getElementById(id)||{}).value;
   const gn=(id)=>Number(g(id))||0;
   const modo=g('tk-modo');
@@ -35441,6 +35445,8 @@ async function ticketSave(){
       }
     }
   }
+  window._tkSaving=true;
+  const _btn=document.getElementById('tk-btn-save'); if(_btn){ _btn.disabled=true; _btn.textContent='Guardando…'; }
   try{
     await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
     toast('Ticket guardado','success'); closeModal();
@@ -35449,7 +35455,8 @@ async function ticketSave(){
     // Refrescar la pantalla desde la que se abrió (Carga de ticket o Ficha del contacto).
     if (state.currentPage==='fichaComercial' && typeof fichaComercialVer==='function') { try{ fichaComercialVer(); }catch(_){} }
     else { _ticketRender(); }
-  }catch(e){ toast(e.message,'error'); }
+  }catch(e){ toast(e.message,'error'); const b=document.getElementById('tk-btn-save'); if(b){ b.disabled=false; b.textContent='Guardar ticket'; } }
+  finally{ window._tkSaving=false; }
 }
 async function ticketDel(id){
   if(!confirm('¿Borrar este ticket? Se revierten el stock y la cuenta corriente que generó.')) return;
