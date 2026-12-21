@@ -87,47 +87,56 @@ def build():
         "El sistema calcula solo el <b>costo por hectarea</b>, la <b>tarifa sugerida</b> (ya con tu margen e ingresos brutos) y la <b>ganancia</b>.",
         "Tambien te muestra el <b>punto de equilibrio</b>: cuantas hectareas necesitas para cubrir los costos fijos.",
         "Toca <b>PDF</b> para tener la lista de tarifas de todas las labores en una hoja.",
+        "Si la tarifa te cierra, toca <b>Usar de precio de referencia</b>: queda guardada en el <b>catalogo de labores</b> y aparece sola cuando cargas un servicio o en Sociedades.",
     ]))
     E.append(callout("La tarifa que da es <b>sin IVA</b>. El punto de equilibrio te dice el minimo de trabajo que "
                      "justifica subir la maquina al carreton.", BLUE_BG, BLUE_BD, BLUE_TX))
 
     # 2. Gasoil y horas
     E.append(Paragraph("2. Control de gasoil y horas", st_h2))
-    E.append(Paragraph("Para ver si una maquina esta gastando de mas o rindiendo de menos, trabajo por trabajo.", st_intro))
-    E.append(Paragraph("Como se usa", st_h3))
+    E.append(Paragraph("Para ver si una maquina esta gastando de mas o rindiendo de menos, trabajo por trabajo. "
+                       "Usa tus maquinas, clientes y campos reales del sistema.", st_intro))
+    E.append(Paragraph("Primero (una sola vez): el consumo esperado", st_h3))
     E.append(steps([
-        "Abri <b>Gasoil y horas</b>. En <b>Maquinas y valores esperados</b> revisa el gasoil por hectarea y las hectareas por hora que esperas de cada maquina (ya vienen cargadas; cambialas si hace falta).",
-        "Toca <b>+ Fila</b> y carga el trabajo: fecha, maquina, cliente, lote, hectareas hechas, horas de motor y litros cargados.",
-        "El sistema calcula solo los <b>litros por hectarea</b> (lo que gastaste) y las <b>hectareas por hora</b> (lo que rendiste).",
-        "Compara cada valor con lo esperado: si gastas mucho mas o rendis mucho menos, lo marca en <b>rojo</b>.",
-        "Abajo ves los totales de la temporada y con <b>PDF</b> lo imprimis o lo mandas.",
+        "Abri <b>Gasoil y horas</b> y toca <b>Consumos esperados</b>. Para cada maquina de Activos poné el <b>gasoil por hectarea</b> y las <b>hectareas por hora</b> que esperas (de referencia: cosechadora 10,6 L/ha y 4 ha/h; sembradora 6 y 6; pulverizadora 1 y 30; picadora 30 y 2; rotoenfardadora 1,2 y 25). Se guardan en la ficha de la maquina.",
+    ]))
+    E.append(Paragraph("Despues: cada trabajo", st_h3))
+    E.append(steps([
+        "Toca <b>+ Nuevo trabajo</b> y elegi la <b>maquina</b> (de Activos y maquinaria), el <b>cliente</b> y el <b>campo/lote</b> del sistema.",
+        "Carga las <b>hectareas</b> hechas, las <b>horas de motor</b> y los <b>litros</b> de gasoil cargados.",
+        "Si queres, marca <b>Descontar el gasoil del stock</b> y elegi el articulo (combustible) y el deposito: esos litros salen del stock. Y poné el <b>horimetro al terminar</b> para actualizar las horas de la maquina.",
+        "El sistema calcula solo los <b>litros/ha</b> y las <b>ha/hora</b> y los compara con lo esperado: si se va, lo marca en <b>rojo</b>.",
+        "Abajo ves los totales y con <b>PDF</b> lo imprimis o lo mandas.",
     ]))
     E.append(callout("Un consumo en rojo suele avisar antes que el mecanico: filtro sucio, cuchillas gastadas o una picadura "
-                     "en una manguera. Miralo seguido.", GREEN_BG, GREEN_BD, GREEN_TX))
+                     "en una manguera. Como el gasoil sale del stock y las horas actualizan la maquina, el resto del sistema "
+                     "queda al dia solo.", GREEN_BG, GREEN_BD, GREEN_TX))
 
     # 3. Mantenimiento
     E.append(Paragraph("3. Plan de mantenimiento por maquina", st_h2))
-    E.append(Paragraph("Para que no se te pase ningun service en plena campania.", st_intro))
+    E.append(Paragraph("Para que no se te pase ningun service en plena campania. Trabaja con TUS maquinas reales "
+                       "de Activos y maquinaria: no se carga nada dos veces.", st_intro))
     E.append(Paragraph("Como se usa", st_h3))
     E.append(steps([
-        "Abri <b>Mantenimiento</b>. En <b>Maquinas</b> poné el <b>horimetro de hoy</b> de cada equipo (las horas que marca el tablero).",
-        "Toca <b>+ Tarea</b> y carga cada service: la maquina, que es (aceite, filtros, engrase...), <b>cada cuantas horas</b> se hace y en <b>que hora fue el ultimo</b>.",
-        "El sistema calcula el <b>proximo</b> service y <b>cuantas horas faltan</b>.",
-        "Ordena la lista por urgencia y pinta el estado: verde <b>Al dia</b>, amarillo <b>Proximo</b>, rojo <b>Vencido</b>.",
-        "Podés poner el costo estimado de cada tarea y sacar el <b>PDF</b> para el taller.",
+        "Abri <b>Mantenimiento</b>. Vas a ver las maquinas que ya tenes cargadas en <b>Activos y maquinaria</b> (si no tenes ninguna, con <b>+ Maquina</b> la cargas ahi mismo).",
+        "En cada maquina, toca <b>Horas</b> para poner el <b>horimetro de hoy</b> (lo que marca el tablero).",
+        "Toca <b>Service</b> para registrar un mantenimiento: fecha, tipo (aceite, filtros, engrase...), la lectura de horas, taller y costo, y sobre todo <b>a los cuantas horas</b> toca el proximo.",
+        "El sistema calcula solo <b>cuanto falta</b> para el proximo y pinta el estado: verde <b>Al dia</b>, amarillo <b>Proximo</b>, rojo <b>Vencido</b>.",
+        "Con <b>Historial</b> ves todos los services de esa maquina. Con <b>PDF</b> sacas el plan para el taller.",
     ]))
-    E.append(callout("Cada vez que hagas un service, volve y actualiza el <b>ultimo (hs)</b> de esa tarea y el <b>horimetro</b> "
-                     "de la maquina. Con eso el calculo siempre queda al dia.", AMBER_BG, AMBER_BD, AMBER_TX))
+    E.append(callout("Lo que cargues aca queda tambien en <b>Activos y maquinaria</b> y en el tablero de alertas del sistema: "
+                     "es el mismo dato, visto desde el lugar del contratista.", GREEN_BG, GREEN_BD, GREEN_TX))
 
     # 4. Contrato y mensajes
     E.append(Paragraph("4. Contrato de labores y mensajes de cobro", st_h2))
     E.append(Paragraph("Para dejar por escrito precio, plazo, ajuste por gasoil y forma de pago, y para cobrar sin pelearte.", st_intro))
     E.append(Paragraph("Como se usa", st_h3))
     E.append(steps([
-        "Abri <b>Contrato y mensajes</b> y completa los datos: las partes, el campo, la labor, la tarifa, la forma de pago, traslados y esperas.",
-        "Toca <b>Generar contrato PDF</b>: arma un modelo de contrato de 13 clausulas con tus datos cargados, listo para imprimir y firmar en dos ejemplares.",
-        "Toca <b>Mensajes de WhatsApp</b>: tenés seis mensajes listos (pasar la tarifa, cuando te piden bajar el precio, mandar la orden terminada, recordar un pago amable, recordar un pago firme y arreglar un pago a cosecha).",
-        "Cada mensaje trae tus datos. Toca <b>Copiar</b> y pegalo en WhatsApp. Lo que quede con guiones, cambialo por los numeros del momento.",
+        "Abri <b>Contrato y mensajes</b>. El <b>contratista</b> ya viene con el nombre de tu empresa.",
+        "Elegi el <b>cliente</b> de tu base: se completan solos su nombre, CUIT y domicilio.",
+        "Escribi la <b>labor</b> (se sugiere desde el catalogo) y toca el boton <b>calculadora</b> al lado de la tarifa para traerla de la Calculadora. Completa campo, forma de pago, traslados y esperas.",
+        "Toca <b>Generar contrato PDF</b>: arma el contrato de 13 clausulas con tus datos, listo para imprimir y firmar en dos ejemplares.",
+        "Toca <b>Mensajes de WhatsApp</b>: seis mensajes listos. Para los de <b>cobro</b>, elegi arriba una <b>factura impaga</b> del cliente y se completan solos el N de factura, el total y la fecha. Toca <b>Copiar</b> y pegalo.",
     ]))
     E.append(callout("El contrato es un <b>modelo orientativo</b> para adaptar a tu caso. No reemplaza el consejo de tu "
                      "abogado o tu contador, sobre todo en IVA, sellos y la ley de agroquimicos de tu provincia.", BLUE_BG, BLUE_BD, BLUE_TX))

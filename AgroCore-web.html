@@ -3188,6 +3188,15 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'📝 v2.499.57 — Contrato/mensajes con clientes y facturas reales + tarifa al catálogo',
+      desc:'Se terminó de integrar el resto de las herramientas del contratista. En <b>📝 Contrato y mensajes</b>: elegís el <b>cliente de tu base</b> y se completan solos su nombre, CUIT y domicilio; el contratista viene de tu empresa; la <b>labor</b> sale del catálogo; y la <b>tarifa</b> la traés con un toque desde la Calculadora. En los <b>mensajes de cobro</b>, elegís una <b>factura impaga</b> del cliente y el mensaje se arma con el N° de factura, el total y la fecha reales. Además, en la <b>🧮 Calculadora de tarifa</b> ahora podés tocar <b>“Usar de precio de referencia”</b> y la tarifa queda cargada en el <b>catálogo de labores</b>, lista para cuando cargás un servicio o una sociedad. Tercer y último paso de la integración.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'⛽ v2.499.56 — Gasoil y horas ahora se integra con máquinas, clientes, campos y stock',
+      desc:'La herramienta <b>⛽ Gasoil y horas</b> de <b>Servicios a terceros</b> dejó de ser una planilla aparte. Ahora cada trabajo elige la <b>máquina</b> de Activos y maquinaria, el <b>cliente</b> y el <b>campo/lote</b> reales del sistema; calcula el <b>gasto (litros/ha)</b> y el <b>rendimiento (ha/hora)</b> y los compara con el <b>consumo esperado</b> que cargás por máquina (en ⚙️ Consumos esperados, que queda guardado en la ficha de la máquina). Si querés, <b>descuenta el gasoil del stock</b> (eligiendo artículo y depósito) y <b>actualiza las horas</b> de la máquina. Todo queda guardado en el sistema (no en el navegador) y disponible para todos los usuarios de la empresa. Segundo paso de la integración de las herramientas del contratista.' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
+      titulo:'🔧 v2.499.55 — Mantenimiento del contratista ahora usa tus máquinas reales',
+      desc:'La herramienta <b>🔧 Mantenimiento</b> de <b>Servicios a terceros</b> dejó de ser una lista aparte: ahora muestra <b>tus máquinas reales de Activos y maquinaria</b>, con sus <b>horas</b> y los <b>services</b> que ya tengas cargados. Desde el contratista actualizás las horas, registrás un service (con el "próximo a los X horas") y el sistema te avisa lo que falta y lo <b>vencido</b> — y todo eso queda también en <b>Activos y maquinaria</b> y en el tablero de alertas, sin cargar nada dos veces. Primer paso de la integración de las herramientas del contratista con el resto del sistema.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
       titulo:'🚜 v2.499.54 — Servicios a terceros: 3 herramientas más para contratistas',
       desc:'Sumamos tres herramientas en <b>Producción → Servicios a terceros</b>, al lado de la Calculadora: <b>⛽ Gasoil y horas</b> (cargás litros, hectáreas y horas de cada trabajo y te dice el <b>gasto litros/ha</b> y el <b>rendimiento ha/hora</b>, y marca en rojo si una máquina gasta de más o rinde de menos); <b>🔧 Mantenimiento</b> (horímetro de cada máquina + los services con <b>cada cuántas horas</b> y el último, y te avisa cuánto falta y lo <b>vencido</b>); y <b>📝 Contrato y mensajes</b> (genera el <b>contrato de labores en PDF</b> con tus datos y <b>6 mensajes listos para WhatsApp</b> para pasar tarifa, mandar la orden y recordar cobros). Todo con PDF y guardado en tu dispositivo. Hay un <b>instructivo nuevo</b> en Ayuda: “Herramientas para contratistas rurales”.' },
@@ -33863,7 +33872,7 @@ function _ccN(x,dec){ return fmtN(x||0,dec==null?0:dec); }
 function calcContratista(){
   state._cc = _ccLoad();
   openModal({ title:'🧮 Calculadora de tarifa del contratista', size:'max-w-5xl', body:_ccBody(),
-    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_ccKey()); state._cc=JSON.parse(JSON.stringify(CC_DEF)); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc();}">↺ Valores de referencia</button><button class="btn btn-primary" onclick="calcContratistaPDF()">📄 PDF</button>` });
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_ccKey()); state._cc=JSON.parse(JSON.stringify(CC_DEF)); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc();}">↺ Valores de referencia</button><button class="btn btn-secondary" onclick="calcContratistaUsarRef()">📌 Usar de precio de referencia</button><button class="btn btn-primary" onclick="calcContratistaPDF()">📄 PDF</button>` });
   calcContratistaRecalc();
 }
 function _ccInp(id,val,step,hint){ return `<div><label class="label text-[11px]">${esc(id.replace('cc-',''))}</label><input id="${id}" type="number" step="${step||'0.01'}" class="input text-sm" value="${val!=null?val:''}" oninput="calcContratistaRecalc()"/>${hint?`<div class="text-[10px] text-slate-400">${hint}</div>`:''}</div>`; }
@@ -33952,184 +33961,304 @@ function calcContratistaPDF(){
   doc.setFontSize(8); doc.setTextColor(120); doc.text('AgroCore · Calculadora del contratista · tarifas sin IVA, valores de referencia FACMA/UATRE editables', pageW/2, doc.lastAutoTable.finalY+18, {align:'center'});
   doc.save('Tarifas-contratista.pdf');
 }
+async function calcContratistaUsarRef(){
+  if(!can('catalogos:create') && !can('catalogos:update')) return toast('No tenés permiso para editar el catálogo de labores','warn');
+  _ccReadInputs();
+  const key=state._cc.sel; const m=state._cc.m[key]; const r=_ccCompute(state._cc.g, m);
+  const tarifa=Math.round(r.tarifa); const tipoP = m.unidad==='ha'?'por_hectarea':'total'; const nombre=m.label;
+  try{
+    if(!state.cache.laboresCat){ const cats=(await api('/api/catalogos')).data||[]; state.cache.catalogos=cats; state.cache.laboresCat=cats.filter(c=>c.tipo==='Labor'); }
+    const existing=(state.cache.laboresCat||[]).find(c=>(c.nombre||'').trim().toLowerCase()===nombre.toLowerCase());
+    if(existing){
+      if(!confirm(`Ya existe la labor "${nombre}" en el catálogo (precio actual ${existing.monedaPrecio==='USD'?'US$':'$'}${fmtN(existing.precioReferencia||0,0)}). ¿Actualizar a $${fmtN(tarifa,0)}/${m.unidad}?`)) return;
+      await api('/api/catalogos/'+existing.id,{method:'PUT',body:JSON.stringify({ precioReferencia:tarifa, tipoPrecio:tipoP, monedaPrecio:'ARS' })});
+    } else {
+      if(!confirm(`Crear la labor "${nombre}" en el catálogo con precio de referencia $${fmtN(tarifa,0)}/${m.unidad}?`)) return;
+      await api('/api/catalogos',{method:'POST',body:JSON.stringify({ tipo:'Labor', nombre, precioReferencia:tarifa, tipoPrecio:tipoP, monedaPrecio:'ARS', activo:true })});
+    }
+    delete state.cache.laboresCat; delete state.cache.catalogos;
+    try{ const cats=(await api('/api/catalogos')).data||[]; state.cache.catalogos=cats; state.cache.laboresCat=cats.filter(c=>c.tipo==='Labor'); }catch{}
+    toast('Precio de referencia guardado en el catálogo de labores. Ya aparece al cargar un servicio o en Sociedades.','success');
+  }catch(e){ toast(e.message,'error'); }
+}
 
 /* ===================== Herramientas del contratista (kit) ===================== */
 /* Todas guardan en el navegador (localStorage por empresa). Sin IVA salvo que se aclare. */
 
-/* ---------- Bono 2: Control de gasoil y horas ---------- */
-const GH_DEF = {
-  maqs: [
-    { nombre:'Cosechadora',    lhaEsp:10.6, hhaEsp:4  },
-    { nombre:'Sembradora',     lhaEsp:6,    hhaEsp:6  },
-    { nombre:'Pulverizadora',  lhaEsp:1,    hhaEsp:30 },
-    { nombre:'Picadora',       lhaEsp:30,   hhaEsp:2  },
-    { nombre:'Rotoenfardadora',lhaEsp:1.2,  hhaEsp:25 },
-  ],
-  rows: [],
-};
-function _ghKey(){ return 'cc_gasoil_'+(state.companyId||'x'); }
-function _ghLoad(){ try{ const raw=localStorage.getItem(_ghKey()); if(raw){ const s=JSON.parse(raw); return { maqs:(s.maqs&&s.maqs.length)?s.maqs:JSON.parse(JSON.stringify(GH_DEF.maqs)), rows:s.rows||[] }; } }catch{} return JSON.parse(JSON.stringify(GH_DEF)); }
-function _ghSave(){ try{ localStorage.setItem(_ghKey(), JSON.stringify(state._gh)); }catch{} }
-function gasoilHoras(){
-  state._gh = _ghLoad();
-  openModal({ title:'⛽ Control de gasoil y horas', size:'max-w-5xl', body:_ghBody(),
-    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="ghAdd()">＋ Fila</button><button class="btn btn-primary" onclick="gasoilHorasPDF()">📄 PDF</button>` });
-}
+/* ---------- Bono 2: Control de gasoil y horas (integrado: Activos + clientes + campos/lotes + stock) ---------- */
 function _ghNum(v){ return Number(String(v==null?'':v).toString().replace(',','.'))||0; }
+function _ghN(x,d){ return fmtN(x||0,d==null?0:d); }
+function _ghCliNom(c){ return c? (c.razonSocial||c.nombreFantasia||c.nombre||'—') : '—'; }
+async function gasoilHoras(){
+  if(!can('produccion:read')){ return toast('No tenés permiso para ver esta sección','warn'); }
+  openModal({ title:'⛽ Control de gasoil y horas', size:'max-w-6xl', body:`<div class="text-slate-500 text-sm">Cargando…</div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
+      ${can('finanzas:read')?`<button class="btn btn-secondary" onclick="ghEsperados()">⚙️ Consumos esperados</button>`:''}
+      ${can('produccion:create')?`<button class="btn btn-secondary" onclick="ghForm()">＋ Nuevo trabajo</button>`:''}
+      <button class="btn btn-primary" onclick="gasoilHorasPDF()">📄 PDF</button>` });
+  const gh={ registros:[], activos:[], clientes:[], campos:[], productos:[], depositos:[] };
+  try{
+    const [regs, acts, clis, cmps] = await Promise.all([
+      api('/api/gasoil-registros').then(r=>r.data||[]).catch(()=>[]),
+      can('finanzas:read')? api('/api/activos-fijos').then(r=>r.data||[]).catch(()=>[]) : Promise.resolve([]),
+      api('/api/clientes').then(r=>r.data||[]).catch(()=>[]),
+      api('/api/campos').then(r=>r.data||[]).catch(()=>[]),
+    ]);
+    gh.registros=regs;
+    gh.activos=(acts||[]).filter(a=>a.estado==='activo'&&(a.tipo==='maquinaria'||a.tipo==='rodado'));
+    gh.clientes=clis; gh.campos=cmps;
+    try{ gh.productos=(await api('/api/productos')).data||[]; }catch{}
+    try{ gh.depositos=(await api('/api/depositos')).data||[]; }catch{}
+  }catch(e){}
+  state._gh=gh;
+  const b=document.getElementById('modal-body'); if(b) b.innerHTML=_ghBody();
+}
 function _ghCalcRow(r){
-  const maq=(state._gh.maqs||[]).find(m=>m.nombre===r.maq)||{};
-  const ha=_ghNum(r.ha), hs=_ghNum(r.horas), lt=_ghNum(r.litros);
+  const ha=_ghNum(r.hectareas), hs=_ghNum(r.horas), lt=_ghNum(r.litros);
   const lha = ha>0 ? lt/ha : null;
   const hha = hs>0 ? ha/hs : null;
-  const lhaEsp=_ghNum(maq.lhaEsp), hhaEsp=_ghNum(maq.hhaEsp);
+  const lhaEsp=_ghNum(r.lhaEsp), hhaEsp=_ghNum(r.hhaEsp);
   let alertaL='', alertaH='';
   if(lha!=null && lhaEsp>0){ if(lha>lhaEsp*1.1) alertaL='alto'; else if(lha<lhaEsp*0.9) alertaL='bajo'; }
   if(hha!=null && hhaEsp>0){ if(hha<hhaEsp*0.9) alertaH='lento'; }
   return { lha, hha, lhaEsp, hhaEsp, alertaL, alertaH };
 }
-function _ghBody(){
-  const maqs=state._gh.maqs||[];
-  const optMaq = maqs.map(m=>`<option value="${esc(m.nombre)}">${esc(m.nombre)}</option>`).join('');
-  const maqRows = maqs.map((m,i)=>`<tr>
-    <td><input class="input input-sm w-full" value="${esc(m.nombre)}" oninput="ghMaqUpd(${i},'nombre',this.value)"></td>
-    <td><input class="input input-sm w-24 text-right" value="${esc(m.lhaEsp)}" oninput="ghMaqUpd(${i},'lhaEsp',this.value)"></td>
-    <td><input class="input input-sm w-24 text-right" value="${esc(m.hhaEsp)}" oninput="ghMaqUpd(${i},'hhaEsp',this.value)"></td>
-    <td class="text-center"><button class="text-red-500 text-xs" onclick="ghMaqDel(${i})" title="Quitar">✕</button></td></tr>`).join('');
-  const rows=(state._gh.rows||[]);
-  const trs = rows.map((r,i)=>{
-    const c=_ghCalcRow(r);
-    const badgeL = c.lha==null?'—':`<span class="${c.alertaL==='alto'?'text-red-600 font-semibold':(c.alertaL==='bajo'?'text-amber-600':'text-green-700')}">${_ghN(c.lha,1)}</span>${c.lhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.lhaEsp,1)}</span>`:''}`;
-    const badgeH = c.hha==null?'—':`<span class="${c.alertaH==='lento'?'text-red-600 font-semibold':'text-green-700'}">${_ghN(c.hha,1)}</span>${c.hhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.hhaEsp,1)}</span>`:''}`;
-    return `<tr>
-      <td><input type="date" class="input input-sm" value="${esc(r.fecha||'')}" oninput="ghRowUpd(${i},'fecha',this.value)"></td>
-      <td><select class="input input-sm" onchange="ghRowUpd(${i},'maq',this.value)">${maqs.map(m=>`<option value="${esc(m.nombre)}" ${m.nombre===r.maq?'selected':''}>${esc(m.nombre)}</option>`).join('')}</select></td>
-      <td><input class="input input-sm w-28" value="${esc(r.cliente||'')}" oninput="ghRowUpd(${i},'cliente',this.value)" placeholder="Cliente"></td>
-      <td><input class="input input-sm w-24" value="${esc(r.lote||'')}" oninput="ghRowUpd(${i},'lote',this.value)" placeholder="Lote"></td>
-      <td><input class="input input-sm w-20 text-right" value="${esc(r.ha||'')}" oninput="ghRowUpd(${i},'ha',this.value)" placeholder="ha"></td>
-      <td><input class="input input-sm w-20 text-right" value="${esc(r.horas||'')}" oninput="ghRowUpd(${i},'horas',this.value)" placeholder="hs"></td>
-      <td><input class="input input-sm w-24 text-right" value="${esc(r.litros||'')}" oninput="ghRowUpd(${i},'litros',this.value)" placeholder="litros"></td>
-      <td class="text-right text-sm">${badgeL}</td>
-      <td class="text-right text-sm">${badgeH}</td>
-      <td class="text-center"><button class="text-red-500 text-xs" onclick="ghRowDel(${i})" title="Quitar">✕</button></td></tr>`;
-  }).join('');
-  return `<div class="space-y-4">
-    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Cargá cada trabajo: <b>litros cargados</b>, <b>hectáreas</b> y <b>horas de motor</b>. El sistema calcula el <b>gasto (litros/ha)</b> y el <b>rendimiento (ha/hora)</b> y los compara con lo esperado de cada máquina. En rojo = gastás de más o rendís de menos.</div>
-    <details class="border rounded"><summary class="px-3 py-2 bg-slate-50 text-sm font-medium cursor-pointer">⚙️ Máquinas y valores esperados</summary>
-      <div class="p-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs"><th>Máquina</th><th>Litros/ha esperado</th><th>ha/hora esperado</th><th></th></tr></thead><tbody>${maqRows}</tbody></table>
-      <button class="btn btn-secondary btn-sm mt-2" onclick="ghMaqAdd()">＋ Máquina</button></div></details>
-    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b">
-      <th>Fecha</th><th>Máquina</th><th>Cliente</th><th>Lote</th><th>ha</th><th>Horas</th><th>Litros</th><th class="text-right">L/ha</th><th class="text-right">ha/h</th><th></th></tr></thead>
-      <tbody>${trs || `<tr><td colspan="10" class="text-center text-slate-400 py-4">Sin registros. Tocá “＋ Fila”.</td></tr>`}</tbody></table></div>
-    <div id="gh-tot" class="text-sm font-medium text-slate-700">${_ghTotTxt()}</div>
-  </div>`;
-}
-function _ghN(x,d){ return fmtN(x||0,d==null?0:d); }
 function _ghTotTxt(){
-  const rows=state._gh.rows||[]; let ha=0,lt=0,hs=0; rows.forEach(r=>{ha+=_ghNum(r.ha);lt+=_ghNum(r.litros);hs+=_ghNum(r.horas);});
+  const rows=state._gh.registros||[]; let ha=0,lt=0,hs=0; rows.forEach(r=>{ha+=_ghNum(r.hectareas);lt+=_ghNum(r.litros);hs+=_ghNum(r.horas);});
   if(!rows.length) return '';
   const lha=ha>0?lt/ha:0, hha=hs>0?ha/hs:0;
   return `Totales: ${_ghN(ha,1)} ha · ${_ghN(lt,0)} litros · ${_ghN(hs,1)} hs — promedio ${_ghN(lha,1)} L/ha · ${_ghN(hha,1)} ha/h`;
 }
-function ghRowUpd(i,f,v){ state._gh.rows[i][f]=v; _ghSave(); if(f==='maq'||f==='ha'||f==='horas'||f==='litros'){ ghRerender(); } else { const t=document.getElementById('gh-tot'); } }
-function ghRerender(){ const b=document.getElementById('modal-body'); if(b) b.innerHTML=_ghBody(); }
-function ghRowDel(i){ state._gh.rows.splice(i,1); _ghSave(); ghRerender(); }
-function ghAdd(){ state._gh.rows.push({ fecha:new Date().toISOString().slice(0,10), maq:(state._gh.maqs[0]||{}).nombre||'', cliente:'', lote:'', ha:'', horas:'', litros:'' }); _ghSave(); ghRerender(); }
-function ghMaqUpd(i,f,v){ state._gh.maqs[i][f]=v; _ghSave(); if(f!=='nombre') ghRerender(); }
-function ghMaqDel(i){ if(state._gh.maqs.length<=1) return; state._gh.maqs.splice(i,1); _ghSave(); ghRerender(); }
-function ghMaqAdd(){ state._gh.maqs.push({ nombre:'Máquina', lhaEsp:0, hhaEsp:0 }); _ghSave(); ghRerender(); }
+function _ghBody(){
+  const rows=(state._gh.registros||[]);
+  const trs=rows.map(r=>{
+    const c=_ghCalcRow(r);
+    const badgeL = c.lha==null?'—':`<span class="${c.alertaL==='alto'?'text-red-600 font-semibold':(c.alertaL==='bajo'?'text-amber-600':'text-green-700')}">${_ghN(c.lha,1)}</span>${c.lhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.lhaEsp,1)}</span>`:''}`;
+    const badgeH = c.hha==null?'—':`<span class="${c.alertaH==='lento'?'text-red-600 font-semibold':'text-green-700'}">${_ghN(c.hha,1)}</span>${c.hhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.hhaEsp,1)}</span>`:''}`;
+    return `<tr>
+      <td class="whitespace-nowrap">${fmtDate(r.fecha)}</td>
+      <td>${esc(r.maquinaNombre||'—')}</td>
+      <td>${esc(r.clienteNombre||'—')}</td>
+      <td class="text-xs">${esc(r.lugarTexto||'—')}</td>
+      <td class="text-right">${_ghN(_ghNum(r.hectareas),1)}</td>
+      <td class="text-right">${_ghN(_ghNum(r.horas),1)}</td>
+      <td class="text-right">${_ghN(_ghNum(r.litros),0)}${r.movimientoId?' <span title="Se descontó del stock">📦</span>':''}</td>
+      <td class="text-right text-sm">${badgeL}</td>
+      <td class="text-right text-sm">${badgeH}</td>
+      <td class="text-center whitespace-nowrap">
+        ${can('produccion:create')?`<button class="text-slate-500 text-xs mr-1" title="Editar" onclick='ghForm(${JSON.stringify(r.id)})'>✏️</button>`:''}
+        ${can('produccion:create')?`<button class="text-red-500 text-xs" title="Borrar" onclick='ghDel(${JSON.stringify(r.id)})'>✕</button>`:''}</td></tr>`;
+  }).join('');
+  return `<div class="space-y-4">
+    <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Cada trabajo toma la <b>máquina</b> de Activos y maquinaria, el <b>cliente</b> y el <b>campo/lote</b> del sistema. Cargás <b>litros</b>, <b>hectáreas</b> y <b>horas de motor</b>: calcula el <b>gasto (litros/ha)</b> y el <b>rendimiento (ha/hora)</b> y los compara con el consumo esperado de la máquina (en rojo = se fue de lo normal). Opcional: descontar el gasoil del <b>stock</b> y actualizar las <b>horas</b> de la máquina.</div>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b">
+      <th>Fecha</th><th>Máquina</th><th>Cliente</th><th>Campo / lote</th><th class="text-right">ha</th><th class="text-right">Horas</th><th class="text-right">Litros</th><th class="text-right">L/ha</th><th class="text-right">ha/h</th><th></th></tr></thead>
+      <tbody>${trs || `<tr><td colspan="10" class="text-center text-slate-400 py-6">Sin trabajos cargados. Tocá “＋ Nuevo trabajo”.</td></tr>`}</tbody></table></div>
+    <div class="text-sm font-medium text-slate-700">${_ghTotTxt()}</div>
+  </div>`;
+}
+function ghForm(id){
+  const gh=state._gh||{}; const r = id ? (gh.registros||[]).find(x=>x.id===id)||{} : {};
+  state._gh._edit = r;
+  const maqOpts = (gh.activos||[]).map(a=>`<option value="${esc(a.id)}" ${r.activoFijoId===a.id?'selected':''}>${esc(a.nombre)}</option>`).join('');
+  const cliOpts = (gh.clientes||[]).slice().sort((a,b)=>String(_ghCliNom(a)).localeCompare(String(_ghCliNom(b)))).map(c=>`<option value="${esc(c.id)}" ${r.clienteId===c.id?'selected':''}>${esc(_ghCliNom(c))}</option>`).join('');
+  const campoOpts = (gh.campos||[]).map(c=>`<option value="${esc(c.id)}" ${r.campoId===c.id?'selected':''}>${esc(c.nombre)}</option>`).join('');
+  const prods=(gh.productos||[]); const comb=prods.filter(p=>String(p.categoria||'').toLowerCase()==='combustibles' || /gasoil|gas\s*oil|diesel|dies|combust/i.test(p.nombre||''));
+  const prodList = comb.length?comb:prods;
+  const prodOpts = prodList.map(p=>`<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+  const depOpts = (gh.depositos||[]).map(d=>`<option value="${esc(d.id)}">${esc(d.nombre)}</option>`).join('');
+  openModal2({ title: id?'✏️ Editar trabajo':'⛽ Nuevo trabajo', size:'max-w-2xl', body:`
+    <div class="grid grid-cols-2 gap-3 mb-3">
+      <div><label class="label">Fecha *</label><input id="gh-fecha" type="date" class="input" value="${r.fecha?String(r.fecha).slice(0,10):new Date().toISOString().slice(0,10)}"></div>
+      <div><label class="label">Máquina</label><select id="gh-maq" class="input" onchange="ghMaqChg()"><option value="">— elegir de Activos —</option>${maqOpts}</select><div id="gh-esp" class="text-[11px] text-slate-500 mt-1"></div></div>
+      <div><label class="label">Cliente</label><select id="gh-cli" class="input"><option value="">— elegir —</option>${cliOpts}</select></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="label">Campo</label><select id="gh-campo" class="input" onchange="ghCampoChg()"><option value="">—</option>${campoOpts}</select></div>
+        <div><label class="label">Lote</label><select id="gh-lote" class="input"><option value="">—</option></select></div>
+      </div>
+      <div><label class="label">Hectáreas / rollos</label><input id="gh-ha" type="number" step="0.01" class="input" value="${r.hectareas!=null?r.hectareas:''}"></div>
+      <div><label class="label">Horas de motor</label><input id="gh-horas" type="number" step="0.01" class="input" value="${r.horas!=null?r.horas:''}"></div>
+      <div><label class="label">Litros de gasoil</label><input id="gh-litros" type="number" step="0.01" class="input" value="${r.litros!=null?r.litros:''}"></div>
+      <div><label class="label">Horímetro al terminar (opcional)</label><input id="gh-horim" type="number" step="0.01" class="input" placeholder="actualiza las horas de la máquina"></div>
+    </div>
+    <div class="border rounded p-2 bg-slate-50 mb-2">
+      <label class="text-sm flex items-center gap-2"><input type="checkbox" id="gh-desc-stock" onchange="var e=document.getElementById('gh-stockbox'); if(e) e.style.display=this.checked?'grid':'none'"> Descontar el gasoil del stock</label>
+      <div id="gh-stockbox" class="grid grid-cols-3 gap-3 mt-2" style="display:none">
+        <div><label class="label">Artículo (combustible)</label><select id="gh-prod" class="input"><option value="">—</option>${prodOpts}</select></div>
+        <div><label class="label">Depósito / cisterna</label><select id="gh-dep" class="input"><option value="">—</option>${depOpts}</select></div>
+        <div><label class="label">Precio $/litro (opc.)</label><input id="gh-precio" type="number" step="0.01" class="input"></div>
+      </div>
+    </div>
+    <div><label class="label">Notas</label><input id="gh-obs" class="input" value="${esc(r.observaciones||'')}"></div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal2()">Cancelar</button><button class="btn btn-primary" onclick='ghSave(${id?JSON.stringify(id):"null"})'>💾 Guardar</button>` });
+  setTimeout(()=>{ ghMaqChg(); ghCampoChg(); }, 0);
+}
+function ghMaqChg(){
+  const gh=state._gh||{}; const id=document.getElementById('gh-maq')?.value; const a=(gh.activos||[]).find(x=>x.id===id);
+  const d=document.getElementById('gh-esp'); if(!d) return;
+  if(a && (a.gasoilLhaEsp!=null || a.gasoilHaHoraEsp!=null)){
+    d.innerHTML=`Esperado: ${a.gasoilLhaEsp!=null?('<b>'+_ghN(a.gasoilLhaEsp,1)+'</b> L/ha'):'—'} · ${a.gasoilHaHoraEsp!=null?('<b>'+_ghN(a.gasoilHaHoraEsp,1)+'</b> ha/h'):'—'}`;
+  } else if(a){ d.innerHTML=`<span class="text-amber-600">Sin consumo esperado cargado (definilo en ⚙️ Consumos esperados).</span>`; }
+  else { d.innerHTML=''; }
+}
+function ghCampoChg(){
+  const gh=state._gh||{}; const r=(gh._edit)||{};
+  const cid=document.getElementById('gh-campo')?.value; const campo=(gh.campos||[]).find(c=>c.id===cid);
+  const sel=document.getElementById('gh-lote'); if(!sel) return;
+  const lotes=(campo&&campo.lotes)||[];
+  sel.innerHTML=`<option value="">—</option>`+lotes.map(l=>`<option value="${esc(l.id)}" ${r.loteId===l.id?'selected':''}>${esc(l.nombre)}</option>`).join('');
+}
+async function ghSave(id){
+  const gh=state._gh||{};
+  const val=s=>{ const e=document.getElementById(s); return e?String(e.value).trim():''; };
+  const num=s=>{ const x=val(s); return x===''?null:_ghNum(x); };
+  const fecha=val('gh-fecha'); if(!fecha) return toast('Poné la fecha','warn');
+  const activoFijoId=val('gh-maq')||null; const act=(gh.activos||[]).find(a=>a.id===activoFijoId)||{};
+  const clienteId=val('gh-cli')||null; const cli=(gh.clientes||[]).find(c=>c.id===clienteId)||null;
+  const campoId=val('gh-campo')||null; const campo=(gh.campos||[]).find(c=>c.id===campoId)||{};
+  const loteId=val('gh-lote')||null; const lote=((campo.lotes)||[]).find(l=>l.id===loteId)||{};
+  const descontar=!!document.getElementById('gh-desc-stock')?.checked;
+  const payload={
+    fecha, activoFijoId, maquinaNombre: act.nombre||null,
+    clienteId, clienteNombre: cli?_ghCliNom(cli):null,
+    campoId, loteId, lugarTexto: [campo.nombre, lote.nombre].filter(Boolean).join(' · ')||null,
+    hectareas:num('gh-ha'), horas:num('gh-horas'), litros:num('gh-litros'),
+    lhaEsp: act.gasoilLhaEsp!=null?act.gasoilLhaEsp:null, hhaEsp: act.gasoilHaHoraEsp!=null?act.gasoilHaHoraEsp:null,
+    usoLecturaFin: num('gh-horim'), observaciones: val('gh-obs')||null,
+    descontarStock: descontar, productoId: descontar?(val('gh-prod')||null):null, depositoId: descontar?(val('gh-dep')||null):null, precioLitro: descontar?num('gh-precio'):null,
+  };
+  if(descontar && (!payload.productoId || !payload.depositoId)) return toast('Para descontar del stock elegí el artículo y el depósito','warn');
+  try{
+    if(id) await api('/api/gasoil-registros/'+id,{method:'PUT',body:JSON.stringify(payload)});
+    else await api('/api/gasoil-registros',{method:'POST',body:JSON.stringify(payload)});
+    closeModal2(); toast('Trabajo guardado','success'); await ghReload();
+  }catch(e){ toast(e.message,'error'); }
+}
+async function ghReload(){ try{ state._gh.registros=(await api('/api/gasoil-registros')).data||[]; }catch{} const b=document.getElementById('modal-body'); if(b) b.innerHTML=_ghBody(); }
+async function ghDel(id){ if(!confirm('¿Borrar este trabajo? Si descontó gasoil del stock, se repone.')) return; try{ await api('/api/gasoil-registros/'+id,{method:'DELETE'}); toast('Borrado','success'); await ghReload(); }catch(e){ toast(e.message,'error'); } }
+function ghEsperados(){
+  const gh=state._gh||{};
+  const rows=(gh.activos||[]).map(a=>`<tr>
+    <td>🚜 ${esc(a.nombre)}</td>
+    <td><input id="ghe-l-${esc(a.id)}" class="input input-sm w-24 text-right" value="${a.gasoilLhaEsp!=null?a.gasoilLhaEsp:''}" placeholder="L/ha"></td>
+    <td><input id="ghe-h-${esc(a.id)}" class="input input-sm w-24 text-right" value="${a.gasoilHaHoraEsp!=null?a.gasoilHaHoraEsp:''}" placeholder="ha/h"></td></tr>`).join('');
+  openModal2({ title:'⚙️ Consumos esperados por máquina', size:'max-w-lg', body:`
+    <div class="text-[12px] text-slate-600 mb-2">Para cada máquina, el <b>gasoil por hectárea</b> y las <b>hectáreas por hora</b> que esperás. Se guardan en la ficha de la máquina (Activos y maquinaria) y sirven para marcar en rojo los trabajos que se van de eso.</div>
+    <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500"><th>Máquina</th><th>Litros/ha</th><th>ha/hora</th></tr></thead><tbody>${rows||'<tr><td colspan="3" class="text-slate-400 py-3">No hay máquinas en Activos y maquinaria.</td></tr>'}</tbody></table>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal2()">Cancelar</button>${(gh.activos||[]).length&&can('finanzas:update')?`<button class="btn btn-primary" onclick="ghEsperadosSave()">Guardar</button>`:''}` });
+}
+async function ghEsperadosSave(){
+  const gh=state._gh||{};
+  try{
+    for(const a of (gh.activos||[])){
+      const l=document.getElementById('ghe-l-'+a.id)?.value; const h=document.getElementById('ghe-h-'+a.id)?.value;
+      const nl=(l==null||l==='')?null:_ghNum(l), nh=(h==null||h==='')?null:_ghNum(h);
+      const cur_l=a.gasoilLhaEsp!=null?a.gasoilLhaEsp:null, cur_h=a.gasoilHaHoraEsp!=null?a.gasoilHaHoraEsp:null;
+      if(nl!==cur_l || nh!==cur_h){ await api('/api/activos-fijos/'+a.id,{method:'PUT',body:JSON.stringify({gasoilLhaEsp:nl,gasoilHaHoraEsp:nh})}); }
+    }
+    closeModal2(); toast('Consumos esperados guardados','success');
+    try{ state._gh.activos=((await api('/api/activos-fijos')).data||[]).filter(a=>a.estado==='activo'&&(a.tipo==='maquinaria'||a.tipo==='rodado')); }catch{}
+  }catch(e){ toast(e.message,'error'); }
+}
 function gasoilHorasPDF(){
   const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
   const doc=new jsPDFCtor({orientation:'landscape',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=40;
   doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Control de gasoil y horas', pageW/2, y, {align:'center'}); y+=14;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · gasto (litros/ha) y rendimiento (ha/hora) por trabajo', pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
-  const body=(state._gh.rows||[]).map(r=>{ const c=_ghCalcRow(r); return [ r.fecha||'', r.maq||'', r.cliente||'', r.lote||'', _ghN(_ghNum(r.ha),1), _ghN(_ghNum(r.horas),1), _ghN(_ghNum(r.litros),0), (c.lha==null?'-':_ghN(c.lha,1)+(c.lhaEsp?'/'+_ghN(c.lhaEsp,1):'')+(c.alertaL==='alto'?' !':'')), (c.hha==null?'-':_ghN(c.hha,1)+(c.hhaEsp?'/'+_ghN(c.hhaEsp,1):'')+(c.alertaH==='lento'?' !':'')) ]; });
-  doc.autoTable({ startY:y+10, head:[['Fecha','Máquina','Cliente','Lote','ha','Horas','Litros','L/ha (esp)','ha/h (esp)']], body,
+  const rows=(state._gh.registros||[]);
+  const body=rows.map(r=>{ const c=_ghCalcRow(r); return [ fmtDate(r.fecha), r.maquinaNombre||'', r.clienteNombre||'', r.lugarTexto||'', _ghN(_ghNum(r.hectareas),1), _ghN(_ghNum(r.horas),1), _ghN(_ghNum(r.litros),0), (c.lha==null?'-':_ghN(c.lha,1)+(c.lhaEsp?'/'+_ghN(c.lhaEsp,1):'')+(c.alertaL==='alto'?' !':'')), (c.hha==null?'-':_ghN(c.hha,1)+(c.hhaEsp?'/'+_ghN(c.hhaEsp,1):'')+(c.alertaH==='lento'?' !':'')) ]; });
+  doc.autoTable({ startY:y+10, head:[['Fecha','Máquina','Cliente','Campo/lote','ha','Horas','Litros','L/ha (esp)','ha/h (esp)']], body,
     styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{4:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'},8:{halign:'right'}}, margin:{left:24,right:24},
-    didParseCell:function(d){ if(d.section==='body'){ const r=(state._gh.rows||[])[d.row.index]; if(r){ const c=_ghCalcRow(r); if(d.column.index===7&&c.alertaL==='alto'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } if(d.column.index===8&&c.alertaH==='lento'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } } } } });
+    didParseCell:function(d){ if(d.section==='body'){ const r=rows[d.row.index]; if(r){ const c=_ghCalcRow(r); if(d.column.index===7&&c.alertaL==='alto'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } if(d.column.index===8&&c.alertaH==='lento'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } } } } });
   doc.setFontSize(9); doc.text(_ghTotTxt(), 24, doc.lastAutoTable.finalY+18);
   doc.save('Gasoil-horas.pdf');
 }
 
-/* ---------- Bono 3: Plan de mantenimiento por máquina ---------- */
-const MT_DEF = {
-  maqs: [ { nombre:'Cosechadora', horimetro:0 }, { nombre:'Tractor', horimetro:0 } ],
-  tareas: [
-    { maq:'Cosechadora', tarea:'Cambio de aceite de motor y filtros', cada:250, ultimo:0, costo:0 },
-    { maq:'Cosechadora', tarea:'Engrase general', cada:50, ultimo:0, costo:0 },
-    { maq:'Tractor',     tarea:'Cambio de aceite de motor y filtros', cada:250, ultimo:0, costo:0 },
-  ],
-};
-function _mtKey(){ return 'cc_mantenim_'+(state.companyId||'x'); }
-function _mtLoad(){ try{ const raw=localStorage.getItem(_mtKey()); if(raw){ const s=JSON.parse(raw); return { maqs:(s.maqs&&s.maqs.length)?s.maqs:JSON.parse(JSON.stringify(MT_DEF.maqs)), tareas:s.tareas||[] }; } }catch{} return JSON.parse(JSON.stringify(MT_DEF)); }
-function _mtSave(){ try{ localStorage.setItem(_mtKey(), JSON.stringify(state._mt)); }catch{} }
-function planMantenimiento(){
-  state._mt=_mtLoad();
-  openModal({ title:'🔧 Plan de mantenimiento por máquina', size:'max-w-5xl', body:_mtBody(),
-    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="mtAdd()">＋ Tarea</button><button class="btn btn-primary" onclick="planMantenimientoPDF()">📄 PDF</button>` });
+/* ---------- Bono 3: Plan de mantenimiento = VISTA sobre Activos y maquinaria ----------
+   No duplica datos: usa las MISMAS máquinas y services del módulo "Activos y maquinaria".
+   Lee /api/activos-fijos (trae usoActual = horas/km y las alertas de service) y para
+   cargar un service o actualizar el horímetro reusa afMantForm / afUpdKm. */
+function _mantFleet(){ return (state._afList||[]).filter(a=> a.estado==='activo' && (a.tipo==='maquinaria'||a.tipo==='rodado')); }
+function _mantEstado(a){
+  const al=a.alertas||[];
+  if(al.some(x=>x.severidad==='vencido')) return 'vencido';
+  if(al.some(x=>x.severidad==='proximo')) return 'proximo';
+  return 'aldia';
 }
-function _mtCalc(t){
-  const maq=(state._mt.maqs||[]).find(m=>m.nombre===t.maq)||{};
-  const cada=_ghNum(t.cada), ult=_ghNum(t.ultimo), hm=_ghNum(maq.horimetro);
-  const proximo = ult+cada;
-  const faltan = proximo-hm;
-  let estado='aldia';
-  if(cada>0){ if(faltan<=0) estado='vencido'; else if(faltan<=Math.max(cada*0.1,10)) estado='proximo'; }
-  return { proximo, faltan, estado, cada };
+function _mantAlertTxt(al){
+  const lbl=(typeof afMantLbl==='function')?afMantLbl(al.tipo):(al.tipo||'service');
+  if(al.motivo==='uso') return `${lbl}: ${al.severidad==='vencido'?('pasado por '+fmtN(Math.abs(al.faltanUso))+' '+al.unidad):('faltan '+fmtN(al.faltanUso)+' '+al.unidad)}`;
+  return `${lbl}: ${al.severidad==='vencido'?('venció hace '+Math.abs(al.dias)+' día'+(Math.abs(al.dias)===1?'':'s')):('en '+al.dias+' día'+(al.dias===1?'':'s'))}`;
 }
-function _mtBody(){
-  const maqs=state._mt.maqs||[];
-  const maqRows = maqs.map((m,i)=>`<tr>
-    <td><input class="input input-sm w-full" value="${esc(m.nombre)}" oninput="mtMaqUpd(${i},'nombre',this.value)"></td>
-    <td><input class="input input-sm w-28 text-right" value="${esc(m.horimetro)}" oninput="mtMaqUpd(${i},'horimetro',this.value)" placeholder="horas hoy"></td>
-    <td class="text-center"><button class="text-red-500 text-xs" onclick="mtMaqDel(${i})">✕</button></td></tr>`).join('');
-  const tareas=(state._mt.tareas||[]);
-  // Orden: vencido, proximo, aldia; dentro por faltan asc.
-  const idx=tareas.map((t,i)=>({t,i,c:_mtCalc(t)}));
+async function planMantenimiento(){
+  if(!can('finanzas:read')){
+    return openModal({ title:'🔧 Plan de mantenimiento', size:'max-w-lg',
+      body:`<div class="text-sm text-slate-600 space-y-2"><p>El mantenimiento de las máquinas se lleva en <b>Activos y maquinaria</b> (Patrimonio y contratos), para que no haya datos duplicados.</p><p>Tu usuario no tiene permiso para ver esa sección. Pedile a un administrador el permiso <b>Finanzas (ver)</b> y vas a poder usar esta herramienta.</p></div>`,
+      footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
+  }
+  state._mantCont=true;
+  await mantContShow();
+}
+async function mantContShow(){
+  try{ state._afList=(await api('/api/activos-fijos')).data||[]; }catch(e){ return toast(e.message,'error'); }
+  const body=_mantContBody();
+  const footer=`<button class="btn btn-secondary" onclick="state._mantCont=false; closeModal()">Cerrar</button>
+    ${can('finanzas:create')?`<button class="btn btn-secondary" onclick="afForm()">＋ Máquina</button>`:''}
+    <button class="btn btn-primary" onclick="planMantenimientoPDF()">📄 PDF</button>`;
+  if(document.getElementById('modal-body')){ document.getElementById('modal-body').innerHTML=body; }
+  else { openModal({ title:'🔧 Plan de mantenimiento por máquina', size:'max-w-5xl', body, footer }); }
+}
+function _mantContBody(){
+  const fleet=_mantFleet();
   const ord={vencido:0,proximo:1,aldia:2};
-  idx.sort((a,b)=> (ord[a.c.estado]-ord[b.c.estado]) || (a.c.faltan-b.c.faltan));
-  const trs=idx.map(({t,i,c})=>{
-    const badge = c.estado==='vencido'?'<span class="badge badge-red">Vencido</span>':(c.estado==='proximo'?'<span class="badge badge-yellow">Próximo</span>':'<span class="badge badge-green">Al día</span>');
+  const rows=fleet.map(a=>({a,est:_mantEstado(a)})).sort((x,y)=> (ord[x.est]-ord[y.est]) || String(x.a.nombre).localeCompare(String(y.a.nombre)));
+  const nVenc=fleet.filter(a=>_mantEstado(a)==='vencido').length, nProx=fleet.filter(a=>_mantEstado(a)==='proximo').length;
+  const trs=rows.map(({a,est})=>{
+    const unidad=(typeof afUnidad==='function')?afUnidad(a):(a.unidadUso||'hs');
+    const horas = a.controlaUso && a.usoActual!=null ? `${fmtN(a.usoActual)} ${unidad}` : '—';
+    const ult = a.ultimoMantenimiento ? `${fmtDate(a.ultimoMantenimiento.fecha)} · ${(typeof afMantLbl==='function')?afMantLbl(a.ultimoMantenimiento.tipo):a.ultimoMantenimiento.tipo}` : '—';
+    const badge = est==='vencido'?'<span class="badge badge-red">Vencido</span>':(est==='proximo'?'<span class="badge badge-yellow">Próximo</span>':'<span class="badge badge-green">Al día</span>');
+    const prox = (a.alertas&&a.alertas.length)
+      ? a.alertas.sort((p,q)=>(p.severidad==='vencido'?0:1)-(q.severidad==='vencido'?0:1)).map(al=>`<div class="${al.severidad==='vencido'?'text-red-600 font-medium':'text-amber-600'}">${esc(_mantAlertTxt(al))}</div>`).join('')
+      : '<span class="text-slate-400">sin próximo service cargado</span>';
+    const acc = `${can('finanzas:update')?`<button class="btn btn-ghost text-xs" title="Registrar service" onclick='afMantForm(${JSON.stringify(a.id)})'>🔧 Service</button>`:''}
+      ${can('finanzas:update')?`<button class="btn btn-ghost text-xs" title="Actualizar horas/km" onclick='afUpdKm(${JSON.stringify(a.id)})'>🕐 ${unidad}</button>`:''}
+      <button class="btn btn-ghost text-xs" title="Ver historial completo" onclick='state._mantCont=false; afVer(${JSON.stringify(a.id)})'>📋 Historial</button>`;
     return `<tr>
-      <td><select class="input input-sm" onchange="mtTareaUpd(${i},'maq',this.value)">${maqs.map(m=>`<option value="${esc(m.nombre)}" ${m.nombre===t.maq?'selected':''}>${esc(m.nombre)}</option>`).join('')}</select></td>
-      <td><input class="input input-sm w-full" value="${esc(t.tarea||'')}" oninput="mtTareaUpd(${i},'tarea',this.value)" placeholder="Tarea"></td>
-      <td><input class="input input-sm w-20 text-right" value="${esc(t.cada||'')}" oninput="mtTareaUpd(${i},'cada',this.value)" placeholder="hs"></td>
-      <td><input class="input input-sm w-24 text-right" value="${esc(t.ultimo||'')}" oninput="mtTareaUpd(${i},'ultimo',this.value)" placeholder="hs"></td>
-      <td class="text-right">${_ghN(c.proximo,0)}</td>
-      <td class="text-right ${c.estado==='vencido'?'text-red-600 font-semibold':(c.estado==='proximo'?'text-amber-600':'')}">${c.faltan<=0?('vencida '+_ghN(-c.faltan,0)+' hs'):('faltan '+_ghN(c.faltan,0)+' hs')}</td>
+      <td>🚜 <b>${esc(a.nombre)}</b>${(a.marca||a.modelo)?`<div class="text-[10px] text-slate-500">${esc([a.marca,a.modelo,a.anio].filter(Boolean).join(' '))}</div>`:''}</td>
+      <td class="text-right whitespace-nowrap">${horas}</td>
+      <td class="text-xs">${ult}</td>
+      <td class="text-xs">${prox}</td>
       <td>${badge}</td>
-      <td><input class="input input-sm w-24 text-right" value="${esc(t.costo||'')}" oninput="mtTareaUpd(${i},'costo',this.value)" placeholder="$"></td>
-      <td class="text-center"><button class="text-red-500 text-xs" onclick="mtTareaDel(${i})">✕</button></td></tr>`;
+      <td class="text-right whitespace-nowrap">${acc}</td></tr>`;
   }).join('');
-  return `<div class="space-y-4">
-    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Poné el <b>horímetro de hoy</b> de cada máquina y, por cada service, <b>cada cuántas horas</b> se hace y en <b>qué hora fue el último</b>. El sistema calcula cuánto falta y marca en rojo lo vencido.</div>
-    <details class="border rounded" open><summary class="px-3 py-2 bg-slate-50 text-sm font-medium cursor-pointer">🚜 Máquinas (horímetro de hoy)</summary>
-      <div class="p-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs"><th>Máquina</th><th>Horas hoy</th><th></th></tr></thead><tbody>${maqRows}</tbody></table>
-      <button class="btn btn-secondary btn-sm mt-2" onclick="mtMaqAdd()">＋ Máquina</button></div></details>
+  return `<div class="space-y-3">
+    <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Estas son tus máquinas reales de <b>Activos y maquinaria</b>. Actualizá las <b>horas</b> de cada una y registrá cada <b>service</b> (con "próximo a los X horas"): el sistema te avisa cuánto falta y marca en rojo lo vencido. Lo que cargues acá queda también en Activos y en el tablero de alertas.</div>
+    ${fleet.length? `<div class="text-sm font-medium ${nVenc?'text-red-700':(nProx?'text-amber-700':'text-slate-500')}">${nVenc?`🔴 ${nVenc} vencido${nVenc===1?'':'s'}`:''}${nVenc&&nProx?' · ':''}${nProx?`🟡 ${nProx} próximo${nProx===1?'':'s'}`:''}${!nVenc&&!nProx?'✅ Todo al día':''}</div>`:''}
     <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b">
-      <th>Máquina</th><th>Tarea</th><th>Cada (hs)</th><th>Último (hs)</th><th class="text-right">Próximo</th><th class="text-right">Falta</th><th>Estado</th><th>Costo est.</th><th></th></tr></thead>
-      <tbody>${trs || `<tr><td colspan="9" class="text-center text-slate-400 py-4">Sin tareas. Tocá “＋ Tarea”.</td></tr>`}</tbody></table></div>
+      <th>Máquina</th><th class="text-right">Horas / km</th><th>Último service</th><th>Próximo</th><th>Estado</th><th></th></tr></thead>
+      <tbody>${trs || `<tr><td colspan="6" class="text-center text-slate-400 py-6">No tenés máquinas cargadas en Activos y maquinaria.${can('finanzas:create')?' Tocá "＋ Máquina" para cargar la primera.':''}</td></tr>`}</tbody></table></div>
   </div>`;
 }
-function mtRerender(){ const b=document.getElementById('modal-body'); if(b) b.innerHTML=_mtBody(); }
-function mtTareaUpd(i,f,v){ state._mt.tareas[i][f]=v; _mtSave(); if(f!=='tarea'&&f!=='costo') mtRerender(); }
-function mtTareaDel(i){ state._mt.tareas.splice(i,1); _mtSave(); mtRerender(); }
-function mtAdd(){ state._mt.tareas.push({ maq:(state._mt.maqs[0]||{}).nombre||'', tarea:'', cada:250, ultimo:0, costo:0 }); _mtSave(); mtRerender(); }
-function mtMaqUpd(i,f,v){ state._mt.maqs[i][f]=v; _mtSave(); mtRerender(); }
-function mtMaqDel(i){ if(state._mt.maqs.length<=1) return; state._mt.maqs.splice(i,1); _mtSave(); mtRerender(); }
-function mtMaqAdd(){ state._mt.maqs.push({ nombre:'Máquina', horimetro:0 }); _mtSave(); mtRerender(); }
 function planMantenimientoPDF(){
   const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
   const doc=new jsPDFCtor({orientation:'landscape',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=40;
   doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Plan de mantenimiento por máquina', pageW/2, y, {align:'center'}); y+=14;
   const hoy=new Date().toLocaleDateString('es-AR');
-  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · al '+hoy, pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
-  const idx=(state._mt.tareas||[]).map((t,i)=>({t,c:_mtCalc(t)}));
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · Activos y maquinaria · al '+hoy, pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
+  const fleet=_mantFleet();
   const ord={vencido:0,proximo:1,aldia:2};
-  idx.sort((a,b)=> (ord[a.c.estado]-ord[b.c.estado]) || (a.c.faltan-b.c.faltan));
-  const body=idx.map(({t,c})=>[ t.maq||'', t.tarea||'', _ghN(c.cada,0), _ghN(_ghNum(t.ultimo),0), _ghN(c.proximo,0), (c.faltan<=0?'VENCIDA '+_ghN(-c.faltan,0):'faltan '+_ghN(c.faltan,0)), (c.estado==='vencido'?'Vencido':(c.estado==='proximo'?'Próximo':'Al día')), (_ghNum(t.costo)?'$ '+_ghN(_ghNum(t.costo),0):'') ]);
-  doc.autoTable({ startY:y+10, head:[['Máquina','Tarea','Cada (hs)','Último','Próximo','Falta','Estado','Costo est.']], body,
-    styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},7:{halign:'right'}}, margin:{left:24,right:24},
-    didParseCell:function(d){ if(d.section==='body'){ const row=idx[d.row.index]; if(row&&(d.column.index===5||d.column.index===6)){ if(row.c.estado==='vencido'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } else if(row.c.estado==='proximo'){ d.cell.styles.textColor=[180,120,0]; } } } } });
+  const rows=fleet.map(a=>({a,est:_mantEstado(a)})).sort((x,y2)=> (ord[x.est]-ord[y2.est]) || String(x.a.nombre).localeCompare(String(y2.a.nombre)));
+  const body=rows.map(({a,est})=>{
+    const unidad=(typeof afUnidad==='function')?afUnidad(a):(a.unidadUso||'hs');
+    const horas = a.controlaUso && a.usoActual!=null ? fmtN(a.usoActual)+' '+unidad : '-';
+    const ult = a.ultimoMantenimiento ? fmtDate(a.ultimoMantenimiento.fecha) : '-';
+    const prox = (a.alertas&&a.alertas.length) ? a.alertas.map(al=>_mantAlertTxt(al)).join(' / ') : '-';
+    return [ a.nombre||'', horas, ult, prox, (est==='vencido'?'Vencido':(est==='proximo'?'Próximo':'Al día')) ];
+  });
+  doc.autoTable({ startY:y+10, head:[['Máquina','Horas / km','Último service','Próximo service','Estado']], body,
+    styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{1:{halign:'right'}}, margin:{left:24,right:24},
+    didParseCell:function(d){ if(d.section==='body'){ const row=rows[d.row.index]; if(row&&(d.column.index===3||d.column.index===4)){ if(row.est==='vencido'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } else if(row.est==='proximo'){ d.cell.styles.textColor=[180,120,0]; } } } } });
   doc.save('Plan-mantenimiento.pdf');
 }
 
@@ -34138,25 +34267,43 @@ function _coKey(){ return 'cc_contrato_'+(state.companyId||'x'); }
 function _coLoad(){ try{ const raw=localStorage.getItem(_coKey()); if(raw) return JSON.parse(raw); }catch{} return {}; }
 function _coSave(){ try{ localStorage.setItem(_coKey(), JSON.stringify(state._co||{})); }catch{} }
 function _coField(id,label,ph,val,w){ return `<label class="block"><span class="text-[11px] text-slate-500">${label}</span><input id="co-${id}" class="input input-sm w-full" placeholder="${esc(ph||'')}" value="${esc(val||'')}"></label>`; }
-function contratoLabores(){
+function _coCliNom(c){ return c? (c.razonSocial||c.nombreFantasia||c.nombre||'—') : '—'; }
+function _coCliDom(c){ return c? [c.direccion,c.localidad,c.provincia].filter(Boolean).join(', ') : ''; }
+async function contratoLabores(){
   state._co=_coLoad();
   const d=state._co;
+  // Prefill del contratista con el nombre de la empresa activa, si no hay nada guardado.
+  if(!d.contratista){ const co=(state.user&&state.user.companies||[]).find(c=>c.id===state.companyId); if(co&&co.name) d.contratista=co.name; }
+  // Cargar clientes, catalogo de labores y facturas (para los mensajes de cobro).
+  const data={ clientes:[], laboresCat:[], facturas:[] };
+  try{ data.clientes=(await api('/api/clientes')).data||[]; }catch{}
+  try{ if(!state.cache.laboresCat){ const cats=(await api('/api/catalogos')).data||[]; state.cache.catalogos=cats; state.cache.laboresCat=cats.filter(c=>c.tipo==='Labor'); } data.laboresCat=state.cache.laboresCat||[]; }catch{}
+  try{ data.facturas=(await api('/api/facturas')).data||[]; }catch{}
+  state._coData=data;
   const f=(id,label,ph)=>_coField(id,label,ph,d[id]);
+  const cliOpts=(data.clientes||[]).slice().sort((a,b)=>String(_coCliNom(a)).localeCompare(String(_coCliNom(b)))).map(c=>`<option value="${esc(c.id)}" ${d._cliId===c.id?'selected':''}>${esc(_coCliNom(c))}</option>`).join('');
+  const laborOpts=(data.laboresCat||[]).map(x=>`<option value="${esc(x.nombre)}" data-precio="${x.precioReferencia||''}">${esc(x.nombre)}</option>`).join('');
   openModal({ title:'📝 Contrato de labores + mensajes de cobro', size:'max-w-4xl', body:`
     <div class="space-y-4">
-      <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Completá los datos y generá el <b>contrato en PDF</b> (modelo orientativo, adaptalo con tu contador/abogado) y los <b>mensajes listos para WhatsApp</b>. Lo dejás por escrito antes de subir la máquina al carretón.</div>
+      <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Elegí el <b>cliente</b> de tu base y el sistema completa su nombre, CUIT y domicilio; la <b>labor</b> sale del catálogo y la <b>tarifa</b> la podés traer de la Calculadora. Después generás el <b>contrato en PDF</b> (modelo orientativo) y los <b>mensajes de WhatsApp</b> (los de cobro toman la factura real). El contratista viene de tu empresa.</div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         ${f('contratista','Contratista (vos)','Nombre / razón social')}
         ${f('contCuit','CUIT contratista','')}
         ${f('contDom','Domicilio contratista','')}
-        ${f('cliente','Productor / cliente','Nombre')}
+        <label class="block md:col-span-2"><span class="text-[11px] text-slate-500">Productor / cliente (de tu base)</span>
+          <select id="co-cli-sel" class="input input-sm w-full" onchange="coClientePick()"><option value="">— elegir cliente —</option>${cliOpts}</select></label>
+        ${f('cliente','Nombre del cliente','Nombre')}
         ${f('cliCuit','CUIT cliente','')}
         ${f('cliDom','Domicilio cliente','')}
         ${f('campo','Establecimiento / campo','Nombre del campo')}
         ${f('partido','Partido / localidad','')}
-        ${f('labor','Labor','cosecha / siembra / pulverización / picado / rollos')}
+        <label class="block"><span class="text-[11px] text-slate-500">Labor</span>
+          <input id="co-labor" class="input input-sm w-full" list="co-labor-cat" placeholder="cosecha / siembra / pulverización / picado / rollos" value="${esc(d.labor||'')}">
+          <datalist id="co-labor-cat">${laborOpts}</datalist></label>
         ${f('ha','Hectáreas (o rollos)','ha aprox.')}
-        ${f('tarifa','Tarifa por ha (o rollo)','$')}
+        <label class="block"><span class="text-[11px] text-slate-500">Tarifa por ha (o rollo)</span>
+          <div class="flex gap-1"><input id="co-tarifa" class="input input-sm w-full" placeholder="$" value="${esc(d.tarifa||'')}">
+          <button type="button" class="btn btn-secondary btn-sm whitespace-nowrap" title="Traer de la Calculadora de tarifa" onclick="coTarifaDeCalc()">🧮</button></div></label>
         ${f('porc','% a cosecha (opcional)','% de lo trillado')}
         ${f('piso','Piso $/ha (a %)','$')}
         ${f('pagoLote','% al terminar cada lote','ej. 50')}
@@ -34174,7 +34321,32 @@ function contratoLabores(){
     </div>`,
     footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
 }
-function _coRead(){ const d={}; ['contratista','contCuit','contDom','cliente','cliCuit','cliDom','campo','partido','labor','ha','tarifa','porc','piso','pagoLote','pagoSaldoDias','interesMora','traslado','espera','pizarra','localidad'].forEach(id=>{ const el=document.getElementById('co-'+id); if(el) d[id]=el.value.trim(); }); state._co=d; _coSave(); return d; }
+function coClientePick(){
+  const sel=document.getElementById('co-cli-sel'); if(!sel) return;
+  const c=((state._coData&&state._coData.clientes)||[]).find(x=>x.id===sel.value);
+  state._co=state._co||{}; state._co._cliId=sel.value||null;
+  if(c){ const set=(id,v)=>{ const e=document.getElementById('co-'+id); if(e) e.value=v||''; };
+    set('cliente', _coCliNom(c)); set('cliCuit', c.cuit||''); set('cliDom', _coCliDom(c));
+  }
+}
+function coTarifaDeCalc(){
+  const labor=(document.getElementById('co-labor')?.value||'').toLowerCase();
+  let key=null;
+  if(/cosech|trill/.test(labor)) key='cosecha';
+  else if(/siembr|sembr/.test(labor)) key='siembra';
+  else if(/pulver|fumig|aplicac/.test(labor)) key='pulverizacion';
+  else if(/picad/.test(labor)) key='picado';
+  else if(/rollo|enfard|fardo/.test(labor)) key='rollos';
+  if(!key) return toast('Escribí la labor (cosecha, siembra, pulverización, picado o rollos) para traer la tarifa','warn');
+  try{
+    const cc=_ccLoad(); const r=_ccCompute(cc.g, cc.m[key]);
+    const t=Math.round(r.tarifa); const costo=Math.round(r.costoU);
+    const et=document.getElementById('co-tarifa'); if(et) et.value=t;
+    const ep=document.getElementById('co-piso'); if(ep && !ep.value) ep.value=costo;
+    toast('Tarifa traída de la Calculadora: $'+fmtN(t,0)+'/'+(cc.m[key].unidad||'ha')+' (costo $'+fmtN(costo,0)+')','success');
+  }catch(e){ toast('Abrí primero la Calculadora de tarifa y revisá los valores','warn'); }
+}
+function _coRead(){ const d=Object.assign({}, state._co||{}); ['contratista','contCuit','contDom','cliente','cliCuit','cliDom','campo','partido','labor','ha','tarifa','porc','piso','pagoLote','pagoSaldoDias','interesMora','traslado','espera','pizarra','localidad'].forEach(id=>{ const el=document.getElementById('co-'+id); if(el) d[id]=el.value.trim(); }); state._co=d; _coSave(); return d; }
 function _coV(v,def){ v=(v==null?'':String(v)).trim(); return v||def||'_______'; }
 function contratoPDF(){
   const d=_coRead();
@@ -34212,26 +34384,45 @@ function contratoPDF(){
   doc.splitTextToSize('Modelo orientativo para adaptar a tu caso. No reemplaza el consejo de tu abogado o tu contador, sobre todo en IVA, sellos y la ley de agroquímicos de tu provincia.',maxW).forEach(ln=>{ doc.text(ln,ML,y); y+=11; });
   doc.save('Contrato-labores.pdf');
 }
+function _coFacNro(f){ return `${f.tipo||''} ${String(f.puntoVenta||0).padStart(4,'0')}-${String(f.numero||0).padStart(8,'0')}`.trim(); }
+function _coFacsCliente(){
+  const d=state._co||{}; const facs=(state._coData&&state._coData.facturas)||[];
+  if(!d._cliId) return [];
+  return facs.filter(f=>f.clienteId===d._cliId && !f.pagada).sort((a,b)=> new Date(b.fecha)-new Date(a.fecha));
+}
 function coMensajes(){
   const d=_coRead();
   const money=(v)=>{ const n=_ghNum(v); return n?('$'+fmtN(n,0)):'$____'; };
   const n=(x)=>_coV(x,'____');
+  // Factura real elegida (para los mensajes de cobro).
+  const facs=_coFacsCliente();
+  const fac = facs.find(f=>f.id===(d._facId))||null;
+  const facNro = fac? _coFacNro(fac) : '____';
+  const facTot = fac? ('$'+fmtN(Number(fac.total)||0,0)) : '$____';
+  const facFec = fac? fmtDate(fac.fecha) : '___';
+  const facDias = fac? Math.max(0, Math.round((Date.now()-new Date(fac.fecha).getTime())/86400000)) : '___';
   const msgs=[
     ['Pasar la tarifa antes de la campaña', `Hola ${n(d.cliente)}, ¿cómo andás? Te paso los precios para esta campaña:\n• ${n(d.labor)}: ${money(d.tarifa)} por ha + IVA\n• Traslado: ${money(d.traslado)} por km\nLos saqué con los costos de este año (gasoil, sueldos y repuestos), no a ojo. Si el gasoil sube más de 5 %, se ajusta como dice la lista de FACMA. ¿Te reservo las fechas?`],
     ['Cuando te piden que bajes el precio', `${n(d.cliente)}, te entiendo. Hice la cuenta máquina por máquina: por debajo de ${money(d.piso)} la ha trabajo a pérdida, porque ahí no cubro la amortización ni los repuestos. Lo que sí puedo hacer: si me pagás contado o me juntás más hectáreas, te lo mejoro un poco.`],
-    ['Mandar la orden de trabajo terminada', `Listo ${n(d.cliente)}: terminamos el lote. Fueron ___ ha. Te mando la orden de trabajo con las hectáreas y la foto del monitor. El total es $____ + IVA. ¿Me pasás los datos para facturar?`],
-    ['Recordar un pago (amable)', `Hola ${n(d.cliente)}, ¿todo bien? Te escribo por la factura N° ____ ($____), que venció el ___. ¿Me confirmás cuándo la transferís así lo agendo? ¡Gracias!`],
-    ['Recordar un pago (firme)', `${n(d.cliente)}, sigo sin el pago de la factura N° ____ ($____), vencida hace ___ días. Como dice el acuerdo, desde el vencimiento corre un interés del ${_coV(d.interesMora,'__')} % mensual. Necesito que lo regularicemos esta semana para seguir con los lotes que quedan.`],
+    ['Mandar la orden de trabajo terminada', `Listo ${n(d.cliente)}: terminamos el lote. Fueron ___ ha. Te mando la orden de trabajo con las hectáreas y la foto del monitor. El total es ${fac?facTot:'$____'} + IVA. ¿Me pasás los datos para facturar?`],
+    ['Recordar un pago (amable)', `Hola ${n(d.cliente)}, ¿todo bien? Te escribo por la factura N° ${facNro} (${facTot}), que venció el ${facFec}. ¿Me confirmás cuándo la transferís así lo agendo? ¡Gracias!`],
+    ['Recordar un pago (firme)', `${n(d.cliente)}, sigo sin el pago de la factura N° ${facNro} (${facTot}), vencida hace ${facDias} días. Como dice el acuerdo, desde el vencimiento corre un interés del ${_coV(d.interesMora,'__')} % mensual. Necesito que lo regularicemos esta semana para seguir con los lotes que quedan.`],
     ['Antes de empezar con alguien que paga a cosecha', `${n(d.cliente)}, para trabajar a cosecha te propongo: el ___ % al terminar la siembra y el resto a cosecha, con un recargo por el plazo, o cobro en granos al precio de la pizarra de ${_coV(d.pizarra)} del día. Así los dos sabemos desde hoy cuánto es.`],
   ];
   window._coMsgs=msgs;
-  const body=`<div class="space-y-3">${msgs.map((m,i)=>`<div class="border rounded p-2">
+  const facPicker = d._cliId ? `<div class="border border-amber-200 bg-amber-50 rounded p-2">
+      <div class="text-[12px] text-amber-900 mb-1">Para los mensajes de cobro, elegí una <b>factura impaga</b> de ${esc(d.cliente||'este cliente')} y se completa sola:</div>
+      ${facs.length? `<select class="input input-sm w-full" onchange="coFacPick(this.value)"><option value="">— elegir factura —</option>${facs.map(f=>`<option value="${esc(f.id)}" ${f.id===d._facId?'selected':''}>${esc(_coFacNro(f))} · ${fmtDate(f.fecha)} · $${fmtN(Number(f.total)||0,0)}</option>`).join('')}</select>`
+        : `<div class="text-[12px] text-slate-500">No hay facturas impagas de este cliente en el sistema (o se cobraron todas).</div>`}
+    </div>` : `<div class="text-[12px] text-slate-500 border rounded p-2">Elegí un cliente en el contrato para que los mensajes de cobro traigan su factura real.</div>`;
+  const body=`<div class="space-y-3">${facPicker}${msgs.map((m,i)=>`<div class="border rounded p-2">
     <div class="flex items-center justify-between gap-2 mb-1"><div class="text-sm font-medium text-slate-700">${esc(m[0])}</div>
       <button class="btn btn-secondary btn-sm" onclick="coCopy(${i})">📋 Copiar</button></div>
     <textarea id="co-msg-${i}" class="input w-full text-sm" rows="4" style="white-space:pre-wrap">${esc(m[1])}</textarea></div>`).join('')}
-    <div class="text-[11px] text-slate-500">Cambiá lo que quede con guiones por tus datos. Los números (tarifa, mínimo) salen de la Calculadora de tarifa.</div></div>`;
+    <div class="text-[11px] text-slate-500">Cambiá lo que quede con guiones por tus datos. La tarifa y el mínimo salen de la Calculadora; el N° de factura, el total y la fecha salen de la factura elegida arriba.</div></div>`;
   openModal({ title:'💬 Mensajes listos para WhatsApp', size:'max-w-2xl', body, footer:`<button class="btn btn-secondary" onclick="contratoLabores()">← Volver</button><button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
 }
+function coFacPick(id){ state._co=state._co||{}; state._co._facId=id||null; coMensajes(); }
 function coCopy(i){ const el=document.getElementById('co-msg-'+i); if(!el) return; el.select(); try{ navigator.clipboard.writeText(el.value); }catch{ document.execCommand('copy'); } toast('Mensaje copiado','success'); }
 
 pages.serviciosTerceros = async function() {
@@ -42153,6 +42344,7 @@ const afUnidad = (a)=> a.unidadUso==='horas'?'h':'km';
 
 pages.activosFijos = async function(){
   setHeader('Activos y maquinaria', 'Bienes de uso (valor patrimonial) + control de mantenimiento y alertas de service');
+  state._mantCont=false;
   if(!can('finanzas:read')){ $('#page-body').innerHTML = stubPage('activosFijos','Activos y maquinaria'); return; }
   $('#page-body').innerHTML = `<div class="text-slate-500 text-sm">Cargando…</div>`;
   let activos=[];
@@ -42468,12 +42660,12 @@ async function afMantSave(activoId, mid){
     if(mid) await api(`/api/activos-fijos/${activoId}/mantenimientos/${mid}`,{method:'PUT',body:JSON.stringify(data)});
     else await api(`/api/activos-fijos/${activoId}/mantenimientos`,{method:'POST',body:JSON.stringify(data)});
     closeModal2(); toast('Mantenimiento guardado','success');
-    await pages.activosFijos(); afVer(activoId);
+    if(state._mantCont){ await mantContShow(); } else { await pages.activosFijos(); afVer(activoId); }
   }catch(e){ toast(e.message,'error'); }
 }
 async function afMantDel(activoId, mid){
   if(!confirm('¿Borrar este registro de mantenimiento?')) return;
-  try{ await api(`/api/activos-fijos/${activoId}/mantenimientos/${mid}`,{method:'DELETE'}); toast('Borrado','success'); await pages.activosFijos(); afVer(activoId); }catch(e){ toast(e.message,'error'); }
+  try{ await api(`/api/activos-fijos/${activoId}/mantenimientos/${mid}`,{method:'DELETE'}); toast('Borrado','success'); if(state._mantCont){ await mantContShow(); } else { await pages.activosFijos(); afVer(activoId); } }catch(e){ toast(e.message,'error'); }
 }
 async function afUpdKm(activoId){
   const a=(state._afList||[]).find(x=>x.id===activoId)||{};
@@ -42484,7 +42676,7 @@ async function afUpdKm(activoId){
 }
 async function afUpdKmSave(activoId){
   const x=$('#afk-uso')?.value; if(x==='') return toast('Poné la lectura','warn');
-  try{ await api('/api/activos-fijos/'+activoId,{method:'PUT',body:JSON.stringify({usoActual:Number(x)})}); closeModal2(); toast('Lectura actualizada','success'); await pages.activosFijos(); afVer(activoId); }catch(e){ toast(e.message,'error'); }
+  try{ await api('/api/activos-fijos/'+activoId,{method:'PUT',body:JSON.stringify({usoActual:Number(x)})}); closeModal2(); toast('Lectura actualizada','success'); if(state._mantCont){ await mantContShow(); } else { await pages.activosFijos(); afVer(activoId); } }catch(e){ toast(e.message,'error'); }
 }
 
 pages.contratosCereal = async function(){

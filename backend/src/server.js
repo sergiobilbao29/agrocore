@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.54';
+const AGROCORE_VERSION = '2.499.57';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24511,6 +24511,8 @@ const activoFijoSchema = z.object({
   controlaUso: z.boolean().optional(),
   unidadUso: z.enum(['km','horas']).nullable().optional(),
   usoActual: z.coerce.number().nullable().optional(),
+  gasoilLhaEsp: z.coerce.number().nullable().optional(),
+  gasoilHaHoraEsp: z.coerce.number().nullable().optional(),
   ubicacion: z.string().nullable().optional(),
   asegurado: z.boolean().optional(),
   aseguradora: z.string().nullable().optional(),
@@ -24763,6 +24765,95 @@ app.delete('/api/activos-fijos/:id/mantenimientos/:mid', requireCompany, require
     const existing = await prisma.mantenimientoActivo.findFirst({ where: { id: req.params.mid, activoFijoId: req.params.id, companyId: req.companyId } });
     if (!existing) return res.status(404).json({ ok: false, error: 'No encontrado' });
     await prisma.mantenimientoActivo.delete({ where: { id: existing.id } });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// ============================================================
+// REGISTRO DE GASOIL Y HORAS (Control del contratista)
+// ============================================================
+const registroGasoilSchema = z.object({
+  fecha: zFecha,
+  activoFijoId: z.string().nullable().optional(),
+  maquinaNombre: z.string().nullable().optional(),
+  clienteId: z.string().nullable().optional(),
+  clienteNombre: z.string().nullable().optional(),
+  campoId: z.string().nullable().optional(),
+  loteId: z.string().nullable().optional(),
+  lugarTexto: z.string().nullable().optional(),
+  hectareas: z.coerce.number().nullable().optional(),
+  horas: z.coerce.number().nullable().optional(),
+  litros: z.coerce.number().nullable().optional(),
+  lhaEsp: z.coerce.number().nullable().optional(),
+  hhaEsp: z.coerce.number().nullable().optional(),
+  observaciones: z.string().nullable().optional(),
+  // Integracion (no se guardan tal cual en el registro):
+  descontarStock: z.boolean().optional(),
+  productoId: z.string().nullable().optional(),
+  depositoId: z.string().nullable().optional(),
+  precioLitro: z.coerce.number().nullable().optional(),
+  usoLecturaFin: z.coerce.number().nullable().optional(), // actualiza el horimetro del activo
+});
+
+app.get('/api/gasoil-registros', requireCompany, requirePermission('produccion:read'), async (req, res, next) => {
+  try {
+    const rows = await prisma.registroGasoil.findMany({ where: { companyId: req.companyId }, orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }] });
+    res.json({ ok: true, data: rows });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/gasoil-registros', requireCompany, requirePermission('produccion:create'), async (req, res, next) => {
+  try {
+    const d = registroGasoilSchema.parse(req.body);
+    const { descontarStock, productoId, depositoId, precioLitro, usoLecturaFin, ...base } = d;
+    const litros = Number(base.litros) || 0;
+    const row = await prisma.$transaction(async (tx) => {
+      let movimientoId = null;
+      if (descontarStock && productoId && depositoId && litros > 0) {
+        const mov = await tx.movimiento.create({ data: {
+          companyId: req.companyId, productoId, fecha: new Date(base.fecha), tipo: 'egreso', motivo: 'gasoil_contratista',
+          cantidad: _round2(litros), precio: precioLitro != null ? Number(precioLitro) : null,
+          total: precioLitro != null ? _round2(litros * Number(precioLitro)) : null,
+          depositoId, referencia: 'Gasoil servicio' + (base.clienteNombre ? ' ' + base.clienteNombre : ''),
+          observaciones: 'Control de gasoil del contratista' + (base.maquinaNombre ? ' (' + base.maquinaNombre + ')' : ''),
+          userId: req.user?.id || null,
+        } });
+        movimientoId = mov.id;
+      }
+      const reg = await tx.registroGasoil.create({ data: { ...base, fecha: new Date(base.fecha), companyId: req.companyId, movimientoId } });
+      // Actualizar el horimetro del activo si mandaron la lectura final y es mayor.
+      if (usoLecturaFin != null && base.activoFijoId) {
+        const act = await tx.activoFijo.findFirst({ where: { id: base.activoFijoId, companyId: req.companyId } });
+        if (act && (act.usoActual == null || Number(usoLecturaFin) > act.usoActual)) {
+          await tx.activoFijo.update({ where: { id: act.id }, data: { usoActual: Number(usoLecturaFin) } });
+        }
+      }
+      return reg;
+    });
+    res.status(201).json({ ok: true, data: row });
+  } catch (e) { next(e); }
+});
+
+app.put('/api/gasoil-registros/:id', requireCompany, requirePermission('produccion:create'), async (req, res, next) => {
+  try {
+    const existing = await prisma.registroGasoil.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!existing) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    const d = registroGasoilSchema.partial().parse(req.body);
+    const { descontarStock, productoId, depositoId, precioLitro, usoLecturaFin, ...base } = d;
+    if (base.fecha) base.fecha = new Date(base.fecha);
+    const row = await prisma.registroGasoil.update({ where: { id: existing.id }, data: base });
+    res.json({ ok: true, data: row });
+  } catch (e) { next(e); }
+});
+
+app.delete('/api/gasoil-registros/:id', requireCompany, requirePermission('produccion:create'), async (req, res, next) => {
+  try {
+    const existing = await prisma.registroGasoil.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!existing) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    await prisma.$transaction(async (tx) => {
+      if (existing.movimientoId) { try { await tx.movimiento.delete({ where: { id: existing.movimientoId } }); } catch (_) {} }
+      await tx.registroGasoil.delete({ where: { id: existing.id } });
+    });
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
