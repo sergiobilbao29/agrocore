@@ -141,10 +141,47 @@ def build():
     E.append(callout("El contrato es un <b>modelo orientativo</b> para adaptar a tu caso. No reemplaza el consejo de tu "
                      "abogado o tu contador, sobre todo en IVA, sellos y la ley de agroquimicos de tu provincia.", BLUE_BG, BLUE_BD, BLUE_TX))
 
+    # 5. Presupuesto / cotizacion
+    E.append(Paragraph("5. Presupuesto / cotizacion rapida", st_h2))
+    E.append(Paragraph("Para mandarle el presupuesto a un cliente en un minuto, por PDF o WhatsApp.", st_intro))
+    E.append(Paragraph("Como se usa", st_h3))
+    E.append(steps([
+        "Abri <b>Presupuesto</b> y elegi el <b>cliente</b> de tu base.",
+        "Carga cada <b>labor</b> (se sugiere del catalogo con su tarifa) y las <b>hectareas</b> o rollos. Podes sumar un <b>traslado</b> aparte.",
+        "Abajo ves el <b>neto, el IVA y el total</b> calculados solos.",
+        "Toca <b>PDF</b> para el presupuesto con tus datos y los del cliente, o <b>WhatsApp</b> para copiar el mensaje y pegarlo.",
+    ]))
+    E.append(callout("Las tarifas salen del catalogo de labores. Cargalas una vez (o traelas de la Calculadora con "
+                     "\"Usar de precio de referencia\") y despues cada presupuesto sale solo.", BLUE_BG, BLUE_BD, BLUE_TX))
+
+    # 6. Traslado y flete
+    E.append(Paragraph("6. Traslado y flete de la maquina", st_h2))
+    E.append(Paragraph("Para cobrar bien el traslado y saber si conviene mover la maquina vos o contratar un fletero.", st_intro))
+    E.append(Paragraph("Como se usa", st_h3))
+    E.append(steps([
+        "Abri <b>Traslado y flete</b> y carga el viaje: km de ida (cargado) y de vuelta (vacio) y los dias que lleva.",
+        "Carga el camion y el carreton (consumo, valor, km de vida, cubiertas/service), el chofer (jornal + cargas), la escolta, los permisos, peajes y viaticos.",
+        "El sistema te da el <b>costo del traslado</b>, la <b>tarifa a cobrar</b> por viaje y por km (con tu margen), y lo compara con lo que te cobraria un <b>fletero</b>.",
+        "Toca <b>PDF</b> para el detalle. Los valores de referencia los cambias por los tuyos.",
+    ]))
+
+    # 7. Recambio de maquina
+    E.append(Paragraph("7. Recambio de maquina: la cambio, la arreglo o la vendo", st_h2))
+    E.append(Paragraph("Para decidir con numeros antes de firmar una cosechadora o un tractor.", st_intro))
+    E.append(Paragraph("Como se usa", st_h3))
+    E.append(steps([
+        "Abri <b>Recambio de maquina</b>. Arriba carga tus datos generales (dolar, gasoil, hectareas por anio).",
+        "En las cuatro columnas carga cada opcion: <b>la arreglo y sigo</b>, <b>compro nueva</b>, <b>compro usada</b> y <b>la vendo y contrato a otro</b> (precio, lo que te dan por la tuya, financiacion, taller, residual...). Los valores van en dolares.",
+        "El sistema calcula el <b>costo por hectarea a 5 anios</b> de cada opcion y te marca <b>cual conviene</b>.",
+        "Destilda \"comparar\" en la opcion que no te interese. Toca <b>PDF</b> para llevarlo.",
+    ]))
+    E.append(callout("Son valores de referencia y un modelo para orientarte. La decision final conviene charlarla con tu "
+                     "contador, sobre todo por la financiacion y los impuestos.", BLUE_BG, BLUE_BD, BLUE_TX))
+
     E.append(Spacer(1, 6))
-    E.append(callout("<b>Las cuatro juntas:</b> saca la tarifa con la Calculadora, dejala por escrito con el Contrato, "
-                     "controla el gasoil mientras trabajas y no te olvides los services con el Mantenimiento. "
-                     "Todo desde Servicios a terceros.", GREEN_BG, GREEN_BD, GREEN_TX))
+    E.append(callout("<b>Todo junto:</b> saca la tarifa con la Calculadora, armas el presupuesto y lo mandas por WhatsApp, "
+                     "lo dejas por escrito con el Contrato, controlas el gasoil y los services, cobras bien el traslado y "
+                     "decidis el recambio de la maquina con numeros. Todo desde Servicios a terceros.", GREEN_BG, GREEN_BD, GREEN_TX))
 
     doc.build(E)
     print("OK ->", OUT)
