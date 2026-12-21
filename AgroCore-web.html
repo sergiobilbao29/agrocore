@@ -2939,6 +2939,7 @@ pages.ayuda = async function() {
       { f:'Instructivo-Ordenes-de-Trabajo.pdf', t:'Órdenes de trabajo', d:'Indicarle al contratista qué labor hacer y qué insumos usar, entregarla (imprimir/WhatsApp) y después facturar el servicio.' },
       { f:'Instructivo-Presupuesto-de-Campana.pdf', t:'Presupuesto de campaña', d:'Armar el presupuesto a futuro (el sistema lo propone con las campañas anteriores) y controlar lo presupuestado contra lo realmente gastado durante la campaña.' },
       { f:'Instructivo-Empaque-Horticolas-Cebolla.pdf', t:'Empaque / clasificación de hortícolas (cebolla)', d:'Registrar el empaque, la clasificación por calibre y el rendimiento del galpón.' },
+      { f:'Instructivo-Herramientas-Contratista.pdf', t:'🚜 Herramientas para contratistas rurales', d:'Las 4 herramientas de Servicios a terceros: Calculadora de tarifa (cuánto cobrar la ha/rollo sin trabajar a pérdida), Control de gasoil y horas (litros/ha y ha/hora vs lo esperado, con alertas), Plan de mantenimiento por máquina (horímetro + services con aviso de vencido) y Contrato de labores + mensajes de cobro (contrato PDF de 13 cláusulas y 6 mensajes listos para WhatsApp).' },
     ]},
     { grupo:'Cereal', items:[
       { f:'Instructivo-Sociedades-UTE.pdf', t:'Sociedades / UTE (negocio en participación)', d:'Armar una sociedad de campaña entre empresas y socios: asignar campos, consolidar cosecha/costos y liquidar la participación de cada socio.' },
@@ -3187,6 +3188,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
+      titulo:'🚜 v2.499.54 — Servicios a terceros: 3 herramientas más para contratistas',
+      desc:'Sumamos tres herramientas en <b>Producción → Servicios a terceros</b>, al lado de la Calculadora: <b>⛽ Gasoil y horas</b> (cargás litros, hectáreas y horas de cada trabajo y te dice el <b>gasto litros/ha</b> y el <b>rendimiento ha/hora</b>, y marca en rojo si una máquina gasta de más o rinde de menos); <b>🔧 Mantenimiento</b> (horímetro de cada máquina + los services con <b>cada cuántas horas</b> y el último, y te avisa cuánto falta y lo <b>vencido</b>); y <b>📝 Contrato y mensajes</b> (genera el <b>contrato de labores en PDF</b> con tus datos y <b>6 mensajes listos para WhatsApp</b> para pasar tarifa, mandar la orden y recordar cobros). Todo con PDF y guardado en tu dispositivo. Hay un <b>instructivo nuevo</b> en Ayuda: “Herramientas para contratistas rurales”.' },
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'21/12/2026',
+      titulo:'🧮 v2.499.53 — Servicios a terceros: Calculadora de tarifa del contratista',
+      desc:'En <b>Producción → Servicios a terceros</b> sumamos la <b>Calculadora de tarifa</b>: te dice el <b>costo real</b> de cada hectárea (o rollo) de cosecha, siembra, pulverización, picado y rollos, la <b>tarifa que tenés que cobrar</b> con tu margen, la <b>ganancia</b> y el <b>punto de equilibrio</b> por máquina. Cargás tus números (equipo, hectáreas por año, gasoil, sueldos…) sobre valores de referencia <b>FACMA/UATRE</b> ya puestos y editables; se guarda en tu dispositivo y lo podés exportar a <b>PDF</b>. Ideal para cotizar antes de cargar el servicio.' },
     { tag:'Correción', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'21/12/2026',
       titulo:'🐛 v2.499.52 — Arreglos: ticket duplicado y campo de sociedad que figuraba vacío',
       desc:'(1) <b>Carga de ticket:</b> si se tocaba <b>Guardar</b> dos veces (doble click o doble toque, común en tablet o con la red lenta) se cargaba el <b>ticket duplicado</b>. Ahora el botón se <b>bloquea</b> mientras guarda, así no se repite. (2) <b>Sociedades/UTE:</b> cuando agregabas un campo por un <b>lote puntual</b> y cargabas labores/insumos, quedaban en la campaña de <b>otro lote</b> y el tablero mostraba el campo como <b>vacío</b> (aunque en el detalle estaba todo). Ahora la carga y el detalle usan el <b>mismo lote</b> del aporte, así coinciden con el tablero.' },
@@ -33809,6 +33816,424 @@ async function laborSave() {
 // SERVICIOS A TERCEROS (v2.12.0): labores que un empleado hace a un cliente,
 // se facturan y le generan % de ganancia al empleado (sobre la labor, no los insumos).
 // ============================================================
+// ============================================================
+// CALCULADORA DE TARIFA DEL CONTRATISTA (v2.499.53)
+// Costo real por ha/rollo, tarifa a cobrar con margen, ganancia y punto de
+// equilibrio por maquina. Valores de referencia FACMA/UATRE dic-2026, editables.
+// 100% frontend; guarda los numeros del contratista en localStorage por empresa.
+// ============================================================
+const CC_DEF = {
+  g: { dolar:1550, tasaPlata:0.08, gasoil:2439, lubricantes:0.10, cargas:0.45, iibb:0.03, margen:0.20 },
+  m: {
+    cosecha:      { label:'Cosecha',       unidad:'ha',    valor:330000, anios:10, residual:0.30, repuestos:0.05, seguro:0.015, unidadesAnio:2200,  gasoilUnit:10.6, insumosUnit:0,    sueldoMes:4889967, meses:6 },
+    siembra:      { label:'Siembra',       unidad:'ha',    valor:180000, anios:10, residual:0.30, repuestos:0.04, seguro:0.015, unidadesAnio:2500,  gasoilUnit:6,    insumosUnit:0,    sueldoMes:2890011, meses:5 },
+    pulverizacion:{ label:'Pulverización', unidad:'ha',    valor:205000, anios:8,  residual:0.30, repuestos:0.04, seguro:0.015, unidadesAnio:15000, gasoilUnit:1,    insumosUnit:0,    sueldoMes:4889967, meses:10 },
+    picado:       { label:'Picado',        unidad:'ha',    valor:350000, anios:10, residual:0.30, repuestos:0.06, seguro:0.015, unidadesAnio:1200,  gasoilUnit:30,   insumosUnit:0,    sueldoMes:6889923, meses:4 },
+    rollos:       { label:'Rollos',        unidad:'rollo', valor:90000,  anios:10, residual:0.30, repuestos:0.05, seguro:0.015, unidadesAnio:5000,  gasoilUnit:1.2,  insumosUnit:3000, sueldoMes:2890011, meses:5 },
+  },
+  sel: 'cosecha',
+};
+function _ccKey(){ return 'cc_contratista_'+(state.companyId||'x'); }
+function _ccLoad(){ try{ const raw=localStorage.getItem(_ccKey()); if(raw){ const s=JSON.parse(raw); return { g:{...CC_DEF.g,...(s.g||{})}, m:Object.fromEntries(Object.keys(CC_DEF.m).map(k=>[k,{...CC_DEF.m[k],...((s.m||{})[k]||{})}])), sel:s.sel||'cosecha' }; } }catch{} return JSON.parse(JSON.stringify(CC_DEF)); }
+function _ccSave(){ try{ localStorage.setItem(_ccKey(), JSON.stringify(state._cc)); }catch{} }
+function _ccCompute(g, m){
+  const d=Number(g.dolar)||1;
+  const amortUSD = (Number(m.valor)||0)*(1-(Number(m.residual)||0))/((Number(m.anios)||1));
+  const interesUSD = (Number(m.valor)||0)*(1+(Number(m.residual)||0))/2*(Number(g.tasaPlata)||0);
+  const repUSD = (Number(m.valor)||0)*(Number(m.repuestos)||0);
+  const segUSD = (Number(m.valor)||0)*(Number(m.seguro)||0);
+  const amort=amortUSD*d, interes=interesUSD*d, rep=repUSD*d, seg=segUSD*d;
+  const sueldos = (Number(m.sueldoMes)||0)*(Number(m.meses)||0)*(1+(Number(g.cargas)||0));
+  const fijos = amort+interes+rep+seg+sueldos;
+  const un = Number(m.unidadesAnio)||1;
+  const gasoilU = (Number(m.gasoilUnit)||0)*(Number(g.gasoil)||0)*(1+(Number(g.lubricantes)||0));
+  const insU = Number(m.insumosUnit)||0;
+  const variableU = gasoilU+insU;
+  const costoU = fijos/un + variableU;
+  const iibb=Number(g.iibb)||0, margen=Number(g.margen)||0;
+  const tarifaBase = costoU*(1+margen);
+  const tarifa = iibb<1 ? tarifaBase/(1-iibb) : tarifaBase;
+  const iibbU = tarifa*iibb;
+  const gananciaU = tarifa-costoU-iibbU;
+  const contribU = tarifa-variableU-iibbU;
+  const peUnid = contribU>0 ? fijos/contribU : null;
+  return { amort,interes,rep,seg,sueldos,fijos,un,gasoilU,insU,variableU,costoU,tarifa,iibbU,gananciaU,gananciaAnio:gananciaU*un,contribU,peUnid };
+}
+function _ccN(x,dec){ return fmtN(x||0,dec==null?0:dec); }
+function calcContratista(){
+  state._cc = _ccLoad();
+  openModal({ title:'🧮 Calculadora de tarifa del contratista', size:'max-w-5xl', body:_ccBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="if(confirm('¿Volver a los valores de referencia?')){localStorage.removeItem(_ccKey()); state._cc=JSON.parse(JSON.stringify(CC_DEF)); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc();}">↺ Valores de referencia</button><button class="btn btn-primary" onclick="calcContratistaPDF()">📄 PDF</button>` });
+  calcContratistaRecalc();
+}
+function _ccInp(id,val,step,hint){ return `<div><label class="label text-[11px]">${esc(id.replace('cc-',''))}</label><input id="${id}" type="number" step="${step||'0.01'}" class="input text-sm" value="${val!=null?val:''}" oninput="calcContratistaRecalc()"/>${hint?`<div class="text-[10px] text-slate-400">${hint}</div>`:''}</div>`; }
+function _ccBody(){
+  const g=state._cc.g, sel=state._cc.sel, m=state._cc.m[sel];
+  const un=m.unidad;
+  const maqOpts=Object.keys(state._cc.m).map(k=>`<option value="${k}" ${sel===k?'selected':''}>${esc(state._cc.m[k].label)}</option>`).join('');
+  return `
+  <div class="text-[11px] text-slate-500 mb-3">Cargá <b>tus</b> números (los de ejemplo son de referencia FACMA/UATRE dic-2026). Calcula el <b>costo real</b> por ${un}, la <b>tarifa a cobrar</b> con tu margen, tu <b>ganancia</b> y el <b>punto de equilibrio</b>. Se guarda en este dispositivo.</div>
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div>
+      <div class="font-semibold text-slate-700 mb-2">💵 Mis datos (valen para todas las máquinas)</div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="label text-[11px]">Dólar ($ por US$)</label><input id="g-dolar" type="number" step="1" class="input text-sm" value="${g.dolar}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Gasoil ($/litro)</label><input id="g-gasoil" type="number" step="1" class="input text-sm" value="${g.gasoil}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Costo de la plata (%/año US$)</label><input id="g-tasaPlata" type="number" step="0.01" class="input text-sm" value="${g.tasaPlata}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Lubricantes (% del gasoil)</label><input id="g-lubricantes" type="number" step="0.01" class="input text-sm" value="${g.lubricantes}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Cargas sociales (% sueldo)</label><input id="g-cargas" type="number" step="0.01" class="input text-sm" value="${g.cargas}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Ingresos Brutos (% cobrás)</label><input id="g-iibb" type="number" step="0.01" class="input text-sm" value="${g.iibb}" oninput="calcContratistaRecalc()"/></div>
+        <div class="col-span-2"><label class="label text-[11px]">Margen que querés ganar (% sobre el costo)</label><input id="g-margen" type="number" step="0.01" class="input text-sm" value="${g.margen}" oninput="calcContratistaRecalc()"/></div>
+      </div>
+      <div class="font-semibold text-slate-700 mt-4 mb-2">🚜 Máquina / labor
+        <select id="cc-maq" class="input text-sm inline-block ml-2" style="width:auto" onchange="calcContratistaSel(this.value)">${maqOpts}</select></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="label text-[11px]">Valor del equipo (US$)</label><input id="m-valor" type="number" step="1000" class="input text-sm" value="${m.valor}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Años de uso</label><input id="m-anios" type="number" step="1" class="input text-sm" value="${m.anios}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Residual (% del valor)</label><input id="m-residual" type="number" step="0.01" class="input text-sm" value="${m.residual}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Repuestos/taller (%/año)</label><input id="m-repuestos" type="number" step="0.01" class="input text-sm" value="${m.repuestos}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Seguro (%/año)</label><input id="m-seguro" type="number" step="0.001" class="input text-sm" value="${m.seguro}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">${un==='rollo'?'Rollos':'Hectáreas'} por año</label><input id="m-unidadesAnio" type="number" step="1" class="input text-sm" value="${m.unidadesAnio}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Gasoil (litros/${un})</label><input id="m-gasoilUnit" type="number" step="0.1" class="input text-sm" value="${m.gasoilUnit}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Insumos propios ($/${un})</label><input id="m-insumosUnit" type="number" step="1" class="input text-sm" value="${m.insumosUnit}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Sueldos del equipo ($/mes)</label><input id="m-sueldoMes" type="number" step="1000" class="input text-sm" value="${m.sueldoMes}" oninput="calcContratistaRecalc()"/></div>
+        <div><label class="label text-[11px]">Meses con personal</label><input id="m-meses" type="number" step="1" class="input text-sm" value="${m.meses}" oninput="calcContratistaRecalc()"/></div>
+      </div>
+    </div>
+    <div id="cc-res"></div>
+  </div>`;
+}
+function calcContratistaSel(tipo){ _ccReadInputs(); state._cc.sel=tipo; _ccSave(); document.getElementById('modal-body').innerHTML=_ccBody(); calcContratistaRecalc(); }
+function _ccReadInputs(){
+  const g=state._cc.g, m=state._cc.m[state._cc.sel];
+  const gv=(id,k)=>{ const e=document.getElementById(id); if(e&&e.value!=='') g[k]=Number(e.value); };
+  gv('g-dolar','dolar'); gv('g-gasoil','gasoil'); gv('g-tasaPlata','tasaPlata'); gv('g-lubricantes','lubricantes'); gv('g-cargas','cargas'); gv('g-iibb','iibb'); gv('g-margen','margen');
+  const mv=(id,k)=>{ const e=document.getElementById(id); if(e&&e.value!=='') m[k]=Number(e.value); };
+  ['valor','anios','residual','repuestos','seguro','unidadesAnio','gasoilUnit','insumosUnit','sueldoMes','meses'].forEach(k=>mv('m-'+k,k));
+}
+function calcContratistaRecalc(){
+  if(!state._cc) return; _ccReadInputs(); _ccSave();
+  const g=state._cc.g, m=state._cc.m[state._cc.sel], un=m.unidad;
+  const r=_ccCompute(g,m);
+  const row=(lbl,val,bold,cls)=>`<tr class="${bold?'font-semibold':''}"><td class="py-1">${lbl}</td><td class="py-1 text-right ${cls||''}">${val}</td></tr>`;
+  const box=document.getElementById('cc-res'); if(!box) return;
+  box.innerHTML=`
+    <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-3 mb-3">
+      <div class="text-xs text-emerald-800">Tarifa que tenés que cobrar (sin IVA)</div>
+      <div class="text-3xl font-extrabold text-emerald-700">$ ${_ccN(r.tarifa)} <span class="text-base font-semibold">/${un}</span></div>
+      <div class="text-xs text-slate-600 mt-1">Te cuesta <b>$ ${_ccN(r.costoU)}</b>/${un} · te queda <b class="text-emerald-700">$ ${_ccN(r.gananciaU)}</b>/${un} de ganancia</div>
+    </div>
+    <div class="kpi p-0 overflow-hidden mb-3"><table class="data text-sm"><thead><tr><th>Costo por ${un}</th><th class="text-right">$/${un}</th></tr></thead><tbody>
+      ${row('Amortización del equipo', _ccN(r.amort/r.un))}
+      ${row('Costo de la plata (interés)', _ccN(r.interes/r.un))}
+      ${row('Repuestos y taller', _ccN(r.rep/r.un))}
+      ${row('Seguro', _ccN(r.seg/r.un))}
+      ${row('Sueldos (con cargas)', _ccN(r.sueldos/r.un))}
+      ${row('Gasoil + lubricantes', _ccN(r.gasoilU))}
+      ${row('Insumos propios', _ccN(r.insU))}
+      ${row('COSTO TOTAL', '$ '+_ccN(r.costoU), true, 'text-amber-700')}
+    </tbody></table></div>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="kpi"><div class="text-xs text-slate-500">Ganancia del año</div><div class="text-xl font-bold mt-1 ${r.gananciaAnio>=0?'text-emerald-700':'text-rose-600'}">$ ${_ccN(r.gananciaAnio)}</div><div class="text-[11px] text-slate-400">con ${_ccN(r.un)} ${un}/año</div></div>
+      <div class="kpi"><div class="text-xs text-slate-500">Punto de equilibrio</div><div class="text-xl font-bold mt-1">${r.peUnid!=null?_ccN(r.peUnid)+' '+un:'—'}</div><div class="text-[11px] text-slate-400">${r.peUnid!=null?('= '+_ccN(100*r.peUnid/(r.un||1),0)+'% de tu año'):'la tarifa no cubre el variable'}</div></div>
+    </div>
+    <div class="text-[10px] text-slate-400 mt-2">Tarifa sin IVA, con tu margen sobre el costo y cubriendo IIBB. El traslado de equipos se cobra aparte por km.</div>`;
+}
+function calcContratistaPDF(){
+  _ccReadInputs();
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const g=state._cc.g; const money=(v)=>'$ '+Number(v||0).toLocaleString('es-AR',{maximumFractionDigits:0});
+  const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=42;
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Calculadora de tarifa del contratista', pageW/2, y, {align:'center'}); y+=16;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.text('Dolar '+money(g.dolar)+' · Gasoil '+money(g.gasoil)+'/l · Margen '+Math.round((g.margen||0)*100)+'% · IIBB '+Math.round((g.iibb||0)*100)+'% · Cargas '+Math.round((g.cargas||0)*100)+'%', pageW/2, y, {align:'center'}); y+=14;
+  const body=Object.keys(state._cc.m).map(k=>{ const m=state._cc.m[k]; const r=_ccCompute(g,m); return [m.label, _ccN(r.un)+' '+m.unidad, money(r.costoU), money(r.tarifa), money(r.gananciaU), money(r.gananciaAnio), (r.peUnid!=null?_ccN(r.peUnid)+' '+m.unidad:'-')]; });
+  doc.autoTable({ startY:y+6, head:[['Labor','Por año','Costo/u','Tarifa/u','Ganancia/u','Ganancia/año','Punto equilib.']], body,
+    styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}, margin:{left:30,right:30} });
+  doc.setFontSize(8); doc.setTextColor(120); doc.text('AgroCore · Calculadora del contratista · tarifas sin IVA, valores de referencia FACMA/UATRE editables', pageW/2, doc.lastAutoTable.finalY+18, {align:'center'});
+  doc.save('Tarifas-contratista.pdf');
+}
+
+/* ===================== Herramientas del contratista (kit) ===================== */
+/* Todas guardan en el navegador (localStorage por empresa). Sin IVA salvo que se aclare. */
+
+/* ---------- Bono 2: Control de gasoil y horas ---------- */
+const GH_DEF = {
+  maqs: [
+    { nombre:'Cosechadora',    lhaEsp:10.6, hhaEsp:4  },
+    { nombre:'Sembradora',     lhaEsp:6,    hhaEsp:6  },
+    { nombre:'Pulverizadora',  lhaEsp:1,    hhaEsp:30 },
+    { nombre:'Picadora',       lhaEsp:30,   hhaEsp:2  },
+    { nombre:'Rotoenfardadora',lhaEsp:1.2,  hhaEsp:25 },
+  ],
+  rows: [],
+};
+function _ghKey(){ return 'cc_gasoil_'+(state.companyId||'x'); }
+function _ghLoad(){ try{ const raw=localStorage.getItem(_ghKey()); if(raw){ const s=JSON.parse(raw); return { maqs:(s.maqs&&s.maqs.length)?s.maqs:JSON.parse(JSON.stringify(GH_DEF.maqs)), rows:s.rows||[] }; } }catch{} return JSON.parse(JSON.stringify(GH_DEF)); }
+function _ghSave(){ try{ localStorage.setItem(_ghKey(), JSON.stringify(state._gh)); }catch{} }
+function gasoilHoras(){
+  state._gh = _ghLoad();
+  openModal({ title:'⛽ Control de gasoil y horas', size:'max-w-5xl', body:_ghBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="ghAdd()">＋ Fila</button><button class="btn btn-primary" onclick="gasoilHorasPDF()">📄 PDF</button>` });
+}
+function _ghNum(v){ return Number(String(v==null?'':v).toString().replace(',','.'))||0; }
+function _ghCalcRow(r){
+  const maq=(state._gh.maqs||[]).find(m=>m.nombre===r.maq)||{};
+  const ha=_ghNum(r.ha), hs=_ghNum(r.horas), lt=_ghNum(r.litros);
+  const lha = ha>0 ? lt/ha : null;
+  const hha = hs>0 ? ha/hs : null;
+  const lhaEsp=_ghNum(maq.lhaEsp), hhaEsp=_ghNum(maq.hhaEsp);
+  let alertaL='', alertaH='';
+  if(lha!=null && lhaEsp>0){ if(lha>lhaEsp*1.1) alertaL='alto'; else if(lha<lhaEsp*0.9) alertaL='bajo'; }
+  if(hha!=null && hhaEsp>0){ if(hha<hhaEsp*0.9) alertaH='lento'; }
+  return { lha, hha, lhaEsp, hhaEsp, alertaL, alertaH };
+}
+function _ghBody(){
+  const maqs=state._gh.maqs||[];
+  const optMaq = maqs.map(m=>`<option value="${esc(m.nombre)}">${esc(m.nombre)}</option>`).join('');
+  const maqRows = maqs.map((m,i)=>`<tr>
+    <td><input class="input input-sm w-full" value="${esc(m.nombre)}" oninput="ghMaqUpd(${i},'nombre',this.value)"></td>
+    <td><input class="input input-sm w-24 text-right" value="${esc(m.lhaEsp)}" oninput="ghMaqUpd(${i},'lhaEsp',this.value)"></td>
+    <td><input class="input input-sm w-24 text-right" value="${esc(m.hhaEsp)}" oninput="ghMaqUpd(${i},'hhaEsp',this.value)"></td>
+    <td class="text-center"><button class="text-red-500 text-xs" onclick="ghMaqDel(${i})" title="Quitar">✕</button></td></tr>`).join('');
+  const rows=(state._gh.rows||[]);
+  const trs = rows.map((r,i)=>{
+    const c=_ghCalcRow(r);
+    const badgeL = c.lha==null?'—':`<span class="${c.alertaL==='alto'?'text-red-600 font-semibold':(c.alertaL==='bajo'?'text-amber-600':'text-green-700')}">${_ghN(c.lha,1)}</span>${c.lhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.lhaEsp,1)}</span>`:''}`;
+    const badgeH = c.hha==null?'—':`<span class="${c.alertaH==='lento'?'text-red-600 font-semibold':'text-green-700'}">${_ghN(c.hha,1)}</span>${c.hhaEsp?` <span class="text-[10px] text-slate-400">/ ${_ghN(c.hhaEsp,1)}</span>`:''}`;
+    return `<tr>
+      <td><input type="date" class="input input-sm" value="${esc(r.fecha||'')}" oninput="ghRowUpd(${i},'fecha',this.value)"></td>
+      <td><select class="input input-sm" onchange="ghRowUpd(${i},'maq',this.value)">${maqs.map(m=>`<option value="${esc(m.nombre)}" ${m.nombre===r.maq?'selected':''}>${esc(m.nombre)}</option>`).join('')}</select></td>
+      <td><input class="input input-sm w-28" value="${esc(r.cliente||'')}" oninput="ghRowUpd(${i},'cliente',this.value)" placeholder="Cliente"></td>
+      <td><input class="input input-sm w-24" value="${esc(r.lote||'')}" oninput="ghRowUpd(${i},'lote',this.value)" placeholder="Lote"></td>
+      <td><input class="input input-sm w-20 text-right" value="${esc(r.ha||'')}" oninput="ghRowUpd(${i},'ha',this.value)" placeholder="ha"></td>
+      <td><input class="input input-sm w-20 text-right" value="${esc(r.horas||'')}" oninput="ghRowUpd(${i},'horas',this.value)" placeholder="hs"></td>
+      <td><input class="input input-sm w-24 text-right" value="${esc(r.litros||'')}" oninput="ghRowUpd(${i},'litros',this.value)" placeholder="litros"></td>
+      <td class="text-right text-sm">${badgeL}</td>
+      <td class="text-right text-sm">${badgeH}</td>
+      <td class="text-center"><button class="text-red-500 text-xs" onclick="ghRowDel(${i})" title="Quitar">✕</button></td></tr>`;
+  }).join('');
+  return `<div class="space-y-4">
+    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Cargá cada trabajo: <b>litros cargados</b>, <b>hectáreas</b> y <b>horas de motor</b>. El sistema calcula el <b>gasto (litros/ha)</b> y el <b>rendimiento (ha/hora)</b> y los compara con lo esperado de cada máquina. En rojo = gastás de más o rendís de menos.</div>
+    <details class="border rounded"><summary class="px-3 py-2 bg-slate-50 text-sm font-medium cursor-pointer">⚙️ Máquinas y valores esperados</summary>
+      <div class="p-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs"><th>Máquina</th><th>Litros/ha esperado</th><th>ha/hora esperado</th><th></th></tr></thead><tbody>${maqRows}</tbody></table>
+      <button class="btn btn-secondary btn-sm mt-2" onclick="ghMaqAdd()">＋ Máquina</button></div></details>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b">
+      <th>Fecha</th><th>Máquina</th><th>Cliente</th><th>Lote</th><th>ha</th><th>Horas</th><th>Litros</th><th class="text-right">L/ha</th><th class="text-right">ha/h</th><th></th></tr></thead>
+      <tbody>${trs || `<tr><td colspan="10" class="text-center text-slate-400 py-4">Sin registros. Tocá “＋ Fila”.</td></tr>`}</tbody></table></div>
+    <div id="gh-tot" class="text-sm font-medium text-slate-700">${_ghTotTxt()}</div>
+  </div>`;
+}
+function _ghN(x,d){ return fmtN(x||0,d==null?0:d); }
+function _ghTotTxt(){
+  const rows=state._gh.rows||[]; let ha=0,lt=0,hs=0; rows.forEach(r=>{ha+=_ghNum(r.ha);lt+=_ghNum(r.litros);hs+=_ghNum(r.horas);});
+  if(!rows.length) return '';
+  const lha=ha>0?lt/ha:0, hha=hs>0?ha/hs:0;
+  return `Totales: ${_ghN(ha,1)} ha · ${_ghN(lt,0)} litros · ${_ghN(hs,1)} hs — promedio ${_ghN(lha,1)} L/ha · ${_ghN(hha,1)} ha/h`;
+}
+function ghRowUpd(i,f,v){ state._gh.rows[i][f]=v; _ghSave(); if(f==='maq'||f==='ha'||f==='horas'||f==='litros'){ ghRerender(); } else { const t=document.getElementById('gh-tot'); } }
+function ghRerender(){ const b=document.getElementById('modal-body'); if(b) b.innerHTML=_ghBody(); }
+function ghRowDel(i){ state._gh.rows.splice(i,1); _ghSave(); ghRerender(); }
+function ghAdd(){ state._gh.rows.push({ fecha:new Date().toISOString().slice(0,10), maq:(state._gh.maqs[0]||{}).nombre||'', cliente:'', lote:'', ha:'', horas:'', litros:'' }); _ghSave(); ghRerender(); }
+function ghMaqUpd(i,f,v){ state._gh.maqs[i][f]=v; _ghSave(); if(f!=='nombre') ghRerender(); }
+function ghMaqDel(i){ if(state._gh.maqs.length<=1) return; state._gh.maqs.splice(i,1); _ghSave(); ghRerender(); }
+function ghMaqAdd(){ state._gh.maqs.push({ nombre:'Máquina', lhaEsp:0, hhaEsp:0 }); _ghSave(); ghRerender(); }
+function gasoilHorasPDF(){
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const doc=new jsPDFCtor({orientation:'landscape',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=40;
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Control de gasoil y horas', pageW/2, y, {align:'center'}); y+=14;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · gasto (litros/ha) y rendimiento (ha/hora) por trabajo', pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
+  const body=(state._gh.rows||[]).map(r=>{ const c=_ghCalcRow(r); return [ r.fecha||'', r.maq||'', r.cliente||'', r.lote||'', _ghN(_ghNum(r.ha),1), _ghN(_ghNum(r.horas),1), _ghN(_ghNum(r.litros),0), (c.lha==null?'-':_ghN(c.lha,1)+(c.lhaEsp?'/'+_ghN(c.lhaEsp,1):'')+(c.alertaL==='alto'?' !':'')), (c.hha==null?'-':_ghN(c.hha,1)+(c.hhaEsp?'/'+_ghN(c.hhaEsp,1):'')+(c.alertaH==='lento'?' !':'')) ]; });
+  doc.autoTable({ startY:y+10, head:[['Fecha','Máquina','Cliente','Lote','ha','Horas','Litros','L/ha (esp)','ha/h (esp)']], body,
+    styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{4:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'},8:{halign:'right'}}, margin:{left:24,right:24},
+    didParseCell:function(d){ if(d.section==='body'){ const r=(state._gh.rows||[])[d.row.index]; if(r){ const c=_ghCalcRow(r); if(d.column.index===7&&c.alertaL==='alto'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } if(d.column.index===8&&c.alertaH==='lento'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } } } } });
+  doc.setFontSize(9); doc.text(_ghTotTxt(), 24, doc.lastAutoTable.finalY+18);
+  doc.save('Gasoil-horas.pdf');
+}
+
+/* ---------- Bono 3: Plan de mantenimiento por máquina ---------- */
+const MT_DEF = {
+  maqs: [ { nombre:'Cosechadora', horimetro:0 }, { nombre:'Tractor', horimetro:0 } ],
+  tareas: [
+    { maq:'Cosechadora', tarea:'Cambio de aceite de motor y filtros', cada:250, ultimo:0, costo:0 },
+    { maq:'Cosechadora', tarea:'Engrase general', cada:50, ultimo:0, costo:0 },
+    { maq:'Tractor',     tarea:'Cambio de aceite de motor y filtros', cada:250, ultimo:0, costo:0 },
+  ],
+};
+function _mtKey(){ return 'cc_mantenim_'+(state.companyId||'x'); }
+function _mtLoad(){ try{ const raw=localStorage.getItem(_mtKey()); if(raw){ const s=JSON.parse(raw); return { maqs:(s.maqs&&s.maqs.length)?s.maqs:JSON.parse(JSON.stringify(MT_DEF.maqs)), tareas:s.tareas||[] }; } }catch{} return JSON.parse(JSON.stringify(MT_DEF)); }
+function _mtSave(){ try{ localStorage.setItem(_mtKey(), JSON.stringify(state._mt)); }catch{} }
+function planMantenimiento(){
+  state._mt=_mtLoad();
+  openModal({ title:'🔧 Plan de mantenimiento por máquina', size:'max-w-5xl', body:_mtBody(),
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="mtAdd()">＋ Tarea</button><button class="btn btn-primary" onclick="planMantenimientoPDF()">📄 PDF</button>` });
+}
+function _mtCalc(t){
+  const maq=(state._mt.maqs||[]).find(m=>m.nombre===t.maq)||{};
+  const cada=_ghNum(t.cada), ult=_ghNum(t.ultimo), hm=_ghNum(maq.horimetro);
+  const proximo = ult+cada;
+  const faltan = proximo-hm;
+  let estado='aldia';
+  if(cada>0){ if(faltan<=0) estado='vencido'; else if(faltan<=Math.max(cada*0.1,10)) estado='proximo'; }
+  return { proximo, faltan, estado, cada };
+}
+function _mtBody(){
+  const maqs=state._mt.maqs||[];
+  const maqRows = maqs.map((m,i)=>`<tr>
+    <td><input class="input input-sm w-full" value="${esc(m.nombre)}" oninput="mtMaqUpd(${i},'nombre',this.value)"></td>
+    <td><input class="input input-sm w-28 text-right" value="${esc(m.horimetro)}" oninput="mtMaqUpd(${i},'horimetro',this.value)" placeholder="horas hoy"></td>
+    <td class="text-center"><button class="text-red-500 text-xs" onclick="mtMaqDel(${i})">✕</button></td></tr>`).join('');
+  const tareas=(state._mt.tareas||[]);
+  // Orden: vencido, proximo, aldia; dentro por faltan asc.
+  const idx=tareas.map((t,i)=>({t,i,c:_mtCalc(t)}));
+  const ord={vencido:0,proximo:1,aldia:2};
+  idx.sort((a,b)=> (ord[a.c.estado]-ord[b.c.estado]) || (a.c.faltan-b.c.faltan));
+  const trs=idx.map(({t,i,c})=>{
+    const badge = c.estado==='vencido'?'<span class="badge badge-red">Vencido</span>':(c.estado==='proximo'?'<span class="badge badge-yellow">Próximo</span>':'<span class="badge badge-green">Al día</span>');
+    return `<tr>
+      <td><select class="input input-sm" onchange="mtTareaUpd(${i},'maq',this.value)">${maqs.map(m=>`<option value="${esc(m.nombre)}" ${m.nombre===t.maq?'selected':''}>${esc(m.nombre)}</option>`).join('')}</select></td>
+      <td><input class="input input-sm w-full" value="${esc(t.tarea||'')}" oninput="mtTareaUpd(${i},'tarea',this.value)" placeholder="Tarea"></td>
+      <td><input class="input input-sm w-20 text-right" value="${esc(t.cada||'')}" oninput="mtTareaUpd(${i},'cada',this.value)" placeholder="hs"></td>
+      <td><input class="input input-sm w-24 text-right" value="${esc(t.ultimo||'')}" oninput="mtTareaUpd(${i},'ultimo',this.value)" placeholder="hs"></td>
+      <td class="text-right">${_ghN(c.proximo,0)}</td>
+      <td class="text-right ${c.estado==='vencido'?'text-red-600 font-semibold':(c.estado==='proximo'?'text-amber-600':'')}">${c.faltan<=0?('vencida '+_ghN(-c.faltan,0)+' hs'):('faltan '+_ghN(c.faltan,0)+' hs')}</td>
+      <td>${badge}</td>
+      <td><input class="input input-sm w-24 text-right" value="${esc(t.costo||'')}" oninput="mtTareaUpd(${i},'costo',this.value)" placeholder="$"></td>
+      <td class="text-center"><button class="text-red-500 text-xs" onclick="mtTareaDel(${i})">✕</button></td></tr>`;
+  }).join('');
+  return `<div class="space-y-4">
+    <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Poné el <b>horímetro de hoy</b> de cada máquina y, por cada service, <b>cada cuántas horas</b> se hace y en <b>qué hora fue el último</b>. El sistema calcula cuánto falta y marca en rojo lo vencido.</div>
+    <details class="border rounded" open><summary class="px-3 py-2 bg-slate-50 text-sm font-medium cursor-pointer">🚜 Máquinas (horímetro de hoy)</summary>
+      <div class="p-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs"><th>Máquina</th><th>Horas hoy</th><th></th></tr></thead><tbody>${maqRows}</tbody></table>
+      <button class="btn btn-secondary btn-sm mt-2" onclick="mtMaqAdd()">＋ Máquina</button></div></details>
+    <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 text-xs border-b">
+      <th>Máquina</th><th>Tarea</th><th>Cada (hs)</th><th>Último (hs)</th><th class="text-right">Próximo</th><th class="text-right">Falta</th><th>Estado</th><th>Costo est.</th><th></th></tr></thead>
+      <tbody>${trs || `<tr><td colspan="9" class="text-center text-slate-400 py-4">Sin tareas. Tocá “＋ Tarea”.</td></tr>`}</tbody></table></div>
+  </div>`;
+}
+function mtRerender(){ const b=document.getElementById('modal-body'); if(b) b.innerHTML=_mtBody(); }
+function mtTareaUpd(i,f,v){ state._mt.tareas[i][f]=v; _mtSave(); if(f!=='tarea'&&f!=='costo') mtRerender(); }
+function mtTareaDel(i){ state._mt.tareas.splice(i,1); _mtSave(); mtRerender(); }
+function mtAdd(){ state._mt.tareas.push({ maq:(state._mt.maqs[0]||{}).nombre||'', tarea:'', cada:250, ultimo:0, costo:0 }); _mtSave(); mtRerender(); }
+function mtMaqUpd(i,f,v){ state._mt.maqs[i][f]=v; _mtSave(); mtRerender(); }
+function mtMaqDel(i){ if(state._mt.maqs.length<=1) return; state._mt.maqs.splice(i,1); _mtSave(); mtRerender(); }
+function mtMaqAdd(){ state._mt.maqs.push({ nombre:'Máquina', horimetro:0 }); _mtSave(); mtRerender(); }
+function planMantenimientoPDF(){
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const doc=new jsPDFCtor({orientation:'landscape',unit:'pt',format:'a4'}); const pageW=doc.internal.pageSize.getWidth(); let y=40;
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Plan de mantenimiento por máquina', pageW/2, y, {align:'center'}); y+=14;
+  const hoy=new Date().toLocaleDateString('es-AR');
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('AgroCore · al '+hoy, pageW/2, y, {align:'center'}); y+=6; doc.setTextColor(0);
+  const idx=(state._mt.tareas||[]).map((t,i)=>({t,c:_mtCalc(t)}));
+  const ord={vencido:0,proximo:1,aldia:2};
+  idx.sort((a,b)=> (ord[a.c.estado]-ord[b.c.estado]) || (a.c.faltan-b.c.faltan));
+  const body=idx.map(({t,c})=>[ t.maq||'', t.tarea||'', _ghN(c.cada,0), _ghN(_ghNum(t.ultimo),0), _ghN(c.proximo,0), (c.faltan<=0?'VENCIDA '+_ghN(-c.faltan,0):'faltan '+_ghN(c.faltan,0)), (c.estado==='vencido'?'Vencido':(c.estado==='proximo'?'Próximo':'Al día')), (_ghNum(t.costo)?'$ '+_ghN(_ghNum(t.costo),0):'') ]);
+  doc.autoTable({ startY:y+10, head:[['Máquina','Tarea','Cada (hs)','Último','Próximo','Falta','Estado','Costo est.']], body,
+    styles:{fontSize:8,cellPadding:4}, headStyles:{fillColor:[21,128,61]}, columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},7:{halign:'right'}}, margin:{left:24,right:24},
+    didParseCell:function(d){ if(d.section==='body'){ const row=idx[d.row.index]; if(row&&(d.column.index===5||d.column.index===6)){ if(row.c.estado==='vencido'){ d.cell.styles.textColor=[200,30,30]; d.cell.styles.fontStyle='bold'; } else if(row.c.estado==='proximo'){ d.cell.styles.textColor=[180,120,0]; } } } } });
+  doc.save('Plan-mantenimiento.pdf');
+}
+
+/* ---------- Bono 5: Contrato de labores + mensajes de cobro ---------- */
+function _coKey(){ return 'cc_contrato_'+(state.companyId||'x'); }
+function _coLoad(){ try{ const raw=localStorage.getItem(_coKey()); if(raw) return JSON.parse(raw); }catch{} return {}; }
+function _coSave(){ try{ localStorage.setItem(_coKey(), JSON.stringify(state._co||{})); }catch{} }
+function _coField(id,label,ph,val,w){ return `<label class="block"><span class="text-[11px] text-slate-500">${label}</span><input id="co-${id}" class="input input-sm w-full" placeholder="${esc(ph||'')}" value="${esc(val||'')}"></label>`; }
+function contratoLabores(){
+  state._co=_coLoad();
+  const d=state._co;
+  const f=(id,label,ph)=>_coField(id,label,ph,d[id]);
+  openModal({ title:'📝 Contrato de labores + mensajes de cobro', size:'max-w-4xl', body:`
+    <div class="space-y-4">
+      <div class="text-[12px] text-slate-600 bg-slate-50 border rounded p-2">Completá los datos y generá el <b>contrato en PDF</b> (modelo orientativo, adaptalo con tu contador/abogado) y los <b>mensajes listos para WhatsApp</b>. Lo dejás por escrito antes de subir la máquina al carretón.</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        ${f('contratista','Contratista (vos)','Nombre / razón social')}
+        ${f('contCuit','CUIT contratista','')}
+        ${f('contDom','Domicilio contratista','')}
+        ${f('cliente','Productor / cliente','Nombre')}
+        ${f('cliCuit','CUIT cliente','')}
+        ${f('cliDom','Domicilio cliente','')}
+        ${f('campo','Establecimiento / campo','Nombre del campo')}
+        ${f('partido','Partido / localidad','')}
+        ${f('labor','Labor','cosecha / siembra / pulverización / picado / rollos')}
+        ${f('ha','Hectáreas (o rollos)','ha aprox.')}
+        ${f('tarifa','Tarifa por ha (o rollo)','$')}
+        ${f('porc','% a cosecha (opcional)','% de lo trillado')}
+        ${f('piso','Piso $/ha (a %)','$')}
+        ${f('pagoLote','% al terminar cada lote','ej. 50')}
+        ${f('pagoSaldoDias','Saldo a (días)','ej. 30')}
+        ${f('interesMora','Interés por mora (% mensual)','ej. 8')}
+        ${f('traslado','Traslado ($/km)','$')}
+        ${f('espera','Esperas ($/hora)','$')}
+        ${f('pizarra','Pizarra (granos)','Rosario / Bahía Blanca')}
+        ${f('localidad','Localidad de firma','')}
+      </div>
+      <div class="flex flex-wrap gap-2 pt-1">
+        <button class="btn btn-primary" onclick="contratoPDF()">📄 Generar contrato PDF</button>
+        <button class="btn btn-secondary" onclick="coMensajes()">💬 Mensajes de WhatsApp</button>
+      </div>
+    </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
+}
+function _coRead(){ const d={}; ['contratista','contCuit','contDom','cliente','cliCuit','cliDom','campo','partido','labor','ha','tarifa','porc','piso','pagoLote','pagoSaldoDias','interesMora','traslado','espera','pizarra','localidad'].forEach(id=>{ const el=document.getElementById('co-'+id); if(el) d[id]=el.value.trim(); }); state._co=d; _coSave(); return d; }
+function _coV(v,def){ v=(v==null?'':String(v)).trim(); return v||def||'_______'; }
+function contratoPDF(){
+  const d=_coRead();
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF; if(!jsPDFCtor) return toast('No se pudo generar el PDF','error');
+  const doc=new jsPDFCtor({orientation:'portrait',unit:'pt',format:'a4'});
+  const pageW=doc.internal.pageSize.getWidth(), pageH=doc.internal.pageSize.getHeight();
+  const ML=48, MR=48, maxW=pageW-ML-MR; let y=52;
+  const money=(v)=>{ const n=_ghNum(v); return n?('$ '+fmtN(n,0)):_coV(v); };
+  const meses=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+  const hoy=new Date(); const fFirma=`En ${_coV(d.localidad)}, a los ${hoy.getDate()} días de ${meses[hoy.getMonth()]} de ${hoy.getFullYear()}, se firman dos ejemplares de un mismo tenor.`;
+  function ensure(h){ if(y+h>pageH-56){ doc.addPage(); y=52; } }
+  function h(txt){ ensure(22); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text(txt, ML, y); y+=16; }
+  function p(txt){ doc.setFont('helvetica','normal'); doc.setFontSize(10); const lines=doc.splitTextToSize(txt, maxW); lines.forEach(ln=>{ ensure(14); doc.text(ln, ML, y); y+=13; }); y+=5; }
+  doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text('Contrato de prestación de servicios de labores agrícolas', pageW/2, y, {align:'center'}); y+=22;
+  const cls=[
+    ['1. Partes', `Entre ${_coV(d.contratista)}, CUIT ${_coV(d.contCuit)}, con domicilio en ${_coV(d.contDom)} (el «Contratista»), y ${_coV(d.cliente)}, CUIT ${_coV(d.cliCuit)}, con domicilio en ${_coV(d.cliDom)} (el «Productor»), acuerdan este contrato de prestación de servicios de labores agrícolas.`],
+    ['2. Objeto', `El Contratista hará con sus máquinas y su personal las siguientes labores en el establecimiento «${_coV(d.campo)}», partido de ${_coV(d.partido)}: ${_coV(d.labor)}, sobre aproximadamente ${_coV(d.ha)} hectáreas (o rollos), en los lotes indicados en el plano anexo.`],
+    ['3. Plazo y orden de los lotes', `Las labores se harán según el piso, el clima y el estado del cultivo. El Productor indica el orden de los lotes. Las demoras por lluvia, falta de piso o causas del Productor no son incumplimiento del Contratista.`],
+    ['4. Precio', `Se pagará ${money(d.tarifa)} por hectárea (o por rollo), más IVA.${_ghNum(d.porc)?` En cosecha a porcentaje: el ${d.porc} % de lo trillado, con un piso de ${money(d.piso)} por hectárea cuando el rinde no lo alcance.`:''} Las hectáreas se miden con GPS del monitor, plano catastral o acuerdo de partes.`],
+    ['5. Ajuste por gasoil', `Si entre la firma y el trabajo el gasoil (precio YPF Diésel 500 en la localidad) sube más de un 5 %, la tarifa sube un 2,5 % por cada 10 % de aumento del gasoil (criterio de la lista orientativa de FACMA).`],
+    ['6. Forma y plazo de pago', `${_coV(d.pagoLote,'__')} % al terminar cada lote y el saldo a ${_coV(d.pagoSaldoDias,'__')} días. Pago con cheque o echeq a más de 30 días: recargo a convenir. Pago en granos: al precio de la pizarra de ${_coV(d.pizarra)} del día anterior al pago. La mora devenga un interés del ${_coV(d.interesMora,'__')} % mensual.`],
+    ['7. Esperas y traslados', `El traslado de los equipos hasta el campo se cobra a ${money(d.traslado)} por km. Las esperas de más de 2 horas por causas del Productor (camiones, falta de agua, producto o autorización) se cobran a ${money(d.espera)} por hora.`],
+    ['8. Lo que pone cada uno', `El Productor pone: semilla, fertilizante, fitosanitarios con su receta agronómica, agua para pulverizar, camiones para el grano y acceso al lote. El Contratista pone: máquinas en condiciones, personal habilitado, gasoil y lubricantes.`],
+    ['9. Seguros y responsabilidad', `El Contratista tiene su personal en relación de dependencia con ART y seguro de las máquinas y de responsabilidad civil. El Productor avisa por escrito de alambrados, pozos, líneas eléctricas, cultivos vecinos sensibles y zonas de exclusión de aplicación.`],
+    ['10. Pulverizaciones', `Las aplicaciones se hacen con receta agronómica emitida por el ingeniero agrónomo del Productor, respetando la ley provincial de agroquímicos, las condiciones de viento y temperatura y las distancias vigentes. El Contratista puede suspender una aplicación si las condiciones no son seguras.`],
+    ['11. Conformidad', `Al terminar cada lote el Productor (o quien él designe) firma la orden de trabajo con las hectáreas hechas. Pasadas 48 horas sin reclamo, el trabajo se considera aceptado.`],
+    ['12. Rescisión', `Cualquiera puede terminar el contrato avisando con razonable antelación. Lo trabajado hasta ese momento se paga en las condiciones de este contrato.`],
+    ['13. Domicilio y jurisdicción', `Las partes fijan domicilio en los indicados y se someten a los tribunales ordinarios de la jurisdicción que corresponda.`],
+  ];
+  cls.forEach(c=>{ h(c[0]); p(c[1]); });
+  ensure(40); y+=6; doc.setFont('helvetica','normal'); doc.setFontSize(10); const fl=doc.splitTextToSize(fFirma,maxW); fl.forEach(ln=>{ doc.text(ln,ML,y); y+=13; }); y+=34;
+  ensure(40); doc.setFontSize(10); doc.text('______________________________', ML, y); doc.text('______________________________', pageW-MR, y, {align:'right'}); y+=14;
+  doc.text('Firma Contratista', ML, y); doc.text('Firma Productor', pageW-MR, y, {align:'right'}); y+=24;
+  ensure(30); doc.setFont('helvetica','italic'); doc.setFontSize(8); doc.setTextColor(120);
+  doc.splitTextToSize('Modelo orientativo para adaptar a tu caso. No reemplaza el consejo de tu abogado o tu contador, sobre todo en IVA, sellos y la ley de agroquímicos de tu provincia.',maxW).forEach(ln=>{ doc.text(ln,ML,y); y+=11; });
+  doc.save('Contrato-labores.pdf');
+}
+function coMensajes(){
+  const d=_coRead();
+  const money=(v)=>{ const n=_ghNum(v); return n?('$'+fmtN(n,0)):'$____'; };
+  const n=(x)=>_coV(x,'____');
+  const msgs=[
+    ['Pasar la tarifa antes de la campaña', `Hola ${n(d.cliente)}, ¿cómo andás? Te paso los precios para esta campaña:\n• ${n(d.labor)}: ${money(d.tarifa)} por ha + IVA\n• Traslado: ${money(d.traslado)} por km\nLos saqué con los costos de este año (gasoil, sueldos y repuestos), no a ojo. Si el gasoil sube más de 5 %, se ajusta como dice la lista de FACMA. ¿Te reservo las fechas?`],
+    ['Cuando te piden que bajes el precio', `${n(d.cliente)}, te entiendo. Hice la cuenta máquina por máquina: por debajo de ${money(d.piso)} la ha trabajo a pérdida, porque ahí no cubro la amortización ni los repuestos. Lo que sí puedo hacer: si me pagás contado o me juntás más hectáreas, te lo mejoro un poco.`],
+    ['Mandar la orden de trabajo terminada', `Listo ${n(d.cliente)}: terminamos el lote. Fueron ___ ha. Te mando la orden de trabajo con las hectáreas y la foto del monitor. El total es $____ + IVA. ¿Me pasás los datos para facturar?`],
+    ['Recordar un pago (amable)', `Hola ${n(d.cliente)}, ¿todo bien? Te escribo por la factura N° ____ ($____), que venció el ___. ¿Me confirmás cuándo la transferís así lo agendo? ¡Gracias!`],
+    ['Recordar un pago (firme)', `${n(d.cliente)}, sigo sin el pago de la factura N° ____ ($____), vencida hace ___ días. Como dice el acuerdo, desde el vencimiento corre un interés del ${_coV(d.interesMora,'__')} % mensual. Necesito que lo regularicemos esta semana para seguir con los lotes que quedan.`],
+    ['Antes de empezar con alguien que paga a cosecha', `${n(d.cliente)}, para trabajar a cosecha te propongo: el ___ % al terminar la siembra y el resto a cosecha, con un recargo por el plazo, o cobro en granos al precio de la pizarra de ${_coV(d.pizarra)} del día. Así los dos sabemos desde hoy cuánto es.`],
+  ];
+  window._coMsgs=msgs;
+  const body=`<div class="space-y-3">${msgs.map((m,i)=>`<div class="border rounded p-2">
+    <div class="flex items-center justify-between gap-2 mb-1"><div class="text-sm font-medium text-slate-700">${esc(m[0])}</div>
+      <button class="btn btn-secondary btn-sm" onclick="coCopy(${i})">📋 Copiar</button></div>
+    <textarea id="co-msg-${i}" class="input w-full text-sm" rows="4" style="white-space:pre-wrap">${esc(m[1])}</textarea></div>`).join('')}
+    <div class="text-[11px] text-slate-500">Cambiá lo que quede con guiones por tus datos. Los números (tarifa, mínimo) salen de la Calculadora de tarifa.</div></div>`;
+  openModal({ title:'💬 Mensajes listos para WhatsApp', size:'max-w-2xl', body, footer:`<button class="btn btn-secondary" onclick="contratoLabores()">← Volver</button><button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
+}
+function coCopy(i){ const el=document.getElementById('co-msg-'+i); if(!el) return; el.select(); try{ navigator.clipboard.writeText(el.value); }catch{ document.execCommand('copy'); } toast('Mensaje copiado','success'); }
+
 pages.serviciosTerceros = async function() {
   setHeader('Servicios a terceros', 'Labores realizadas a clientes: cobralas con factura y cargá el % de ganancia al empleado.');
   if (!can('produccion:read')) { $('#page-body').innerHTML = stubPage('serviciosTerceros','Servicios a terceros'); return; }
@@ -33890,6 +34315,10 @@ pages.serviciosTerceros = async function() {
     <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
       <div class="text-[11px] text-slate-500">💡 El <b>precio de la labor</b> es lo que cobrás por el servicio; el <b>% del empleado</b> se calcula solo sobre ese precio (no sobre insumos como el gasoil). Al facturar, se cargan la labor y los insumos como líneas de la factura. Podés <b>tildar varios servicios del mismo cliente</b> y facturarlos juntos.</div>
       <div class="flex gap-2">
+        <button class="btn btn-secondary text-sm" onclick="calcContratista()">🧮 Calculadora de tarifa</button>
+        <button class="btn btn-secondary text-sm" onclick="gasoilHoras()">⛽ Gasoil y horas</button>
+        <button class="btn btn-secondary text-sm" onclick="planMantenimiento()">🔧 Mantenimiento</button>
+        <button class="btn btn-secondary text-sm" onclick="contratoLabores()">📝 Contrato y mensajes</button>
         ${can('ventas:create')?`<button id="serv-fact-sel" class="btn btn-secondary text-sm" onclick="facturarServiciosSel()" disabled>🧾 Facturar seleccionados</button>`:''}
         ${can('produccion:create')?`<button class="btn btn-primary text-sm" onclick="laborForm(true, null, null, true)">🤝 Nuevo servicio</button>`:''}
       </div>
