@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'22/12/2026',
+      titulo:'🏷️ v2.499.71 — Se arregló la clasificación de la deuda (ya no se vuelve a "Normal") + filtro pagadas/impagas',
+      desc:'<b>Arreglo importante:</b> la <b>clasificación de la deuda</b> (Normal / Deuda compartida / Deuda vieja) que ponías en una factura <b>se borraba y volvía a "Normal"</b> cada vez que se editaba la factura (porque el editor no leía el valor guardado y lo pisaba al guardar). Ahora el editor <b>carga la clasificación real</b> y, al guardar una factura, <b>ya no la pisa</b> — aplica a facturas de <b>compra y de venta</b>. <b>Importante:</b> las que se hayan vuelto "Normal" por este error hay que <b>volver a clasificarlas una vez</b> (desde la propia factura o desde <b>Cuentas a pagar → Deudas</b>); a partir de ahora quedan fijas. Además, en <b>Movimientos de compras</b> y en <b>Movimientos de ventas</b> se agregó el filtro <b>Estado de pago</b>: ver solo las <b>impagas (abiertas 🖊️)</b> o las <b>pagadas/cobradas (cerradas 🔒)</b>.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
       titulo:'🧾 v2.499.70 — Cheques: filtro por endosante + total de los seleccionados · Cuentas: buscar por factura/ticket',
       desc:'Dos pedidos de administración. (1) En <b>Cheques</b> (todas las empresas) ahora podés <b>filtrar por endosante</b> y <b>marcar varios cheques</b> con el casillero: arriba se arma el <b>total de los seleccionados</b>, <b>desglosado por endosante</b> (con botón para bajarlo en PDF). (2) En <b>Cuentas a cobrar / a pagar</b> se agregó un <b>buscador por Nº de factura o de ticket</b>: escribís el número y te muestra qué cliente o proveedor lo tiene pendiente.' },
@@ -17674,9 +17677,10 @@ pages.facturacion = async function() {
     state._ventaCobros = cobros; // para reconstruir el recibo si el documento no se encuentra
   } catch (e) { return toast(e.message,'error'); }
   state.cache.facturas = rows;
-  state.ventaFilter = state.ventaFilter || { desde:'', hasta:'', clienteId:'', tipo:'', q:'' };
+  state.ventaFilter = state.ventaFilter || { desde:'', hasta:'', clienteId:'', tipo:'', q:'', pago:'' };
   if (state.ventaFilter.tipo === undefined) state.ventaFilter.tipo = '';
   if (state.ventaFilter.q === undefined) state.ventaFilter.q = '';
+  if (state.ventaFilter.pago === undefined) state.ventaFilter.pago = '';
   const mesActual = new Date().toISOString().slice(0,7);
   // Signo del comprobante: las Notas de Crédito restan; facturas y Notas de Débito suman; anuladas no cuentan.
   const _fSigno = f => (f.estado==='anulada') ? 0 : (f.clase==='nota_credito' ? -1 : 1);
@@ -17709,6 +17713,9 @@ pages.facturacion = async function() {
       if (ff.clienteId && m.clienteId !== ff.clienteId) return false;
       if (ff.q) { const q=ff.q.toLowerCase(); const hay=`${m.numeroInterno||''} ${m.letra||''} ${m.pv!=null?String(m.pv).padStart(4,'0')+'-'+String(m.nro).padStart(8,'0'):''} ${m.clienteNombre||''}`.toLowerCase(); if(!hay.includes(q)) return false; }
       if (ff.tipo && m.tipoKey !== ff.tipo) return false;
+      // Estado de cobro: solo aplica a facturas (los cobros/recibos no se filtran por "pagada").
+      if (ff.pago === 'pagadas') { if (m.kind !== 'factura' || !m.pagada) return false; }
+      else if (ff.pago === 'impagas') { if (m.kind !== 'factura' || m.pagada) return false; }
       return true;
     });
     movs.sort((a,b)=> new Date(b.fecha)-new Date(a.fecha));
@@ -17789,6 +17796,11 @@ pages.facturacion = async function() {
             ${[['','Todos'],['factura','Factura'],['nc','Nota de crédito'],['nd','Nota de débito'],['cobro','Cobro (recibo)']].map(([v,l])=>`<option value="${v}" ${v===state.ventaFilter.tipo?'selected':''}>${l}</option>`).join('')}
           </select>
         </div>
+        <div><label class="label">Estado de cobro</label>
+          <select id="fv-pago" class="input">
+            ${[['','Todas'],['impagas','🖊️ Impagas (abiertas)'],['pagadas','🔒 Cobradas (cerradas)']].map(([v,l])=>`<option value="${v}" ${v===state.ventaFilter.pago?'selected':''}>${l}</option>`).join('')}
+          </select>
+        </div>
         <div><label class="label">Buscar (Nº interno / comprobante)</label><input id="fv-q" class="input" placeholder="CI-0007, 0001-00000123…" value="${esc(state.ventaFilter.q||'')}"/></div>
         <div class="flex gap-2">
           <button class="btn btn-secondary flex-1" onclick="factFiltrosLimpiar()">Limpiar</button>
@@ -17796,14 +17808,14 @@ pages.facturacion = async function() {
       </div>
     </div>
     <div class="kpi p-0 overflow-hidden"><div id="fact-table"></div></div>`;
-  ['desde','hasta','cli','tipo','q'].forEach(k => {
+  ['desde','hasta','cli','tipo','pago','q'].forEach(k => {
     const el = $('#fv-'+k); if (!el) return;
     const evt = (el.tagName==='SELECT' || el.type==='date') ? 'change' : 'input';
     el.addEventListener(evt, e => { state.ventaFilter[k==='cli'?'clienteId':k] = e.target.value; render(); });
   });
   render();
 };
-function factFiltrosLimpiar() { state.ventaFilter = { desde:'', hasta:'', clienteId:'', tipo:'', q:'' }; pages.facturacion(); }
+function factFiltrosLimpiar() { state.ventaFilter = { desde:'', hasta:'', clienteId:'', tipo:'', q:'', pago:'' }; pages.facturacion(); }
 
 // ── Exportar / imprimir los Movimientos de ventas que están filtrados ──────────
 function _ventasExportMeta(){
@@ -20347,9 +20359,10 @@ pages.compras = async function() {
   } catch (e) { return toast(e.message,'error'); }
   await cargarMonedas();
   state.cache.facturasCompra = rows;
-  state.compraFilter = state.compraFilter || { desde:'', hasta:'', provId:'', tipo:'', q:'' };
+  state.compraFilter = state.compraFilter || { desde:'', hasta:'', provId:'', tipo:'', q:'', pago:'' };
   if (state.compraFilter.q === undefined) state.compraFilter.q = '';
   if (state.compraFilter.tipo === undefined) state.compraFilter.tipo = '';
+  if (state.compraFilter.pago === undefined) state.compraFilter.pago = '';
   const mesActual = new Date().toISOString().slice(0,7);
   // KPIs en pesos: las facturas en otra moneda se convierten con su cotización.
   const aArs = (v, f) => Number(v||0) * ((f.moneda && f.moneda!=='ARS') ? Number(f.cotizacion||1) : 1);
@@ -20391,6 +20404,9 @@ pages.compras = async function() {
       if (ff.hasta && (m.fecha||'') > ff.hasta+'T23:59:59') return false;
       if (ff.provId && m.proveedorId !== ff.provId) return false;
       if (ff.tipo && m.tipoKey !== ff.tipo) return false;
+      // Estado de pago: solo aplica a facturas (los pagos/OP no se filtran por "pagada").
+      if (ff.pago === 'pagadas') { if (m.kind !== 'factura' || !m.pagada) return false; }
+      else if (ff.pago === 'impagas') { if (m.kind !== 'factura' || m.pagada) return false; }
       if (ff.q) { const q=ff.q.toLowerCase(); const hay=`${m.numeroInterno||''} ${m.comp||''} ${m.proveedorNombre||''} ${m.concepto||''}`.toLowerCase(); if(!hay.includes(q)) return false; }
       return true;
     });
@@ -20465,6 +20481,11 @@ pages.compras = async function() {
             ${[['','Todos'],['factura','Factura'],['nc','Nota de crédito'],['nd','Nota de débito'],['pago','Pago (OP)']].map(([v,l])=>`<option value="${v}" ${v===state.compraFilter.tipo?'selected':''}>${l}</option>`).join('')}
           </select>
         </div>
+        <div><label class="label">Estado de pago</label>
+          <select id="cm-pago" class="input">
+            ${[['','Todas'],['impagas','🖊️ Impagas (abiertas)'],['pagadas','🔒 Pagadas (cerradas)']].map(([v,l])=>`<option value="${v}" ${v===state.compraFilter.pago?'selected':''}>${l}</option>`).join('')}
+          </select>
+        </div>
         <div><label class="label">Buscar (Nº, comprobante, proveedor o concepto)</label><input id="cm-q" class="input" placeholder="CI-0007, 0001-00000123, nafta, repuestos…" value="${esc(state.compraFilter.q||'')}"/></div>
         <div class="flex gap-2">
           <button class="btn btn-secondary flex-1" onclick="compFiltrosLimpiar()">Limpiar</button>
@@ -20472,14 +20493,14 @@ pages.compras = async function() {
       </div>
     </div>
     <div class="kpi p-0 overflow-hidden"><div id="comp-table"></div></div>`;
-  ['desde','hasta','prov','tipo','q'].forEach(k => {
+  ['desde','hasta','prov','tipo','pago','q'].forEach(k => {
     const el = $('#cm-'+k); if (!el) return;
     const evt = (el.tagName==='SELECT' || el.type==='date') ? 'change' : 'input';
     el.addEventListener(evt, e => { state.compraFilter[k==='prov'?'provId':k] = e.target.value; render(); });
   });
   render();
 };
-function compFiltrosLimpiar() { state.compraFilter = { desde:'', hasta:'', provId:'', tipo:'', q:'' }; pages.compras(); }
+function compFiltrosLimpiar() { state.compraFilter = { desde:'', hasta:'', provId:'', tipo:'', q:'', pago:'' }; pages.compras(); }
 
 // ── Importar "Mis Comprobantes → Recibidos" (ARCA) ────────────────────────────
 function compImportArca(){
@@ -20829,9 +20850,9 @@ async function compForm(pre) {
       <div class="mt-3"><label class="label">Observaciones</label><textarea id="f-obs" class="input" rows="2"></textarea></div>
       <div class="mt-3"><label class="label">Clasificación de la deuda <span class="text-slate-400 font-normal">(para la vista de Deudas)</span></label>
         <select id="comp-etiqueta" class="input input-sm" style="max-width:280px">
-          <option value="">Normal</option>
-          <option value="deuda_compartida">Deuda compartida</option>
-          <option value="deuda_vieja">Deuda vieja</option>
+          <option value="" ${(!pre||!pre.etiquetaDeuda||pre.etiquetaDeuda==='normal')?'selected':''}>Normal</option>
+          <option value="deuda_compartida" ${pre&&pre.etiquetaDeuda==='deuda_compartida'?'selected':''}>Deuda compartida</option>
+          <option value="deuda_vieja" ${pre&&pre.etiquetaDeuda==='deuda_vieja'?'selected':''}>Deuda vieja</option>
         </select>
       </div>
       ${(state.usaProduccionIndustrial && !state._compEdit) ? `

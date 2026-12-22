@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.70';
+const AGROCORE_VERSION = '2.499.71';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -6953,7 +6953,14 @@ app.get('/api/facturas', requireCompany, requirePermission('ventas:read'), async
       select: { referencia: true },
     });
     const pagadas = new Set(cobros.map(p => String(p.referencia || '').replace(/^FAC-/, '')));
-    res.json({ ok: true, data: facturas.map(f => ({ ...f, pagada: pagadas.has(f.id) })) });
+    // Clasificación de la deuda (etiquetaDeuda) vive en la cuenta corriente, no en la factura.
+    // La traemos para que el editor cargue el valor real y no lo pise con "Normal" al guardar.
+    const clasRows = await prisma.ctaCte.findMany({
+      where: { companyId: req.companyId, contactoTipo: 'cliente', referencia: { startsWith: 'FAC-' }, debe: { gt: 0 } },
+      select: { referencia: true, etiquetaDeuda: true },
+    });
+    const clasMap = {}; clasRows.forEach(r => { clasMap[String(r.referencia || '').replace(/^FAC-/, '')] = r.etiquetaDeuda || null; });
+    res.json({ ok: true, data: facturas.map(f => ({ ...f, pagada: pagadas.has(f.id), etiquetaDeuda: clasMap[f.id] || null })) });
   } catch (e) { next(e); }
 });
 
@@ -6991,7 +6998,8 @@ app.get('/api/facturas/:id', requireCompany, requirePermission('ventas:read'), a
     });
     if (!row) return res.status(404).json({ ok: false, error: 'No encontrada' });
     const pagada = await _ventaTienePago(req.companyId, row.id);
-    res.json({ ok: true, data: { ...row, pagada } });
+    const _cc = await prisma.ctaCte.findFirst({ where: { companyId: req.companyId, contactoTipo: 'cliente', referencia: `FAC-${row.id}`, debe: { gt: 0 } }, select: { etiquetaDeuda: true } });
+    res.json({ ok: true, data: { ...row, pagada, etiquetaDeuda: _cc?.etiquetaDeuda || null } });
   } catch (e) { next(e); }
 });
 
@@ -7075,6 +7083,10 @@ app.put('/api/facturas/:id', requireCompany, requirePermission('ventas:create'),
       // Revertir un eventual cobro de CONTADO de Consumidor final (ingreso directo a caja/banco).
       await tx.efectivo.deleteMany({ where: { companyId: req.companyId, referencia: `FACCOB-${req.params.id}` } });
       await tx.bancoMovimiento.deleteMany({ where: { companyId: req.companyId, referencia: `FACCOB-${req.params.id}` } });
+      // Preservar la CLASIFICACION de la deuda (etiquetaDeuda) que vive en la cuenta corriente:
+      // el editor de venta no la manda, asi que la leemos ANTES de borrar para no pisarla con Normal.
+      let _etiqPrev = null;
+      try { const _p = await tx.ctaCte.findFirst({ where: { companyId: req.companyId, contactoTipo: 'cliente', referencia: `FAC-${req.params.id}`, debe: { gt: 0 } }, select: { etiquetaDeuda: true } }); _etiqPrev = _p?.etiquetaDeuda || null; } catch {}
       await tx.facturaItem.deleteMany({ where: { facturaId: req.params.id } });
       const f = await tx.factura.update({
         where: { id: req.params.id },
@@ -7098,7 +7110,7 @@ app.put('/api/facturas/:id', requireCompany, requirePermission('ventas:create'),
       }
       if (_clase === 'factura') {
         if (!input.sinStock) await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'egreso', motivo: 'venta', contraparteId: input.clienteId || null, contraparteTipo: 'cliente', refPrefix: 'VTA', userId: req.user?.id || null, depositoId: input.depositoId || null });
-        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'cliente', contactoId: input.clienteId || null, refPrefix: 'FAC', motivo: 'Factura', condicion: input.condicionVenta, condicionDias: input.condicionDias, vencimientoFecha: input.vencimientoFecha || null, etiquetaDeuda: input.etiquetaDeuda || null });
+        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'cliente', contactoId: input.clienteId || null, refPrefix: 'FAC', motivo: 'Factura', condicion: input.condicionVenta, condicionDias: input.condicionDias, vencimientoFecha: input.vencimientoFecha || null, etiquetaDeuda: (input.etiquetaDeuda !== undefined ? input.etiquetaDeuda : _etiqPrev) });
       } else if (_clase === 'nota_credito') {
         await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'ingreso', motivo: 'devolucion_venta', contraparteId: input.clienteId || null, contraparteTipo: 'cliente', refPrefix: 'VTA', userId: req.user?.id || null, depositoId: input.depositoId || null });
         await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo: 'cliente', contactoId: input.clienteId || null, fecha: input.fecha,
@@ -7761,7 +7773,15 @@ app.get('/api/facturas-compra', requireCompany, requirePermission('compras:read'
       select: { referencia: true },
     });
     const pagadas = new Set(pagos.map(p => String(p.referencia || '').replace(/^FACC-/, '')));
-    res.json({ ok: true, data: facturas.map(f => ({ ...f, pagada: pagadas.has(f.id) })) });
+    // Clasificación de la deuda (etiquetaDeuda) vive en la cuenta corriente (fila del debe),
+    // no en la factura. La traemos acá para que el editor de la factura cargue el valor REAL
+    // y, al guardar, no lo pise con "Normal".
+    const clasRows = await prisma.ctaCte.findMany({
+      where: { companyId: req.companyId, contactoTipo: 'proveedor', referencia: { startsWith: 'FACC-' }, debe: { gt: 0 } },
+      select: { referencia: true, etiquetaDeuda: true },
+    });
+    const clasMap = {}; clasRows.forEach(r => { clasMap[String(r.referencia || '').replace(/^FACC-/, '')] = r.etiquetaDeuda || null; });
+    res.json({ ok: true, data: facturas.map(f => ({ ...f, pagada: pagadas.has(f.id), etiquetaDeuda: clasMap[f.id] || null })) });
   } catch (e) { next(e); }
 });
 
@@ -8253,6 +8273,10 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
       const _numU  = _esInt ? existing.numero : input.numero;
       let _numIntU = (input.numeroInterno !== undefined) ? (String(input.numeroInterno || '').trim() || null) : (existing.numeroInterno || null);
       if (_esInt && !_numIntU) _numIntU = existing.numeroInterno;
+      // Preservar la CLASIFICACION de la deuda (etiquetaDeuda) si no viene en el body:
+      // la leemos ANTES de borrar para no pisarla con Normal al editar.
+      let _etiqPrevC = null;
+      try { const _p = await tx.ctaCte.findFirst({ where: { companyId: req.companyId, contactoTipo: 'proveedor', referencia: `FACC-${req.params.id}`, debe: { gt: 0 } }, select: { etiquetaDeuda: true } }); _etiqPrevC = _p?.etiquetaDeuda || null; } catch {}
       // revertir lo anterior
       await borrarMovimientosDeFactura(tx, { companyId: req.companyId, refPrefix: 'CPR', facturaId: req.params.id });
       await borrarCtaCteDeFactura(tx, { companyId: req.companyId, refPrefix: 'FACC', facturaId: req.params.id });
@@ -8281,7 +8305,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
       });
       if (_clase === 'factura') {
         await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'ingreso', motivo: 'compra', contraparteId: input.proveedorId || null, contraparteTipo: 'proveedor', refPrefix: 'CPR', userId: req.user?.id || null, depositoId: input.depositoId || null });
-        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, refPrefix: 'FACC', motivo: 'Compra', condicion: input.condicionCompra, condicionDias: input.condicionDias, vencimientoFecha: _primerVto, etiquetaDeuda: input.etiquetaDeuda || null });
+        await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, refPrefix: 'FACC', motivo: 'Compra', condicion: input.condicionCompra, condicionDias: input.condicionDias, vencimientoFecha: _primerVto, etiquetaDeuda: (input.etiquetaDeuda !== undefined ? input.etiquetaDeuda : _etiqPrevC) });
       } else {
         const esNC = _clase === 'nota_credito';
         await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, fecha: input.fecha,
