@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
+      titulo:'📊 v2.499.68 — Fábrica: filtros en Carga de ticket + resumen estimado en $ en la ficha',
+      desc:'Dos mejoras del reordenamiento de la planta. (1) En <b>Carga de ticket</b> ahora hay <b>filtros</b>: <b>Desde / Hasta</b> por fecha (por defecto trae el <b>último mes</b>), por <b>tipo</b> (ingreso / egreso / canje), por <b>condición</b> y un <b>buscador</b> por cliente, producto, N° de ticket o chofer; arriba se ve cuántos tickets coinciden y el total de kilos y pesos del filtro. (2) En la <b>ficha del contacto</b> se agregó el <b>Resumen de la cuenta (estimado en $)</b>: junta el saldo real en pesos con el saldo en kilos <b>valorizado a la cotización viva de la soja</b>, así hasta los clientes que sólo tienen saldo en kilos (canje/grano) ven una <b>cifra estimada en pesos</b>. Cuarto paso del reordenamiento de la planta.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
       titulo:'🧾 v2.499.67 — Fábrica: asociar un ticket a su factura',
       desc:'Para que el ticket y la factura no figuren por separado, cada ticket tiene ahora el botón <b>🧾</b> (en <b>Carga de ticket</b> y en la <b>ficha del contacto</b>): elegís la <b>factura de venta o de compra</b> de ese cliente/proveedor y quedan <b>vinculados</b>. El N° de la factura aparece al lado del ticket. No cambia el stock ni la cuenta corriente: es el vínculo para tener todo junto y ordenado. Tercer paso del reordenamiento de la planta.' },
@@ -24366,6 +24369,9 @@ async function fichaComercialVer(){
   state._fichaData = d; state._fichaGroup = g;
   let _tks=[]; if(state.usaProduccionIndustrial){ try{ _tks=((await api('/api/tickets')).data||[]).filter(t=>t.contactoId && (t.contactoId===g.clienteId||t.contactoId===g.proveedorId)); }catch{} }
   state._fichaTickets=_tks;
+  // Cotización viva de la soja (por tonelada) para valorizar en $ los saldos en kilos.
+  let _cv={}; try{ _cv = await cargarCotizVivas(); }catch{}
+  const _sojaTn = Number((_cv||{}).SOJA||0);
   const _kg = n => (Math.round(Number(n||0)*100)/100).toLocaleString('es-AR',{maximumFractionDigits:2})+' kg';
   const chips = [ d.clienteId?'<span class="badge badge-blue text-[10px]">Cliente</span>':'', d.proveedorId?'<span class="badge badge-amber text-[10px]">Proveedor</span>':'', d.esGranos?'<span class="badge badge-green text-[10px]">🌾 Granos</span>':'', d.vinculado?'<span class="text-[10px] text-slate-400">🔗 vinculado</span>':'' ].filter(Boolean).join(' ');
   const rango = (desde||hasta) ? `<span class="text-[11px] text-slate-500">· ${desde?('desde '+desde):''} ${hasta?('hasta '+hasta):''}</span>` : '';
@@ -24449,6 +24455,25 @@ async function fichaComercialVer(){
       ${d.tieneKg?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("retiro_producto",${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)},${nom})'>📦 Retiro de producto</button>`:''}
       ${(b&&p)?`<button class="btn btn-primary text-xs" onclick='compensarForm(${JSON.stringify(b)},${JSON.stringify(p)})'>🔀 Compensar</button>`:(d.cuit?`<button class="btn btn-ghost text-xs" onclick="contactoVincularForm()">🔗 Vincular cliente↔proveedor</button>`:'')}
     </div>
+    ${(()=>{
+      // 📊 Resumen de la cuenta — estimado en $. Combina el saldo en pesos con el saldo en
+      // kilos valorizado a la cotización viva de la soja, para dar una cifra única incluso a
+      // los contactos cuyo saldo es sólo en kilos (canje/grano).
+      const netoArs = Number(d.saldoNetoArs)||0;
+      const saldoKgArs = (d.tieneKg && _sojaTn>0) ? (Number(d.saldoKg||0)/1000)*_sojaTn : null;
+      const estTotal = netoArs + (saldoKgArs||0);
+      const favTxt = v => v>=0 ? '(a tu favor)' : '(a favor del contacto)';
+      const favCol = v => v>=0 ? 'text-emerald-700' : 'text-amber-700';
+      return `<div class="kpi mb-3" style="border-left:4px solid #0f766e">
+        <div class="text-xs font-semibold text-slate-500 mb-2">📊 Resumen de la cuenta (estimado en $)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
+          <div><div class="text-[11px] text-slate-500">En pesos (neto)</div><div class="font-semibold ${favCol(netoArs)}">${fmt$(netoArs)}</div><div class="text-[10px] text-slate-400">${favTxt(netoArs)}</div></div>
+          <div><div class="text-[11px] text-slate-500">En kilos → estimado $</div>${d.tieneKg?(saldoKgArs!=null?`<div class="font-semibold ${favCol(saldoKgArs)}">${fmt$(saldoKgArs)}</div><div class="text-[10px] text-slate-400">${d.saldoKg>=0?'+':''}${_kg(d.saldoKg)}</div>`:`<div class="font-semibold text-slate-400">—</div><div class="text-[10px] text-slate-400">${d.saldoKg>=0?'+':''}${_kg(d.saldoKg)} · sin cotización</div>`):`<div class="font-semibold text-slate-400">—</div><div class="text-[10px] text-slate-400">sin saldo en kg</div>`}</div>
+          <div class="sm:border-l sm:border-slate-200"><div class="text-[11px] text-slate-500">Estimado total</div><div class="font-bold text-lg ${favCol(estTotal)}">${fmt$(estTotal)}</div><div class="text-[10px] text-slate-400">${favTxt(estTotal)}</div></div>
+        </div>
+        <div class="text-[10px] text-slate-400 mt-2">El valor en pesos del saldo en kilos es <b>estimado</b>: se valoriza a la cotización viva de la soja (${_sojaTn>0?fmt$(_sojaTn)+'/t':'no disponible'}). El neto en pesos es el saldo real de cuenta corriente.</div>
+      </div>`;
+    })()}
     <div class="kpi mb-3">
       <div class="flex flex-wrap gap-4 text-xs mb-2">
         <div>Te debe (cliente): <b class="text-emerald-700">${fmt$(d.saldoCobrar)}</b></div>
@@ -35994,16 +36019,82 @@ pages.cargaTicket = async function(){
   }catch(e){ return toast(e.message,'error'); }
   _ticketRender();
 };
+// Fecha ISO (YYYY-MM-DD) de hace un mes, para el filtro por defecto.
+function _tkDefaultDesde(){ const d=new Date(); d.setMonth(d.getMonth()-1); return d.toISOString().slice(0,10); }
+// Lee los filtros desde los inputs (si existen) a state._tkF y re-renderiza.
+function _ticketAplicarFiltro(){
+  const g=(id)=>{ const el=document.getElementById(id); return el? el.value : ''; };
+  state._tkF = {
+    desde: g('tkf-desde'), hasta: g('tkf-hasta'),
+    modo: g('tkf-modo'), cond: g('tkf-cond'),
+    texto: (g('tkf-texto')||'').trim().toLowerCase()
+  };
+  _ticketRender();
+}
+function _ticketLimpiarFiltro(){ state._tkF = { desde:'', hasta:'', modo:'', cond:'', texto:'' }; _ticketRender(); }
+// Devuelve las filas que pasan los filtros actuales.
+function _ticketFiltradas(rows){
+  if(!state._tkF){ state._tkF = { desde:_tkDefaultDesde(), hasta:'', modo:'', cond:'', texto:'' }; }
+  const f = state._tkF;
+  return (rows||[]).filter(r=>{
+    const fe = String(r.fecha||'').slice(0,10);
+    if(f.desde && fe && fe < f.desde) return false;
+    if(f.hasta && fe && fe > f.hasta) return false;
+    if(f.modo && r.modo !== f.modo) return false;
+    if(f.cond && String(r.condicionPago||'') !== f.cond) return false;
+    if(f.texto){
+      const hay = [r.contactoNombre, r.productoNombre, r.canjeProductoNombre, r.nroTicket, r.nroTicketRetiro, r.chofer, r.patente]
+        .map(x=>String(x||'').toLowerCase()).join(' ');
+      if(!hay.includes(f.texto)) return false;
+    }
+    return true;
+  });
+}
 function _ticketRender(){
-  const rows = state._tickets||[];
+  const all = state._tickets||[];
+  const rows = _ticketFiltradas(all);
+  const f = state._tkF;
   const badge = (m)=>{ const x=TK_MODOS[m]||{}; return `<span class="badge" style="background:${x.col}1a;color:${x.col}">${x.ico||''} ${x.lbl? x.lbl.split(' ')[0] : m}</span>`; };
   const condTxt = { a_cuenta_kg:'A cuenta (kg)', contado:'Contado', '15':'15 días', '30':'30 días' };
+  const hayFiltro = !!(f.desde||f.hasta||f.modo||f.cond||f.texto);
+  const totalKg = rows.reduce((a,r)=>a+(Number(r.kgNetoFinal)||0),0);
+  const totalMonto = rows.reduce((a,r)=>a+(Number(r.montoPesos)||0),0);
+  const filtroBar = `
+    <div class="kpi mb-4" style="border-left:4px solid #7c3aed">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">
+        <div><label class="label text-xs">Desde</label><input id="tkf-desde" type="date" class="input text-sm" value="${esc(f.desde||'')}" onchange="_ticketAplicarFiltro()"/></div>
+        <div><label class="label text-xs">Hasta</label><input id="tkf-hasta" type="date" class="input text-sm" value="${esc(f.hasta||'')}" onchange="_ticketAplicarFiltro()"/></div>
+        <div><label class="label text-xs">Tipo</label>
+          <select id="tkf-modo" class="input text-sm" onchange="_ticketAplicarFiltro()">
+            <option value="">Todos</option>
+            <option value="ingreso" ${f.modo==='ingreso'?'selected':''}>Ingreso</option>
+            <option value="egreso" ${f.modo==='egreso'?'selected':''}>Egreso</option>
+            <option value="canje" ${f.modo==='canje'?'selected':''}>Canje</option>
+          </select>
+        </div>
+        <div><label class="label text-xs">Condición</label>
+          <select id="tkf-cond" class="input text-sm" onchange="_ticketAplicarFiltro()">
+            <option value="">Todas</option>
+            <option value="a_cuenta_kg" ${f.cond==='a_cuenta_kg'?'selected':''}>A cuenta (kg)</option>
+            <option value="contado" ${f.cond==='contado'?'selected':''}>Contado</option>
+            <option value="15" ${f.cond==='15'?'selected':''}>15 días</option>
+            <option value="30" ${f.cond==='30'?'selected':''}>30 días</option>
+          </select>
+        </div>
+        <div class="col-span-2"><label class="label text-xs">Buscar (cliente, producto, N°, chofer…)</label><input id="tkf-texto" class="input text-sm" value="${esc(f.texto||'')}" oninput="clearTimeout(window._tkfT);window._tkfT=setTimeout(_ticketAplicarFiltro,300)" placeholder="Escribí para filtrar…"/></div>
+      </div>
+      <div class="flex items-center justify-between flex-wrap gap-2 mt-2">
+        <div class="text-xs text-slate-500">${hayFiltro?'<button class="btn btn-ghost text-xs" onclick="_ticketLimpiarFiltro()">✕ Limpiar filtros</button>':''}</div>
+        <div class="text-xs text-slate-600">Mostrando <b>${rows.length}</b> de ${all.length} · <b>${totalKg.toLocaleString('es-AR')}</b> kg · <b>${fmt$(totalMonto)}</b></div>
+      </div>
+    </div>`;
   $('#page-body').innerHTML = `
-    <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
-      <div class="text-sm text-slate-500">${rows.length} ticket${rows.length===1?'':'s'} cargado${rows.length===1?'':'s'}. Cada ticket mueve stock y va a la cuenta del cliente/proveedor.</div>
+    <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
+      <div class="text-sm text-slate-500">${all.length} ticket${all.length===1?'':'s'} cargado${all.length===1?'':'s'} en total. Cada ticket mueve stock y va a la cuenta del cliente/proveedor.</div>
       ${can('stock:create')?`<button class="btn btn-primary" onclick="ticketForm()">🎫 Nuevo ticket</button>`:''}
     </div>
-    ${rows.length===0 ? `<div class="stub-card">Todavía no cargaste tickets. Tocá <b>Nuevo ticket</b> para registrar un ingreso, egreso o canje.</div>` : `
+    ${all.length===0 ? `<div class="stub-card">Todavía no cargaste tickets. Tocá <b>Nuevo ticket</b> para registrar un ingreso, egreso o canje.</div>` : filtroBar+`
+    ${rows.length===0 ? `<div class="stub-card">Ningún ticket coincide con los filtros. <button class="btn btn-ghost text-xs" onclick="_ticketLimpiarFiltro()">Limpiar filtros</button></div>` : `
     <div class="overflow-x-auto border border-slate-200 rounded-lg">
       <table class="min-w-full text-sm">
         <thead class="bg-slate-50 text-slate-600"><tr>
@@ -36031,7 +36122,7 @@ function _ticketRender(){
           </tr>`).join('')}
         </tbody>
       </table>
-    </div>`}`;
+    </div>`}`}`;
 }
 function _ticketOpts(list, sel){
   // Deduplicar contactos repetidos (mismo CUIT, o mismo nombre si no hay CUIT): la base
