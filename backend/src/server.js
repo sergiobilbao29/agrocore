@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.66';
+const AGROCORE_VERSION = '2.499.67';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -14481,6 +14481,28 @@ app.delete('/api/tickets/:id', requireCompany, requirePermission('stock:delete')
       await tx.ticket.delete({ where: { id: t.id } });
     });
     res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+// Asociar (o desvincular) un ticket a una factura, para que no figuren por separado.
+// No toca stock ni cuenta corriente: es solo el vinculo visual + N denormalizado.
+app.put('/api/tickets/:id/factura', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const t = await prisma.ticket.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!t) return res.status(404).json({ ok: false, error: 'Ticket no encontrado' });
+    const facturaId = (req.body && req.body.facturaId) || null;
+    const facturaTipo = (req.body && req.body.facturaTipo === 'compra') ? 'compra' : 'venta';
+    if (!facturaId) {
+      const row = await prisma.ticket.update({ where: { id: t.id }, data: { facturaId: null, facturaNro: null } });
+      return res.json({ ok: true, data: row });
+    }
+    const f = facturaTipo === 'compra'
+      ? await prisma.facturaCompra.findFirst({ where: { id: facturaId, companyId: req.companyId } })
+      : await prisma.factura.findFirst({ where: { id: facturaId, companyId: req.companyId } });
+    if (!f) return res.status(404).json({ ok: false, error: 'Factura no encontrada' });
+    const pre = facturaTipo === 'compra' ? 'FC' : (f.clase === 'nota_credito' ? 'NC' : f.clase === 'nota_debito' ? 'ND' : 'FA');
+    const nro = `${pre} ${f.tipo || ''} ${String(f.puntoVenta || 0).padStart(4, '0')}-${String(f.numero || 0).padStart(8, '0')}`.replace(/\s+/g, ' ').trim();
+    const row = await prisma.ticket.update({ where: { id: t.id }, data: { facturaId, facturaNro: nro } });
+    res.json({ ok: true, data: row });
   } catch (e) { next(e); }
 });
 

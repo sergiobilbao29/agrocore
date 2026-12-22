@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
+      titulo:'🧾 v2.499.67 — Fábrica: asociar un ticket a su factura',
+      desc:'Para que el ticket y la factura no figuren por separado, cada ticket tiene ahora el botón <b>🧾</b> (en <b>Carga de ticket</b> y en la <b>ficha del contacto</b>): elegís la <b>factura de venta o de compra</b> de ese cliente/proveedor y quedan <b>vinculados</b>. El N° de la factura aparece al lado del ticket. No cambia el stock ni la cuenta corriente: es el vínculo para tener todo junto y ordenado. Tercer paso del reordenamiento de la planta.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
       titulo:'🔁 v2.499.66 — Fábrica: la cuenta de canje en la ficha, bien detallada',
       desc:'En la <b>ficha del contacto</b>, el <b>detalle de canje</b> ahora muestra, ticket por ticket, el <b>N° de entrega</b> y el <b>N° de retiro</b> por separado, lo que <b>entregó</b> (grano), lo que <b>le corresponde</b>, lo que <b>retiró</b> y el <b>saldo a favor</b> que le va quedando (en rojo si retiró de más), con el ✏️ para corregir ese ticket al toque. Y en la lista de <b>Tickets del contacto</b>, cada canje se ve claro: <b>↙</b> lo que entra (grano) y <b>↗</b> lo que retira (producto), con los dos números de ticket — se terminó el "soja, 0 kg". Segundo paso del reordenamiento de la planta.' },
@@ -24429,8 +24432,8 @@ async function fichaComercialVer(){
           : _kg(t.kgNetoFinal);
         return `<tr>
           <td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td class="whitespace-nowrap">${_TKM[t.modo]||t.modo}</td><td class="whitespace-nowrap">${nros}</td>
-          <td>${prod}</td><td class="text-right">${kg}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}</td>
-          <td class="text-center">${can('stock:create')?`<button class="text-slate-500 hover:text-slate-800" title="Editar" onclick='ticketEditarFicha(${JSON.stringify(t.id)})'>✏️</button>`:''}</td></tr>`;
+          <td>${prod}</td><td class="text-right">${kg}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}${t.facturaNro?`<div class="text-[10px] text-emerald-700 whitespace-nowrap">🧾 ${esc(t.facturaNro)}</div>`:''}</td>
+          <td class="text-center whitespace-nowrap">${can('stock:create')?`<button class="text-slate-500 hover:text-emerald-700 mr-1" title="${t.facturaNro?'Factura asociada':'Asociar a factura'}" onclick='ticketFacturaForm(${JSON.stringify(t.id)})'>🧾</button><button class="text-slate-500 hover:text-slate-800" title="Editar" onclick='ticketEditarFicha(${JSON.stringify(t.id)})'>✏️</button>`:''}</td></tr>`;
       }).join('')}</tbody></table></div>
       <div class="text-[10px] text-slate-400 mt-1">En canje: <b>E</b> = N° de entrega, <b>R</b> = N° de retiro · <b>↙</b> lo que entra (grano), <b>↗</b> lo que retira (producto).</div>
     </div>` : '';
@@ -36017,10 +36020,11 @@ function _ticketRender(){
             <td class="px-3 py-2">${esc(r.contactoNombre||'—')}</td>
             <td class="px-3 py-2">${esc(r.productoNombre||'—')}${r.modo==='canje'&&r.canjeProductoNombre?` → ${esc(r.canjeProductoNombre)}`:''}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">${(Number(r.kgNetoFinal||0)).toLocaleString('es-AR')}</td>
-            <td class="px-3 py-2">${condTxt[r.condicionPago]||r.condicionPago||'—'}</td>
+            <td class="px-3 py-2">${condTxt[r.condicionPago]||r.condicionPago||'—'}${r.facturaNro?`<div class="text-[10px] text-emerald-700 whitespace-nowrap" title="Factura asociada">🧾 ${esc(r.facturaNro)}</div>`:''}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">${r.montoPesos?fmt$(r.montoPesos):'—'}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">
               <button class="btn btn-ghost text-xs" onclick='ticketVer(${JSON.stringify(r.id)})'>👁️</button>
+              ${can('stock:create')?`<button class="btn btn-ghost text-xs" title="${r.facturaNro?'Factura asociada':'Asociar a factura'}" onclick='ticketFacturaForm(${JSON.stringify(r.id)})'>🧾</button>`:''}
               ${can('stock:create')?`<button class="btn btn-ghost text-xs" title="Editar" onclick='ticketEditar(${JSON.stringify(r.id)})'>✏️</button>`:''}
               ${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='ticketDel(${JSON.stringify(r.id)})'>🗑️</button>`:''}
             </td>
@@ -36385,6 +36389,33 @@ async function ticketEditarFicha(id){
     try{ await cargarCotizVivas(); }catch{}
   }catch(e){ return toast(e.message,'error'); }
   ticketForm(t);
+}
+// Asociar un ticket a su factura (que no figuren por separado). No toca stock ni cuenta.
+async function ticketFacturaForm(id){
+  const t=(state._tickets||[]).find(x=>x.id===id) || (state._fichaTickets||[]).find(x=>x.id===id);
+  if(!t) return toast('No encontré el ticket','warn');
+  if(!t.contactoId) return toast('Este ticket no tiene un cliente/proveedor registrado, no se puede asociar a una factura.','warn');
+  const esCompra = t.contactoTipo==='proveedor'; const tipo = esCompra?'compra':'venta';
+  let facs=[];
+  try{ const r=await api(esCompra?'/api/facturas-compra':'/api/facturas'); facs=(r.data||[]).filter(f=> esCompra ? (f.proveedorId===t.contactoId) : (f.clienteId===t.contactoId)); }
+  catch(e){ return toast(e.message,'error'); }
+  facs.sort((a,b)=>new Date(b.fecha)-new Date(a.fecha));
+  const lbl=f=>{ const pre=esCompra?'FC':(f.clase==='nota_credito'?'NC':f.clase==='nota_debito'?'ND':'FA'); return `${pre} ${f.tipo||''} ${String(f.puntoVenta||0).padStart(4,'0')}-${String(f.numero||0).padStart(8,'0')}`.replace(/\s+/g,' ').trim(); };
+  const opts=facs.map(f=>`<option value="${esc(f.id)}" ${t.facturaId===f.id?'selected':''}>${esc(lbl(f))} · ${fmtFecha(f.fecha)} · ${fmt$(f.total||0)}</option>`).join('');
+  openModal({ title:'🧾 Asociar ticket a una factura', size:'max-w-lg', body:`
+    <div class="text-sm text-slate-600 mb-3">Vinculá este ticket (<b>${esc((TK_MODOS[t.modo]||{}).lbl||t.modo)}</b>${t.nroTicket?' N° '+esc(t.nroTicket):''}${t.contactoNombre?' · '+esc(t.contactoNombre):''}) con su <b>factura de ${esCompra?'compra':'venta'}</b> para que figuren juntos. No cambia el stock ni la cuenta corriente.</div>
+    ${facs.length?`<label class="label">Factura</label><select id="tk-fac-sel" class="input"><option value="">— Sin factura (desvincular) —</option>${opts}</select>`
+      :`<div class="text-sm text-amber-700">No hay facturas de ${esCompra?'compra':'venta'} de este contacto. Generá primero la factura y después asociala desde acá.</div>`}`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>${facs.length?`<button class="btn btn-primary" onclick='ticketFacturaSave(${JSON.stringify(id)},"${tipo}")'>Guardar</button>`:''}` });
+}
+async function ticketFacturaSave(id,tipo){
+  const facturaId=(document.getElementById('tk-fac-sel')||{}).value||null;
+  try{
+    await api('/api/tickets/'+id+'/factura',{method:'PUT',body:JSON.stringify({facturaId, facturaTipo:tipo})});
+    toast(facturaId?'Ticket asociado a la factura':'Ticket desvinculado','success'); closeModal();
+    if(state.currentPage==='fichaComercial' && typeof fichaComercialVer==='function'){ try{ fichaComercialVer(); }catch(_){ } }
+    else { try{ state._tickets=(await api('/api/tickets')).data||[]; _ticketRender(); }catch(_){ } }
+  }catch(e){ toast(e.message,'error'); }
 }
 // Rellena el formulario con los datos de un ticket existente (para editarlo).
 function _ticketPrefill(t){

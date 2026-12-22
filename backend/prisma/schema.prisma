@@ -4128,6 +4128,8 @@ model Ticket {
   chequeId       String?  // cheque generado
   // Vinculos / estado
   referencia     String?  // TICKET-<id> (para revertir movimientos/ctacte)
+  facturaId      String?  // factura asociada (cuando el ticket se facturo), para verlos juntos
+  facturaNro     String?  // N de la factura asociada (denormalizado, ej "A 0001-00001234")
   observaciones  String?
   estado         String   @default("activo") // 'activo' | 'anulado'
   userId         String?
