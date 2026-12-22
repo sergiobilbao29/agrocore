@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
+      titulo:'🎫 v2.499.65 — Fábrica: ahora podés EDITAR un ticket (y bruto/tara en el retiro del canje)',
+      desc:'En <b>Carga de ticket</b>, cada fila tiene el botón <b>✏️ Editar</b>: corregís lo que esté mal (por ejemplo un canje que quedó sin el % de paridad) <b>sin tener que borrarlo y recargarlo</b>. Al guardar, el sistema revierte y vuelve a aplicar solo lo que corresponde (stock, cuenta corriente, caja/banco), sin duplicar nada. Además, en el <b>retiro del canje</b> ahora podés cargar <b>bruto y tara</b> y el neto sale solo (antes solo se podía poner el neto a mano). Primer paso del reordenamiento de la planta que pidió la parte de Fábrica.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'21/12/2026',
       titulo:'📘 v2.499.64 — Instructivo, manual y bot al día con las 7 herramientas del contratista',
       desc:'Pusimos al día la documentación: el <b>instructivo PDF</b> "Herramientas para contratistas rurales" (en Ayuda) y el <b>manual web</b> ahora incluyen también <b>Presupuesto</b>, <b>Traslado y flete</b> y <b>Recambio de máquina</b>; y el asistente <b>Cora</b> (en el sistema y en la web) ya sabe explicarlas y te lleva a la herramienta que corresponde.' },
@@ -36003,6 +36006,7 @@ function _ticketRender(){
             <td class="px-3 py-2 text-right whitespace-nowrap">${r.montoPesos?fmt$(r.montoPesos):'—'}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">
               <button class="btn btn-ghost text-xs" onclick='ticketVer(${JSON.stringify(r.id)})'>👁️</button>
+              ${can('stock:create')?`<button class="btn btn-ghost text-xs" title="Editar" onclick='ticketEditar(${JSON.stringify(r.id)})'>✏️</button>`:''}
               ${can('stock:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='ticketDel(${JSON.stringify(r.id)})'>🗑️</button>`:''}
             </td>
           </tr>`).join('')}
@@ -36090,13 +36094,15 @@ function ticketForm(pre){
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">${calidadInputs}</div>
     </details>
     <div class="tk-canje-box kpi mb-3" style="display:none;border-left:4px solid #6d28d9">
-      <div class="font-semibold text-slate-800 mb-2">📦 Egreso — producto que entrega la planta</div>
+      <div class="font-semibold text-slate-800 mb-2">📦 Egreso — producto que entrega / retira la planta</div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="sm:col-span-2"><label class="label text-xs">Producto a entregar</label><select id="tk-canjeprod" class="input">${_ticketProdOpts(null)}</select></div>
-        <div><label class="label text-xs">Depósito (salida)</label><select id="tk-canjedep" class="input">${depOpts}</select></div>
-        <div><label class="label text-xs">Kg a entregar</label><input id="tk-canjekg" type="number" step="0.01" class="input" oninput="this.dataset.manual='1'"/></div>
+        <div class="sm:col-span-2"><label class="label text-xs">Depósito (salida)</label><select id="tk-canjedep" class="input">${depOpts}</select></div>
+        <div><label class="label text-xs">Bruto retiro (kg)</label><input id="tk-canjebruto" type="number" step="0.01" class="input" oninput="ticketCanjePesada()" placeholder="opcional"/></div>
+        <div><label class="label text-xs">Tara retiro (kg)</label><input id="tk-canjetara" type="number" step="0.01" class="input" oninput="ticketCanjePesada()" placeholder="opcional"/></div>
+        <div class="sm:col-span-2"><label class="label text-xs">Kg a entregar / retirar (neto)</label><input id="tk-canjekg" type="number" step="0.01" class="input" oninput="this.dataset.manual='1'"/></div>
       </div>
-      <div class="text-xs text-slate-500 mt-2">El <b>kg a entregar</b> se calcula solo con la paridad y lo que ingresó (podés ajustarlo a mano).</div>
+      <div class="text-xs text-slate-500 mt-2">Si cargás <b>bruto y tara</b> del retiro, el neto sale solo. Si no, el <b>kg a entregar</b> se calcula con la paridad y lo que ingresó (podés ajustarlo a mano).</div>
       <label class="text-xs flex items-center gap-1 mt-2 text-slate-700"><input type="checkbox" id="tk-canje-retira" checked onchange="ticketCanjeRetira()"/> <b>El cliente retira este producto ahora</b> (sale de stock)</label>
       <div id="tk-canje-noretira-msg" class="text-[11px] text-amber-700 mt-1" style="display:none">↪️ Solo entrada: <b>no sale nada de stock</b>. El "kg a entregar" queda como lo que le corresponde (saldo a favor), para retirar más adelante.</div>
     </div>
@@ -36137,15 +36143,18 @@ function ticketForm(pre){
     </div>
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
   state._tkCajaOpts = cajaOpts; state._tkBancoOpts = bancoOpts; // para construir filas de pago combinado
-  openModal({ title:'Nuevo ticket', size:'max-w-3xl', body,
-    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button id="tk-btn-save" class="btn btn-primary" onclick="ticketSave()">Guardar ticket</button>` });
-  // Contacto preseleccionado (ej. abierto desde la Ficha Cliente/Proveedor).
+  const editando = !!(pre && pre.id);
+  state._tkEditId = editando ? pre.id : null;
+  openModal({ title: editando ? '✏️ Editar ticket' : 'Nuevo ticket', size:'max-w-3xl', body,
+    footer:`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button id="tk-btn-save" class="btn btn-primary" onclick="ticketSave()">${editando?'Guardar cambios':'Guardar ticket'}</button>` });
+  // Contacto preseleccionado (ej. abierto desde la Ficha Cliente/Proveedor, caso NUEVO).
   ticketModo((pre && pre.modo) || 'ingreso');
-  if (pre && pre.contactoId) {
+  if (pre && pre.contactoId && !editando) {
     const sel = document.getElementById('tk-contacto');
     if (sel) { const o=[...sel.options].find(x=>x.value===pre.contactoId); if(o) sel.value=pre.contactoId; }
   }
   ticketCond();
+  if (editando) _ticketPrefill(pre);
 }
 // Abrir el form de ticket desde la Ficha Cliente/Proveedor (asegura caches y presetea el contacto).
 async function ticketNuevoDesde(contactoTipo, contactoId){
@@ -36338,6 +36347,44 @@ function ticketCanjeRetira(){
   if(msg) msg.style.display = retira ? 'none' : '';
   if(dep){ dep.disabled = !retira; dep.style.opacity = retira ? '1' : '0.5'; }
 }
+// Canje: si cargan bruto y tara del retiro, el neto a entregar sale solo.
+function ticketCanjePesada(){
+  const v=id=>Number((document.getElementById(id)||{}).value)||0;
+  const b=v('tk-canjebruto'), t=v('tk-canjetara'); const kg=document.getElementById('tk-canjekg');
+  if(kg && b>0){ kg.value=Math.round((b-t)*100)/100; kg.dataset.manual='1'; }
+}
+// Abrir el ticket en modo EDICIÓN (reusa el mismo formulario).
+function ticketEditar(id){
+  const t=(state._tickets||[]).find(x=>x.id===id); if(!t) return toast('No encontré el ticket','warn');
+  ticketForm(t);
+}
+// Rellena el formulario con los datos de un ticket existente (para editarlo).
+function _ticketPrefill(t){
+  const set=(id,val)=>{ const e=document.getElementById(id); if(e!=null) e.value=(val==null?'':val); };
+  set('tk-fecha', t.fecha?String(t.fecha).slice(0,10):'');
+  set('tk-nro', t.nroTicket||''); set('tk-nro2', t.nroTicketRetiro||'');
+  const cont=document.getElementById('tk-contacto');
+  if(cont){ if(t.contactoId && [...cont.options].some(o=>o.value===t.contactoId)) cont.value=t.contactoId; else set('tk-contacto-libre', t.contactoNombre||''); }
+  const prod=document.getElementById('tk-prod');
+  if(prod){ if(t.productoId && [...prod.options].some(o=>o.value===t.productoId)) prod.value=t.productoId; else set('tk-prod-libre', t.productoNombre||''); }
+  set('tk-dep', t.depositoId||''); set('tk-chofer', t.chofer||''); set('tk-patente', t.patente||'');
+  set('tk-bruto', t.kgBruto!=null?t.kgBruto:''); set('tk-tara', t.kgTara!=null?t.kgTara:'');
+  set('tk-neto', t.kgNeto!=null?t.kgNeto:''); set('tk-merma', t.mermaPct!=null?t.mermaPct:'');
+  const cal=t.calidad||{}; document.querySelectorAll('[data-cal]').forEach(el=>{ const k=el.getAttribute('data-cal'); if(cal[k]!=null) el.value=cal[k]; });
+  if(t.modo==='canje'){
+    const cj=document.getElementById('tk-canjeprod'); if(cj && t.canjeProductoId && [...cj.options].some(o=>o.value===t.canjeProductoId)) cj.value=t.canjeProductoId;
+    set('tk-canjedep', t.canjeDepositoId||''); set('tk-canjeporc', t.canjePorc!=null?t.canjePorc:'');
+    set('tk-canjebruto', t.canjeKgBruto!=null?t.canjeKgBruto:''); set('tk-canjetara', t.canjeKgTara!=null?t.canjeKgTara:'');
+    const kg=document.getElementById('tk-canjekg'); if(kg){ kg.value=t.canjeKg!=null?t.canjeKg:''; if(t.canjeKg!=null) kg.dataset.manual='1'; }
+    const chk=document.getElementById('tk-canje-retira'); if(chk){ chk.checked=!!(Number(t.canjeKg)>0); ticketCanjeRetira(); }
+  }
+  set('tk-cond', t.condicionPago||'a_cuenta_kg');
+  set('tk-cotiz', t.cotizacion!=null?t.cotizacion:''); set('tk-desc', t.descuento!=null?t.descuento:''); set('tk-iva', t.iva!=null?t.iva:'');
+  const monto=document.getElementById('tk-monto'); if(monto){ monto.value=t.montoPesos!=null?t.montoPesos:''; monto.dataset.manual='1'; }
+  ticketCond();
+  ticketRecalc(true);
+  if(t.condicionPago==='contado'){ const cont2=document.getElementById('tk-pagos'); if(cont2){ cont2.innerHTML=''; tkPagoAdd(true); } toast('Editás un ticket de contado: volvé a cargar los medios de pago (se recrean al guardar).','info'); }
+}
 async function ticketSave(){
   if(window._tkSaving) return;   // anti doble-click/doble-tap: evita que se cargue el ticket duplicado
   const g=(id)=>(document.getElementById(id)||{}).value;
@@ -36396,6 +36443,7 @@ async function ticketSave(){
     const retiraAhora = !!(document.getElementById('tk-canje-retira')||{checked:true}).checked;
     payload.canjeProductoId=canjeSel.value||null; payload.canjeProductoNombre=canjeSel.value?(canjeOpt?.dataset.nombre||null):null;
     payload.canjePorc=gn('tk-canjeporc')||null;
+    payload.canjeKgBruto = gn('tk-canjebruto')||null; payload.canjeKgTara = gn('tk-canjetara')||null;
     payload.canjeKg = retiraAhora ? (gn('tk-canjekg')||null) : 0;
     payload.canjeDepositoId=g('tk-canjedep')||g('tk-dep')||null;
   }
@@ -36418,17 +36466,20 @@ async function ticketSave(){
       }
     }
   }
+  const editId = state._tkEditId || null;
   window._tkSaving=true;
   const _btn=document.getElementById('tk-btn-save'); if(_btn){ _btn.disabled=true; _btn.textContent='Guardando…'; }
   try{
-    await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
-    toast('Ticket guardado','success'); closeModal();
+    if(editId) await api('/api/tickets/'+editId,{ method:'PUT', body: JSON.stringify(payload) });
+    else await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
+    state._tkEditId=null;
+    toast(editId?'Ticket actualizado':'Ticket guardado','success'); closeModal();
     delete state.cache.stockMap;
     state._tickets = (await api('/api/tickets')).data||[];
     // Refrescar la pantalla desde la que se abrió (Carga de ticket o Ficha del contacto).
     if (state.currentPage==='fichaComercial' && typeof fichaComercialVer==='function') { try{ fichaComercialVer(); }catch(_){} }
     else { _ticketRender(); }
-  }catch(e){ toast(e.message,'error'); const b=document.getElementById('tk-btn-save'); if(b){ b.disabled=false; b.textContent='Guardar ticket'; } }
+  }catch(e){ toast(e.message,'error'); const b=document.getElementById('tk-btn-save'); if(b){ b.disabled=false; b.textContent=editId?'Guardar cambios':'Guardar ticket'; } }
   finally{ window._tkSaving=false; }
 }
 async function ticketDel(id){

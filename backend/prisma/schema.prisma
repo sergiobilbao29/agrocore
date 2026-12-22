@@ -4110,7 +4110,9 @@ model Ticket {
   canjeProductoId String? // producto que entrega la planta en el canje (expeller, aceite...)
   canjeProductoNombre String?
   canjePorc      Float?   // % / paridad del canje
-  canjeKg        Float?   // kg del producto entregado en canje
+  canjeKgBruto   Float?   // pesada del retiro: bruto (opcional)
+  canjeKgTara    Float?   // pesada del retiro: tara (opcional)
+  canjeKg        Float?   // kg del producto entregado/retirado en canje (neto)
   canjeDepositoId String?
   // Condicion de pago y valorizacion
   condicionPago  String   @default("a_cuenta_kg") // 'a_cuenta_kg' | 'contado' | '15' | '30'

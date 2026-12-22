@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.64';
+const AGROCORE_VERSION = '2.499.65';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -14311,155 +14311,173 @@ app.get('/api/tickets', requireCompany, async (req, res, next) => {
     res.json({ ok: true, data });
   } catch (e) { next(e); }
 });
+// Revierte TODOS los efectos de un ticket (stock, cta cte, caja, banco, cheque) por su referencia.
+async function _ticketRevertirEfectos(tx, companyId, t) {
+  const ref = 'TICKET-' + t.id;
+  await tx.movimiento.deleteMany({ where: { companyId, referencia: ref } });
+  await tx.ctaCte.deleteMany({ where: { companyId, referencia: ref } });
+  await tx.canjeCtaMov.deleteMany({ where: { companyId, referencia: ref } });
+  await tx.efectivo.deleteMany({ where: { companyId, referencia: ref } });
+  await tx.bancoMovimiento.deleteMany({ where: { companyId, referencia: ref } });
+  if (t.chequeId) { try { await tx.cheque.delete({ where: { id: t.chequeId } }); } catch (_) {} }
+}
+// Aplica los efectos de un ticket (stock + cta cte / cobro-pago). C = valores ya calculados.
+async function _ticketAplicarEfectos(tx, companyId, userId, t, d, C) {
+  const ref = 'TICKET-' + t.id;
+  const nom = C.contactoNombre ? (' · ' + C.contactoNombre) : '';
+  if (C.productoId && !d.yaEnStock) {
+    if (C.modo === 'ingreso' || C.modo === 'canje') {
+      await tx.movimiento.create({ data: { companyId, productoId: C.productoId, fecha: C.fecha, tipo: 'ingreso', motivo: C.modo === 'canje' ? 'canje' : 'compra', cantidad: C.kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: C.contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket ' + C.modo + nom, userId } });
+    }
+    if (C.modo === 'egreso') {
+      await tx.movimiento.create({ data: { companyId, productoId: C.productoId, fecha: C.fecha, tipo: 'egreso', motivo: 'venta', cantidad: C.kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: C.contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket egreso' + nom, userId } });
+    }
+  }
+  if (C.modo === 'canje' && C.canjeProductoId && C.canjeKg > 0 && !d.yaEnStock) {
+    await tx.movimiento.create({ data: { companyId, productoId: C.canjeProductoId, fecha: C.fecha, tipo: 'egreso', motivo: 'canje', cantidad: C.canjeKg, depositoId: d.canjeDepositoId || null, referencia: ref, contraparteTipo: C.contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket canje: entrega' + nom, userId } });
+  }
+  if (C.modo !== 'canje' && !d.yaPagado) {
+    const synthFactura = { id: t.id, fecha: C.fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: C.montoPesos };
+    if (C.condicionPago === 'a_cuenta_kg') {
+      await crearCtaCteDesdeFactura(tx, { companyId, factura: { ...synthFactura, moneda: C.granoMoneda, cotizacion: C.cotizacion || null, total: _round2(C.kgNetoFinal / 1000) }, contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + C.modo, condicionDias: null });
+    } else if (C.condicionPago === '15' || C.condicionPago === '30') {
+      await crearCtaCteDesdeFactura(tx, { companyId, factura: synthFactura, contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + C.modo, condicionDias: Number(C.condicionPago) });
+    } else if (C.condicionPago === 'contado' && C.montoPesos > 0) {
+      const entra = C.modo === 'egreso';
+      const concepto = 'Ticket ' + C.modo + (d.nroTicket ? ' N° ' + d.nroTicket : '') + nom;
+      const pagos = (Array.isArray(d.pagos) && d.pagos.length)
+        ? d.pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, caja: p.caja || null, bancoCuentaId: p.bancoCuentaId || null, chequeNro: p.chequeNro || null, chequeFechaPago: p.chequeFechaPago || null })).filter(p => p.monto > 0)
+        : [{ metodo: C.metodoPago, monto: C.montoPesos, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null, chequeNro: d.chequeNro || null, chequeFechaPago: d.chequeFechaPago || null }];
+      let primerCheque = null, sumaMedios = 0;
+      for (const p of pagos) {
+        sumaMedios += Number(p.monto) || 0;
+        if (p.metodo === 'efectivo') {
+          await tx.efectivo.create({ data: { companyId, fecha: C.fecha, tipo: entra ? 'ingreso' : 'egreso', concepto, monto: p.monto, caja: p.caja || null, clasificacion: 'empresa', referencia: ref } });
+        } else if (p.metodo === 'cheque') {
+          const chq = await tx.cheque.create({ data: { companyId, tipo: entra ? 'terceros' : 'propio', formato: 'fisico', nroCheque: String(p.chequeNro || 's/n'), fechaEmision: C.fecha, fechaPago: p.chequeFechaPago ? new Date(p.chequeFechaPago) : C.fecha, monto: p.monto, estado: 'en_cartera', enPoderDe: p.caja || null, librador: !entra ? (C.contactoNombre || null) : null, endosante: entra ? (C.contactoNombre || null) : null, observaciones: concepto } });
+          if (!primerCheque) primerCheque = chq.id;
+        } else if (p.metodo === 'transferencia' && p.bancoCuentaId) {
+          await tx.bancoMovimiento.create({ data: { companyId, cuentaId: p.bancoCuentaId, fecha: C.fecha, tipo: entra ? 'transferencia_in' : 'transferencia_out', concepto, monto: p.monto, contraparte: C.contactoNombre || null, referencia: ref } });
+        }
+      }
+      if (primerCheque) await tx.ticket.update({ where: { id: t.id }, data: { chequeId: primerCheque } });
+      const difMedios = _round2(sumaMedios - C.montoPesos);
+      if (d.contactoId && Math.abs(difMedios) > 0.01) {
+        if (difMedios < 0) {
+          await tx.ctaCte.create({ data: { companyId, contactoTipo: C.contactoTipo, contactoId: d.contactoId, fecha: C.fecha, vencimiento: C.fecha, detalle: 'Saldo pendiente — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: _round2(-difMedios), haber: 0, referencia: ref } });
+        } else {
+          await tx.ctaCte.create({ data: { companyId, contactoTipo: C.contactoTipo, contactoId: d.contactoId, fecha: C.fecha, detalle: 'Saldo a favor (excedente del ticket) — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: 0, haber: _round2(difMedios), referencia: ref } });
+        }
+      }
+    }
+  }
+}
+// Normaliza el body del ticket a valores calculados (compartido por POST y PUT).
+async function _ticketComputar(companyId, d) {
+  const modo = ['ingreso', 'egreso', 'canje'].includes(d.modo) ? d.modo : 'ingreso';
+  const fecha = d.fecha ? new Date(String(d.fecha).slice(0, 10) + 'T12:00:00') : new Date();
+  const contactoTipo = d.contactoTipo || (modo === 'ingreso' ? 'proveedor' : 'cliente');
+  let contactoNombre = d.contactoNombre || null;
+  if (!contactoNombre && d.contactoId) {
+    try {
+      const c = contactoTipo === 'proveedor'
+        ? await prisma.proveedor.findFirst({ where: { id: d.contactoId, companyId } })
+        : await prisma.cliente.findFirst({ where: { id: d.contactoId, companyId } });
+      contactoNombre = c?.razonSocial || null;
+    } catch (_) {}
+  }
+  const kgNeto = Number(d.kgNeto) || 0;
+  const mermaPct = Number(d.mermaPct) || 0;
+  const mermaKg = d.mermaKg != null ? (Number(d.mermaKg) || 0) : _round2(kgNeto * mermaPct / 100);
+  const kgNetoFinal = d.kgNetoFinal != null ? (Number(d.kgNetoFinal) || 0) : _round2(kgNeto - mermaKg);
+  const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
+  const cotizacion = Number(d.cotizacion) || 0;
+  const descuento = Number(d.descuento) || 0;
+  const ivaPct = Number(d.iva) || 0;
+  const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion * (1 - descuento / 100) * (1 + ivaPct / 100));
+  const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
+  const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
+  // Canje: neto del retiro = bruto - tara si vinieron, si no el canjeKg enviado.
+  const canjeKgBruto = d.canjeKgBruto != null ? (Number(d.canjeKgBruto) || 0) : null;
+  const canjeKgTara = d.canjeKgTara != null ? (Number(d.canjeKgTara) || 0) : null;
+  let canjeKg = Number(d.canjeKg) || 0;
+  if (!canjeKg && canjeKgBruto != null && canjeKgTara != null) canjeKg = _round2(canjeKgBruto - canjeKgTara);
+  return { modo, fecha, contactoTipo, contactoNombre, kgNeto, mermaPct, mermaKg, kgNetoFinal, condicionPago, cotizacion, descuento, ivaPct, montoPesos, granoMoneda, metodoPago, canjeKg, canjeKgBruto, canjeKgTara };
+}
+
+// Arma el objeto de datos del Ticket desde el body + valores calculados (POST y PUT).
+function _ticketDataFromBody(companyId, userId, d, C, productoId, canjeProductoId) {
+  return {
+    companyId, fecha: C.fecha, modo: C.modo,
+    nroTicket: d.nroTicket || null, nroTicketRetiro: d.nroTicketRetiro || null,
+    contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, contactoNombre: C.contactoNombre,
+    productoId: productoId || null, productoNombre: d.productoNombre || null, depositoId: d.depositoId || null,
+    chofer: d.chofer || null, patente: d.patente || null,
+    kgBruto: d.kgBruto != null ? Number(d.kgBruto) : null, kgTara: d.kgTara != null ? Number(d.kgTara) : null,
+    kgNeto: C.kgNeto || null, kgNetoFinal: C.kgNetoFinal, pesadas: Array.isArray(d.pesadas) ? d.pesadas : undefined,
+    humedad: d.humedad != null ? Number(d.humedad) : null, mermaPct: C.mermaPct || null, mermaKg: C.mermaKg || null,
+    calidad: (d.calidad && typeof d.calidad === 'object') ? d.calidad : undefined,
+    canjeProductoId: canjeProductoId || null, canjeProductoNombre: d.canjeProductoNombre || null, canjePorc: d.canjePorc != null ? Number(d.canjePorc) : null,
+    canjeKgBruto: C.canjeKgBruto, canjeKgTara: C.canjeKgTara,
+    canjeKg: C.canjeKg || null, canjeDepositoId: d.canjeDepositoId || null,
+    condicionPago: C.condicionPago, granoMoneda: C.granoMoneda, cotizacion: C.cotizacion || null, descuento: C.descuento || null, iva: C.ivaPct || null, montoPesos: C.montoPesos || null,
+    metodoPago: C.metodoPago, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null,
+    observaciones: d.observaciones || null, userId,
+  };
+}
+
 app.post('/api/tickets', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
   try {
     const d = req.body || {};
-    const modo = ['ingreso', 'egreso', 'canje'].includes(d.modo) ? d.modo : 'ingreso';
-    // Fecha "solo dia" al MEDIODIA (convencion del sistema): evita que al mostrarla en
-    // hora local (UTC-3) sobre una medianoche UTC retroceda un dia.
-    const fecha = d.fecha ? new Date(String(d.fecha).slice(0, 10) + 'T12:00:00') : new Date();
-    const contactoTipo = d.contactoTipo || (modo === 'ingreso' ? 'proveedor' : 'cliente');
-    // Nombre del contacto (para mostrar sin join)
-    let contactoNombre = d.contactoNombre || null;
-    if (!contactoNombre && d.contactoId) {
-      try {
-        const c = contactoTipo === 'proveedor'
-          ? await prisma.proveedor.findFirst({ where: { id: d.contactoId, companyId: req.companyId } })
-          : await prisma.cliente.findFirst({ where: { id: d.contactoId, companyId: req.companyId } });
-        contactoNombre = c?.razonSocial || null;
-      } catch (_) {}
-    }
-    // Pesada y merma → neto final (lo que mueve stock y cuenta)
-    const kgNeto = Number(d.kgNeto) || 0;
-    const mermaPct = Number(d.mermaPct) || 0;
-    const mermaKg = d.mermaKg != null ? (Number(d.mermaKg) || 0) : _round2(kgNeto * mermaPct / 100);
-    const kgNetoFinal = d.kgNetoFinal != null ? (Number(d.kgNetoFinal) || 0) : _round2(kgNeto - mermaKg);
-    if (modo !== 'canje' && !(kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
-    // Condición de pago y valorización
-    const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
-    const cotizacion = Number(d.cotizacion) || 0;
-    const descuento = Number(d.descuento) || 0;
-    const ivaPct = Number(d.iva) || 0;
-    // Precio en $/KG, descuento en % e IVA en %: monto = neto final (kg) * precio * (1 - desc%/100) * (1 + iva%/100).
-    // El frontend ya manda montoPesos con el IVA incluido; este fallback lo recalcula por las dudas.
-    const montoPesos = d.montoPesos != null ? (Number(d.montoPesos) || 0) : _round2(kgNetoFinal * cotizacion * (1 - descuento / 100) * (1 + ivaPct / 100));
-    const granoMoneda = (d.granoMoneda && String(d.granoMoneda)) || _ticketGranoCod(d.productoNombre);
-    const metodoPago = ['efectivo', 'cheque', 'transferencia'].includes(String(d.metodoPago)) ? String(d.metodoPago) : null;
-    // Canje
-    const canjeKg = Number(d.canjeKg) || 0;
-
+    const C = await _ticketComputar(req.companyId, d);
+    if (C.modo !== 'canje' && !(C.kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
     const ticket = await prisma.$transaction(async (tx) => {
-      // 1) Producto principal (crea en catálogo si vino por nombre)
       const productoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.productoId, productoNombre: d.productoNombre, productoUnidad: d.productoUnidad, productoCategoria: d.productoCategoria || 'granos' });
       let canjeProductoId = null;
-      if (modo === 'canje' && (d.canjeProductoId || d.canjeProductoNombre)) {
+      if (C.modo === 'canje' && (d.canjeProductoId || d.canjeProductoNombre)) {
         canjeProductoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.canjeProductoId, productoNombre: d.canjeProductoNombre, productoUnidad: d.canjeProductoUnidad, productoCategoria: 'otros' });
       }
-      // 2) Registro del ticket
-      const t = await tx.ticket.create({ data: {
-        companyId: req.companyId, fecha, modo,
-        nroTicket: d.nroTicket || null, nroTicketRetiro: d.nroTicketRetiro || null,
-        contactoTipo, contactoId: d.contactoId || null, contactoNombre,
-        productoId: productoId || null, productoNombre: d.productoNombre || null, depositoId: d.depositoId || null,
-        chofer: d.chofer || null, patente: d.patente || null,
-        kgBruto: d.kgBruto != null ? Number(d.kgBruto) : null, kgTara: d.kgTara != null ? Number(d.kgTara) : null,
-        kgNeto: kgNeto || null, kgNetoFinal, pesadas: Array.isArray(d.pesadas) ? d.pesadas : undefined,
-        humedad: d.humedad != null ? Number(d.humedad) : null, mermaPct: mermaPct || null, mermaKg: mermaKg || null,
-        calidad: (d.calidad && typeof d.calidad === 'object') ? d.calidad : undefined,
-        canjeProductoId, canjeProductoNombre: d.canjeProductoNombre || null, canjePorc: d.canjePorc != null ? Number(d.canjePorc) : null,
-        canjeKg: canjeKg || null, canjeDepositoId: d.canjeDepositoId || null,
-        condicionPago, granoMoneda, cotizacion: cotizacion || null, descuento: descuento || null, iva: ivaPct || null, montoPesos: montoPesos || null,
-        metodoPago, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null,
-        observaciones: d.observaciones || null, userId: req.user?.id || null,
-      } });
-      const ref = 'TICKET-' + t.id;
-      const nom = contactoNombre ? (' · ' + contactoNombre) : '';
-      // 3) Movimientos de stock. "Ya estaba en stock" (carga histórica): no mover stock.
-      if (productoId && !d.yaEnStock) {
-        if (modo === 'ingreso' || modo === 'canje') {
-          await tx.movimiento.create({ data: { companyId: req.companyId, productoId, fecha, tipo: 'ingreso', motivo: modo === 'canje' ? 'canje' : 'compra', cantidad: kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket ' + modo + nom, userId: req.user?.id || null } });
-        }
-        if (modo === 'egreso') {
-          await tx.movimiento.create({ data: { companyId: req.companyId, productoId, fecha, tipo: 'egreso', motivo: 'venta', cantidad: kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket egreso' + nom, userId: req.user?.id || null } });
-        }
-      }
-      // Canje: además de recibir el grano, la planta ENTREGA un producto (expeller/aceite)
-      if (modo === 'canje' && canjeProductoId && canjeKg > 0 && !d.yaEnStock) {
-        await tx.movimiento.create({ data: { companyId: req.companyId, productoId: canjeProductoId, fecha, tipo: 'egreso', motivo: 'canje', cantidad: canjeKg, depositoId: d.canjeDepositoId || null, referencia: ref, contraparteTipo: contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket canje: entrega' + nom, userId: req.user?.id || null } });
-      }
-      // NOTA (criterio de Victoria): el canje se lleva SIEMPRE en kilos de PRODUCTO
-      // (expeller), NO en soja. Por eso el ticket de canje NO alimenta la "Cuenta canje"
-      // en grano (CanjeCtaMov, que es en equivalente soja): eso mostraría el canje en soja.
-      // El saldo del canje se calcula y se muestra en EXPELLER en la Ficha del contacto,
-      // a partir de los propios tickets de canje (grano entregado × paridad − retirado).
-      // La cuenta en SOJA queda reservada para los proveedores que SOLO entregan grano
-      // (ingreso a cuenta en kg), que se maneja por su cuenta de grano / cta cte, aparte.
-      // 4) Cuenta corriente / cobro-pago (el canje se salda en producto; no genera cta cte).
-      // "Ya estaba pago" (carga histórica): no generar deuda ni cobro (ya se registró antes).
-      if (modo !== 'canje' && !d.yaPagado) {
-        const synthFactura = { id: t.id, fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: montoPesos };
-        if (condicionPago === 'a_cuenta_kg') {
-          // Saldo EN KILOS de grano (moneda = código de grano). Sin vencimiento (cuenta abierta).
-          // El saldo en grano se lleva en TONELADAS (como toda moneda grano del sistema, que
-          // se muestra en tn y se valoriza a $/tn). El neto del ticket viene en KG → ÷1000.
-          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: { ...synthFactura, moneda: granoMoneda, cotizacion: cotizacion || null, total: _round2(kgNetoFinal / 1000) }, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: null });
-        } else if (condicionPago === '15' || condicionPago === '30') {
-          // A plazo en pesos: deuda con vencimiento (aparece en Agenda / Flujo de fondos).
-          await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: synthFactura, contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + modo, condicionDias: Number(condicionPago) });
-        } else if (condicionPago === 'contado' && montoPesos > 0) {
-          // Pagado en el momento: entra/sale plata según sea egreso (venta) o ingreso (compra).
-          // Soporta PAGO COMBINADO: d.pagos = [{ metodo, monto, caja|bancoCuentaId|chequeNro,chequeFechaPago }].
-          // Si no viene d.pagos, se arma uno solo con los campos sueltos (compatibilidad).
-          const entra = modo === 'egreso';
-          const concepto = 'Ticket ' + modo + (d.nroTicket ? ' N° ' + d.nroTicket : '') + nom;
-          const pagos = (Array.isArray(d.pagos) && d.pagos.length)
-            ? d.pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, caja: p.caja || null, bancoCuentaId: p.bancoCuentaId || null, chequeNro: p.chequeNro || null, chequeFechaPago: p.chequeFechaPago || null })).filter(p => p.monto > 0)
-            : [{ metodo: metodoPago, monto: montoPesos, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null, chequeNro: d.chequeNro || null, chequeFechaPago: d.chequeFechaPago || null }];
-          let primerCheque = null, sumaMedios = 0;
-          for (const p of pagos) {
-            sumaMedios += Number(p.monto) || 0;
-            if (p.metodo === 'efectivo') {
-              await tx.efectivo.create({ data: { companyId: req.companyId, fecha, tipo: entra ? 'ingreso' : 'egreso', concepto, monto: p.monto, caja: p.caja || null, clasificacion: 'empresa', referencia: ref } });
-            } else if (p.metodo === 'cheque') {
-              const chq = await tx.cheque.create({ data: { companyId: req.companyId, tipo: entra ? 'terceros' : 'propio', formato: 'fisico', nroCheque: String(p.chequeNro || 's/n'), fechaEmision: fecha, fechaPago: p.chequeFechaPago ? new Date(p.chequeFechaPago) : fecha, monto: p.monto, estado: 'en_cartera', enPoderDe: p.caja || null, librador: !entra ? (contactoNombre || null) : null, endosante: entra ? (contactoNombre || null) : null, observaciones: concepto } });
-              if (!primerCheque) primerCheque = chq.id;
-            } else if (p.metodo === 'transferencia' && p.bancoCuentaId) {
-              await tx.bancoMovimiento.create({ data: { companyId: req.companyId, cuentaId: p.bancoCuentaId, fecha, tipo: entra ? 'transferencia_in' : 'transferencia_out', concepto, monto: p.monto, contraparte: contactoNombre || null, referencia: ref } });
-            }
-          }
-          if (primerCheque) await tx.ticket.update({ where: { id: t.id }, data: { chequeId: primerCheque } });
-          // La plata se registró EXACTA (lo que suman los medios). Si no cubre el total del
-          // ticket, la diferencia va a la cuenta corriente del contacto:
-          //   - cobró/pagó de MENOS → queda PENDIENTE (debe = lo que falta).
-          //   - cobró/pagó de MÁS → queda SALDO A FAVOR del contacto (haber = el excedente).
-          // Convención uniforme de ctaCte: saldo = debe − haber (+ = le debemos/nos deben; − = a favor).
-          const difMedios = _round2(sumaMedios - montoPesos);
-          if (d.contactoId && Math.abs(difMedios) > 0.01) {
-            if (difMedios < 0) {
-              await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo, contactoId: d.contactoId, fecha, vencimiento: fecha, detalle: 'Saldo pendiente — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: _round2(-difMedios), haber: 0, referencia: ref } });
-            } else {
-              await tx.ctaCte.create({ data: { companyId: req.companyId, contactoTipo, contactoId: d.contactoId, fecha, detalle: 'Saldo a favor (excedente del ticket) — ' + concepto, moneda: 'ARS', cotizacion: 1, debe: 0, haber: _round2(difMedios), referencia: ref } });
-            }
-          }
-        }
-      }
+      const t = await tx.ticket.create({ data: _ticketDataFromBody(req.companyId, req.user?.id || null, d, C, productoId, canjeProductoId) });
+      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, { ...C, productoId, canjeProductoId });
       return t;
     });
     res.status(201).json({ ok: true, data: ticket });
+  } catch (e) { next(e); }
+});
+
+// EDITAR un ticket: revierte sus efectos (stock, cta cte, caja, banco, cheque) y los
+// vuelve a aplicar con los datos nuevos, sin cambiar el id (misma referencia TICKET-<id>).
+app.put('/api/tickets/:id', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
+  try {
+    const existing = await prisma.ticket.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
+    if (!existing) return res.status(404).json({ ok: false, error: 'Ticket no encontrado' });
+    if (existing.estado === 'anulado') return res.status(400).json({ ok: false, error: 'El ticket está anulado.' });
+    const d = req.body || {};
+    const C = await _ticketComputar(req.companyId, d);
+    if (C.modo !== 'canje' && !(C.kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
+    const ticket = await prisma.$transaction(async (tx) => {
+      await _ticketRevertirEfectos(tx, req.companyId, existing);
+      const productoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.productoId, productoNombre: d.productoNombre, productoUnidad: d.productoUnidad, productoCategoria: d.productoCategoria || 'granos' });
+      let canjeProductoId = null;
+      if (C.modo === 'canje' && (d.canjeProductoId || d.canjeProductoNombre)) {
+        canjeProductoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.canjeProductoId, productoNombre: d.canjeProductoNombre, productoUnidad: d.canjeProductoUnidad, productoCategoria: 'otros' });
+      }
+      const data = _ticketDataFromBody(req.companyId, existing.userId || (req.user?.id || null), d, C, productoId, canjeProductoId);
+      delete data.companyId;      // no se cambia la empresa
+      data.chequeId = null;       // el cheque viejo se borró en el revert; se vuelve a crear si corresponde
+      const t = await tx.ticket.update({ where: { id: existing.id }, data });
+      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, { ...C, productoId, canjeProductoId });
+      return t;
+    });
+    res.json({ ok: true, data: ticket });
   } catch (e) { next(e); }
 });
 app.delete('/api/tickets/:id', requireCompany, requirePermission('stock:delete'), async (req, res, next) => {
   try {
     const t = await prisma.ticket.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
     if (!t) return res.status(404).json({ ok: false, error: 'Ticket no encontrado' });
-    const ref = 'TICKET-' + t.id;
     await prisma.$transaction(async (tx) => {
-      await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
-      await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
-      await tx.canjeCtaMov.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
-      await tx.efectivo.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
-      await tx.bancoMovimiento.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
-      if (t.chequeId) { try { await tx.cheque.delete({ where: { id: t.chequeId } }); } catch (_) {} }
+      await _ticketRevertirEfectos(tx, req.companyId, t);
       await tx.ticket.delete({ where: { id: t.id } });
     });
     res.json({ ok: true });
