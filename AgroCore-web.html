@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
+      titulo:'🧾 v2.499.70 — Cheques: filtro por endosante + total de los seleccionados · Cuentas: buscar por factura/ticket',
+      desc:'Dos pedidos de administración. (1) En <b>Cheques</b> (todas las empresas) ahora podés <b>filtrar por endosante</b> y <b>marcar varios cheques</b> con el casillero: arriba se arma el <b>total de los seleccionados</b>, <b>desglosado por endosante</b> (con botón para bajarlo en PDF). (2) En <b>Cuentas a cobrar / a pagar</b> se agregó un <b>buscador por Nº de factura o de ticket</b>: escribís el número y te muestra qué cliente o proveedor lo tiene pendiente.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
       titulo:'🏢 v2.499.69 — Clientes intermediarios: facturar a un tercero y cobrarle al intermediario',
       desc:'Para los casos donde el cliente es un <b>intermediario</b> (ej. González) pero la factura va a nombre de <b>otra empresa</b> (Ali Junín, Oliga…), ahora en <b>Emitir comprobante</b> hay un campo <b>“Facturar a (intermediario)”</b>: elegís a cuál de las empresas del cliente se emite la <b>factura fiscal</b> (ARCA, con su CUIT y condición de IVA), mientras la <b>cuenta corriente y la cobranza quedan en el cliente</b> (González). Cada cliente tiene su lista de empresas a facturar (botón <b>gestionar</b>). En la <b>ficha del cliente</b> se agregó el panel <b>“Por empresa facturada”</b>: ves cuánto se le facturó y cuánto está <b>pendiente por cada empresa</b> (Ali Junín, Oliga, o el propio González), más la <b>demora promedio de pago</b> — así sabés quién tarda y cuánto, aunque haya varias cartas de porte pendientes a la vez. Si una empresa manda un cobro, lo imputás a su factura y baja el pendiente donde corresponde.' },
@@ -22279,13 +22282,15 @@ pages.cheques = async function() {
   try { state.cache.chequeEstados = (await api('/api/cheque-estados')).data || []; } catch { state.cache.chequeEstados = state.cache.chequeEstados || []; }
 
   // Por defecto mostramos los cheques EN CARTERA y sin orden fijo (se ordena por columna).
-  state.chequeFilter = Object.assign({ estado:'en_cartera', sortCol:null, sortDir:'asc', tipo:'', formato:'', banco:'', cuenta:'', numero:'', etiqueta:'' }, state.chequeFilter||{});
+  state.chequeFilter = Object.assign({ estado:'en_cartera', sortCol:null, sortDir:'asc', tipo:'', formato:'', banco:'', cuenta:'', numero:'', etiqueta:'', endosante:'' }, state.chequeFilter||{});
+  state._chqSel = state._chqSel instanceof Set ? state._chqSel : new Set();
   const total = rows.reduce((a,c)=>a+Number(c.monto||0),0);
   // Disponibles = cheques en cartera (recibidos, listos para usar)
   const enCartera = rows.filter(c => (c.estado||'').toLowerCase() === 'en_cartera');
   const totalCartera = enCartera.reduce((a,c)=>a+Number(c.monto||0),0);
   const bancosUnicos  = [...new Set(rows.map(c=>(c.banco||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
   const cuentasUnicas = [...new Set(rows.map(c=>(c.cuenta||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const endosantesUnicos = [...new Set(rows.map(c=>(c.endosante||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
 
   // Definición de columnas (configurables: mostrar/ocultar/reordenar) + cómo se ordenan y renderizan.
   const chequeCols = [
@@ -22320,8 +22325,10 @@ pages.cheques = async function() {
       if (f.cuenta && (c.cuenta||'') !== f.cuenta) return false;
       if (f.numero && !((c.nroCheque||'').toLowerCase().includes(f.numero.toLowerCase()))) return false;
       if (f.etiqueta && ((c.etiquetaDeuda||'normal') !== f.etiqueta)) return false;
+      if (f.endosante && ((c.endosante||'').trim() !== f.endosante)) return false;
       return true;
     });
+    state._chqFiltrados = filtered;
     const cols = colVisibles('cheques', chequeCols);
     const byKey = Object.fromEntries(chequeCols.map(c=>[c.key,c]));
     // Orden por la columna elegida (clic en el encabezado: 1=asc, 2=desc).
@@ -22335,12 +22342,14 @@ pages.cheques = async function() {
     }
     const arrow = (col) => f.sortCol===col ? (f.sortDir==='asc'?' ▲':' ▼') : '';
     const thHtml = cols.map(col => `<th class="cursor-pointer select-none ${col.align||''}" onclick="chqSort('${col.key}')" title="Ordenar por ${esc(col.label)}">${esc(col.label)}${arrow(col.key)}</th>`).join('');
+    const todosMarc = filtered.length>0 && filtered.every(c=>state._chqSel.has(c.id));
     $('#cheques-tabla').innerHTML = `
       <table class="data">
-        <thead><tr>${thHtml}<th></th></tr></thead>
+        <thead><tr><th class="text-center"><input type="checkbox" title="Marcar/desmarcar todos los visibles" ${todosMarc?'checked':''} onclick="chqSelTodos(this.checked)"/></th>${thHtml}<th></th></tr></thead>
         <tbody>
           ${filtered.map(c => `
-            <tr class="table-row">
+            <tr class="table-row ${state._chqSel.has(c.id)?'bg-sky-50':''}">
+              <td class="text-center"><input type="checkbox" ${state._chqSel.has(c.id)?'checked':''} onclick='chqSelToggle(${JSON.stringify(c.id)})'/></td>
               ${cols.map(col=>`<td class="${col.align||''}">${col.render(c)}</td>`).join('')}
               <td class="text-right whitespace-nowrap">
                 ${can('finanzas:update') && _chqPuedeAcreditar(c) ?
@@ -22350,9 +22359,10 @@ pages.cheques = async function() {
                 ${can('finanzas:update')?`<button class="btn btn-ghost text-xs" onclick='chqForm(${JSON.stringify(c.id)})'>✏️</button>`:''}
                 ${can('finanzas:delete')?`<button class="btn btn-ghost text-xs text-red-600" onclick='chqDel(${JSON.stringify(c.id)})'>🗑️</button>`:''}
               </td>
-            </tr>`).join('') || `<tr><td colspan="${cols.length+1}" class="text-center py-8">${rows.length?`<div class="text-slate-500">No hay cheques que coincidan con los filtros.</div><div class="text-xs text-slate-400 mt-1">Tenés <b>${rows.length}</b> cheque(s) en total (en otros estados: emitido, depositado, transferido, etc.).</div><button class="btn btn-secondary text-sm mt-3" onclick="state.chequeFilter={estado:'',sortCol:null,sortDir:'asc',tipo:'',formato:'',banco:'',cuenta:'',numero:''};pages.cheques()">👁 Ver todos los cheques</button>`:'<span class="text-slate-400">Sin cheques</span>'}</td></tr>`}
+            </tr>`).join('') || `<tr><td colspan="${cols.length+2}" class="text-center py-8">${rows.length?`<div class="text-slate-500">No hay cheques que coincidan con los filtros.</div><div class="text-xs text-slate-400 mt-1">Tenés <b>${rows.length}</b> cheque(s) en total (en otros estados: emitido, depositado, transferido, etc.).</div><button class="btn btn-secondary text-sm mt-3" onclick="state.chequeFilter={estado:'',sortCol:null,sortDir:'asc',tipo:'',formato:'',banco:'',cuenta:'',numero:''};pages.cheques()">👁 Ver todos los cheques</button>`:'<span class="text-slate-400">Sin cheques</span>'}</td></tr>`}
         </tbody>
       </table>`;
+    chqSelRender();
   };
 
   $('#page-body').innerHTML = `
@@ -22411,6 +22421,13 @@ pages.cheques = async function() {
           </select>
         </div>
         <div class="md:col-span-3">
+          <label class="label">Endosante</label>
+          <select id="chq-fendo" class="input">
+            <option value="">Todos</option>
+            ${endosantesUnicos.map(e=>`<option value="${esc(e)}" ${e===state.chequeFilter.endosante?'selected':''}>${esc(e)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="md:col-span-3">
           <label class="label">Nº de cheque</label>
           <input id="chq-fnum" class="input" value="${esc(state.chequeFilter.numero||'')}" placeholder="Buscar Nº..."/>
         </div>
@@ -22431,8 +22448,10 @@ pages.cheques = async function() {
         </div>
       </div>
     </div>
+    <div id="chq-selbox"></div>
     <div class="kpi p-0 overflow-hidden"><div id="cheques-tabla" class="overflow-x-auto"></div></div>`;
   $('#chq-festado').onchange = e => { state.chequeFilter.estado = e.target.value; render(); };
+  $('#chq-fendo') && ($('#chq-fendo').onchange = e => { state.chequeFilter.endosante = e.target.value; render(); });
   $('#chq-ftipo').onchange   = e => { state.chequeFilter.tipo = e.target.value; render(); };
   $('#chq-fformato') && ($('#chq-fformato').onchange = e => { state.chequeFilter.formato = e.target.value; render(); });
   $('#chq-fbanco').onchange  = e => { state.chequeFilter.banco = e.target.value; render(); };
@@ -22445,6 +22464,63 @@ pages.cheques = async function() {
 function chqFiltroDisponibles() {
   state.chequeFilter = { estado:'en_cartera', sortCol:null, sortDir:'asc' };
   pages.cheques();
+}
+// ── Selección múltiple de cheques + total por endosante ────────────────────────
+function chqSelToggle(id){
+  if(!(state._chqSel instanceof Set)) state._chqSel = new Set();
+  if(state._chqSel.has(id)) state._chqSel.delete(id); else state._chqSel.add(id);
+  // Repintamos solo la fila + el resumen (evitamos re-render completo para no perder el scroll).
+  const tr = document.querySelector(`#cheques-tabla input[type=checkbox][onclick*='${id}']`)?.closest('tr');
+  if(tr){ tr.classList.toggle('bg-sky-50', state._chqSel.has(id)); }
+  chqSelRender();
+}
+function chqSelTodos(marcar){
+  if(!(state._chqSel instanceof Set)) state._chqSel = new Set();
+  const vis = state._chqFiltrados || [];
+  if(marcar) vis.forEach(c=>state._chqSel.add(c.id)); else vis.forEach(c=>state._chqSel.delete(c.id));
+  pages.cheques(); // re-render para reflejar todos los checks
+}
+function chqSelLimpiar(){ state._chqSel = new Set(); const f=state.chequeFilter; pages.cheques(); }
+function chqSelRender(){
+  const box = document.getElementById('chq-selbox'); if(!box) return;
+  const sel = (state._chqRows||[]).filter(c=>state._chqSel && state._chqSel.has(c.id));
+  if(!sel.length){ box.innerHTML=''; return; }
+  const total = sel.reduce((a,c)=>a+Number(c.monto||0),0);
+  // Agrupar por endosante.
+  const g = {};
+  sel.forEach(c=>{ const k=(c.endosante||'').trim()||'(sin endosante)'; (g[k] ||= {cant:0,monto:0}); g[k].cant++; g[k].monto+=Number(c.monto||0); });
+  const filas = Object.entries(g).sort((a,b)=>b[1].monto-a[1].monto).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="text-right">${v.cant}</td><td class="text-right font-medium">${fmt$(v.monto)}</td></tr>`).join('');
+  box.innerHTML = `<div class="kpi mb-3" style="border-left:4px solid #0ea5e9">
+    <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+      <div class="text-sm font-semibold text-slate-700">✅ ${sel.length} cheque(s) seleccionado(s) — Total <span class="text-sky-700">${fmt$(total)}</span></div>
+      <div class="flex gap-2"><button class="btn btn-ghost text-xs" onclick="chqSelPDF()">📄 PDF selección</button><button class="btn btn-ghost text-xs" onclick="chqSelLimpiar()">✕ Limpiar selección</button></div>
+    </div>
+    <div class="overflow-x-auto"><table class="table w-full text-sm"><thead><tr><th>Endosante</th><th class="text-right">Cant.</th><th class="text-right">Total</th></tr></thead>
+      <tbody>${filas}</tbody>
+      <tfoot><tr class="font-semibold border-t"><td>Total general</td><td class="text-right">${sel.length}</td><td class="text-right">${fmt$(total)}</td></tr></tfoot>
+    </table></div>
+  </div>`;
+}
+// PDF del resumen de la selección (por endosante).
+function chqSelPDF(){
+  const jsPDFCtor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
+  if(!jsPDFCtor) return toast('Esperá, se está cargando la librería de PDF…','warn');
+  const sel = (state._chqRows||[]).filter(c=>state._chqSel && state._chqSel.has(c.id));
+  if(!sel.length) return toast('No hay cheques seleccionados','warn');
+  const doc = new jsPDFCtor();
+  const emp = (state.user?.companies||[]).find(c=>c.id===state.companyId)?.nombre || 'Empresa';
+  doc.setFontSize(14); doc.text('Cheques seleccionados — por endosante', 14, 16);
+  doc.setFontSize(10); doc.setTextColor(100); doc.text(`${emp} · ${new Date().toLocaleDateString('es-AR')}`, 14, 22);
+  const g = {};
+  sel.forEach(c=>{ const k=(c.endosante||'').trim()||'(sin endosante)'; (g[k] ||= {cant:0,monto:0,items:[]}); g[k].cant++; g[k].monto+=Number(c.monto||0); g[k].items.push(c); });
+  const body=[]; Object.entries(g).sort((a,b)=>b[1].monto-a[1].monto).forEach(([k,v])=>{
+    body.push([{content:`${k} — ${v.cant} cheque(s)`, colSpan:3, styles:{fontStyle:'bold', fillColor:[224,242,254]}}, {content:fmt$(v.monto), styles:{fontStyle:'bold', halign:'right', fillColor:[224,242,254]}}]);
+    v.items.forEach(c=>body.push([c.nroCheque||'—', c.banco||'—', c.fechaPago?fmtFecha(c.fechaPago):'—', fmt$(c.monto)]));
+  });
+  const total = sel.reduce((a,c)=>a+Number(c.monto||0),0);
+  body.push([{content:'TOTAL GENERAL', colSpan:3, styles:{fontStyle:'bold'}}, {content:fmt$(total), styles:{fontStyle:'bold', halign:'right'}}]);
+  doc.autoTable({ startY:28, head:[['Nº cheque','Banco','Pago/Vto','Monto']], body, styles:{fontSize:8}, columnStyles:{3:{halign:'right'}}, headStyles:{fillColor:[15,118,110]} });
+  doc.save(`Cheques_por_endosante_${new Date().toISOString().slice(0,10)}.pdf`);
 }
 // Exporta a Excel los cheques que se están viendo (respeta los filtros activos).
 function chqExportExcel() {
@@ -25204,7 +25280,21 @@ pages.ctasCtes = async function() {
         </tr>`).join('') || `<tr><td colspan="6" class="text-center text-slate-400 py-8">No hay deudas pendientes con ese filtro.</td></tr>`}</tbody>
       </table></div>`;
   } else {
+    // Filtro por Nº de factura o de ticket (busca en el detalle/referencia de los movimientos).
+    state.ccBuscar = state.ccBuscar || '';
+    const _q = (state.ccBuscar||'').trim().toLowerCase();
+    const _movMatch = (m)=>((m.detalle||'')+' '+(m.referencia||'')).toLowerCase().includes(_q);
+    const gruposF = _q ? grupos.filter(g=>g.movs.some(_movMatch)) : grupos;
+    const _matchCount = _q ? gruposF.reduce((a,g)=>a+g.movs.filter(_movMatch).length,0) : 0;
     body.innerHTML = `
+      <div class="kpi mb-3">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+          <div class="md:col-span-2"><label class="label text-xs">Buscar por Nº de factura o de ticket</label>
+            <input id="cc-buscar" class="input text-sm" value="${esc(state.ccBuscar||'')}" placeholder="Ej: 0001-00000123, FAC-…, N° de ticket, 'factura', 'ticket'…" onchange="state.ccBuscar=this.value;pages.ctasCtes()"/>
+          </div>
+          <div class="text-xs text-slate-500">${_q?`Coinciden <b>${gruposF.length}</b> ${tab==='cobrar'?'cliente(s)':'proveedor(es)'} · <b>${_matchCount}</b> comprobante(s). <button class="btn btn-ghost text-xs" onclick="state.ccBuscar='';pages.ctasCtes()">✕ Limpiar</button>`:'Dejalo vacío para ver todos. Tocá “Ver movimientos” para el detalle.'}</div>
+        </div>
+      </div>
       <div class="kpi p-0 overflow-hidden">
         <table class="data">
           <thead><tr>
@@ -25216,7 +25306,7 @@ pages.ctasCtes = async function() {
             <th></th>
           </tr></thead>
           <tbody>
-            ${grupos.map(g => `
+            ${gruposF.map(g => `
               <tr class="table-row">
                 <td><b>${esc(g.contacto.razonSocial)}</b></td>
                 <td class="text-center text-slate-500">${g.movs.length}</td>
@@ -25227,11 +25317,11 @@ pages.ctasCtes = async function() {
                   <button class="btn btn-ghost text-xs" onclick="ccVerMovimientos('${tipoActual}','${g.contacto.id}')">Ver movimientos</button>
                   ${can('finanzas:create') && g.saldo>0 ? `<button class="btn btn-primary text-xs" onclick="ccCobroPagoForm('${tipoActual}','${g.contacto.id}')">${accionLabel}</button>`:''}
                 </td>
-              </tr>`).join('') || `<tr><td colspan="6" class="text-center text-slate-400 py-8">Sin ${tab==='cobrar'?'clientes con saldo':'proveedores con saldo'}</td></tr>`}
+              </tr>`).join('') || `<tr><td colspan="6" class="text-center text-slate-400 py-8">${_q?`Ningún ${tab==='cobrar'?'cliente':'proveedor'} tiene un comprobante que coincida con “${esc(state.ccBuscar)}”.`:`Sin ${tab==='cobrar'?'clientes con saldo':'proveedores con saldo'}`}</td></tr>`}
           </tbody>
         </table>
       </div>
-      <div class="mt-2 text-xs text-slate-500">💡 El saldo se alimenta automáticamente de las facturas. Registrá cobros/pagos para descontarlo.</div>`;
+      <div class="mt-2 text-xs text-slate-500">💡 El saldo se alimenta automáticamente de las facturas. Registrá cobros/pagos para descontarlo. Buscá un Nº de factura o de ticket para ver quién lo tiene pendiente.</div>`;
   }
 };
 function ccSwitchTab(t) { state.ccTab = t; pages.ctasCtes(); }
