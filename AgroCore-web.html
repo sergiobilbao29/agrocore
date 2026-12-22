@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
+      titulo:'🔁 v2.499.66 — Fábrica: la cuenta de canje en la ficha, bien detallada',
+      desc:'En la <b>ficha del contacto</b>, el <b>detalle de canje</b> ahora muestra, ticket por ticket, el <b>N° de entrega</b> y el <b>N° de retiro</b> por separado, lo que <b>entregó</b> (grano), lo que <b>le corresponde</b>, lo que <b>retiró</b> y el <b>saldo a favor</b> que le va quedando (en rojo si retiró de más), con el ✏️ para corregir ese ticket al toque. Y en la lista de <b>Tickets del contacto</b>, cada canje se ve claro: <b>↙</b> lo que entra (grano) y <b>↗</b> lo que retira (producto), con los dos números de ticket — se terminó el "soja, 0 kg". Segundo paso del reordenamiento de la planta.' },
     { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
       titulo:'🎫 v2.499.65 — Fábrica: ahora podés EDITAR un ticket (y bruto/tara en el retiro del canje)',
       desc:'En <b>Carga de ticket</b>, cada fila tiene el botón <b>✏️ Editar</b>: corregís lo que esté mal (por ejemplo un canje que quedó sin el % de paridad) <b>sin tener que borrarlo y recargarlo</b>. Al guardar, el sistema revierte y vuelve a aplicar solo lo que corresponde (stock, cuenta corriente, caja/banco), sin duplicar nada. Además, en el <b>retiro del canje</b> ahora podés cargar <b>bruto y tara</b> y el neto sale solo (antes solo se podía poner el neto a mano). Primer paso del reordenamiento de la planta que pidió la parte de Fábrica.' },
@@ -24359,6 +24362,7 @@ async function fichaComercialVer(){
   let d; try { d = (await api('/api/contacto-ficha?'+qs)).data; } catch(e){ if(box) box.innerHTML = `<div class="kpi text-red-600">${esc(e.message)}</div>`; return; }
   state._fichaData = d; state._fichaGroup = g;
   let _tks=[]; if(state.usaProduccionIndustrial){ try{ _tks=((await api('/api/tickets')).data||[]).filter(t=>t.contactoId && (t.contactoId===g.clienteId||t.contactoId===g.proveedorId)); }catch{} }
+  state._fichaTickets=_tks;
   const _kg = n => (Math.round(Number(n||0)*100)/100).toLocaleString('es-AR',{maximumFractionDigits:2})+' kg';
   const chips = [ d.clienteId?'<span class="badge badge-blue text-[10px]">Cliente</span>':'', d.proveedorId?'<span class="badge badge-amber text-[10px]">Proveedor</span>':'', d.esGranos?'<span class="badge badge-green text-[10px]">🌾 Granos</span>':'', d.vinculado?'<span class="text-[10px] text-slate-400">🔗 vinculado</span>':'' ].filter(Boolean).join(' ');
   const rango = (desde||hasta) ? `<span class="text-[11px] text-slate-500">· ${desde?('desde '+desde):''} ${hasta?('hasta '+hasta):''}</span>` : '';
@@ -24396,28 +24400,39 @@ async function fichaComercialVer(){
         <div><div class="text-[11px] text-slate-500">${saldoExp>=0?'Por retirar':'Retiró de más'}</div><div class="font-bold ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(Math.abs(saldoExp))}</div></div>
       </div>
       <div class="text-[11px] text-slate-400 mt-2">${saldoExp>=0?`Le quedan <b>${_kg(saldoExp)}</b> de ${esc(prodNom)} por retirar.`:`Retiró <b>${_kg(Math.abs(saldoExp))}</b> de ${esc(prodNom)} de más (debe compensar con grano).`}</div>
-      <details class="mt-2">
-        <summary class="text-[11px] text-violet-700 cursor-pointer">Ver detalle por ticket (cómo se arma el cálculo)</summary>
+      <details class="mt-2" open>
+        <summary class="text-[11px] text-violet-700 cursor-pointer">Ver detalle por ticket (entrega, retiro y saldo a favor)</summary>
         <div class="overflow-x-auto mt-1"><table class="table w-full text-[11px]"><thead><tr>
-          <th>Fecha</th><th>N°</th><th class="text-right">Grano entregado</th><th class="text-right">%</th><th class="text-right">Le corresponde</th><th class="text-right">Retiró</th></tr></thead>
-          <tbody>${_cj.slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(t=>{
-            const entr=Number(t.kgNetoFinal)||0; const pc=Number(t.canjePorc)||0; const corr=entr*pc/100; const ret=Number(t.canjeKg)||0;
-            return `<tr><td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${esc(t.nroTicket||'—')}</td>
+          <th>Fecha</th><th>N° entrega</th><th>N° retiro</th><th class="text-right">Grano entregado</th><th class="text-right">%</th><th class="text-right">Le corresponde</th><th class="text-right">Retiró</th><th class="text-right">Saldo a favor</th><th></th></tr></thead>
+          <tbody>${(()=>{ let acc=0; return _cj.slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(t=>{
+            const entr=Number(t.kgNetoFinal)||0; const pc=Number(t.canjePorc)||0; const corr=entr*pc/100; const ret=Number(t.canjeKg)||0; acc=Math.round((acc+corr-ret)*100)/100;
+            return `<tr><td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${esc(t.nroTicket||'—')}</td><td>${esc(t.nroTicketRetiro||'—')}</td>
               <td class="text-right">${entr?_kg(entr):'—'}</td><td class="text-right">${pc?pc+'%':'—'}</td>
-              <td class="text-right text-violet-700">${corr?_kg(corr):'—'}</td><td class="text-right text-blue-700">${ret?_kg(ret):'—'}</td></tr>`;
-          }).join('')}</tbody>
-          <tfoot><tr class="font-semibold border-t"><td colspan="2">Totales</td><td class="text-right">${_kg(entregadoGrano)}</td><td></td><td class="text-right text-violet-700">${_kg(correspExp)}</td><td class="text-right text-blue-700">${_kg(retiradoExp)}</td></tr></tfoot>
+              <td class="text-right text-violet-700">${corr?_kg(corr):'—'}</td><td class="text-right text-blue-700">${ret?_kg(ret):'—'}</td>
+              <td class="text-right font-medium ${acc>=0?'text-emerald-700':'text-red-600'}">${_kg(acc)}</td>
+              <td class="text-center">${can('stock:create')?`<button class="text-slate-500 hover:text-violet-700" title="Editar este ticket" onclick='ticketEditarFicha(${JSON.stringify(t.id)})'>✏️</button>`:''}</td></tr>`;
+          }).join(''); })()}</tbody>
+          <tfoot><tr class="font-semibold border-t"><td colspan="3">Totales</td><td class="text-right">${_kg(entregadoGrano)}</td><td></td><td class="text-right text-violet-700">${_kg(correspExp)}</td><td class="text-right text-blue-700">${_kg(retiradoExp)}</td><td class="text-right ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(saldoExp)}</td><td></td></tr></tfoot>
         </table></div>
-        <div class="text-[10px] text-slate-400 mt-1">"Le corresponde" = grano entregado × % de canje de cada ticket. "Retiró" = kg del producto que se llevó (campo "retira" del ticket de canje). Si el % no es el de tu acuerdo, editá el ticket y corregilo.</div>
+        <div class="text-[10px] text-slate-400 mt-1">"Le corresponde" = grano entregado × % de canje. "Retiró" = kg de ${esc(prodNom)} que se llevó. "Saldo a favor" = lo que le va quedando por retirar (en rojo = retiró de más). Si un número no cierra, suele ser un ticket con un <b>% distinto</b>: tocá ✏️ y corregilo.</div>
       </details>
     </div>`;
   }
   const ticketsBox = _tks.length ? `<div class="kpi mb-3">
       <div class="text-xs font-semibold text-slate-500 mb-1">🎫 Tickets de este contacto (${_tks.length})</div>
-      <div class="overflow-x-auto" style="max-height:260px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N°</th><th>Producto</th><th class="text-right">Neto (kg)</th><th>Condición</th></tr></thead><tbody>${_tks.map(t=>`<tr>
-        <td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${_TKM[t.modo]||t.modo}</td><td>${esc(t.nroTicket||'—')}</td>
-        <td>${esc(t.productoNombre||'—')}${t.modo==='canje'&&t.canjeProductoNombre?` → ${esc(t.canjeProductoNombre)}`:''}</td>
-        <td class="text-right">${_kg(t.kgNetoFinal)}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}</td></tr>`).join('')}</tbody></table></div>
+      <div class="overflow-x-auto" style="max-height:280px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N° (entrega/retiro)</th><th>Producto</th><th class="text-right">Kilos</th><th>Condición</th><th></th></tr></thead><tbody>${_tks.map(t=>{
+        const esCanje=t.modo==='canje';
+        const nros = esCanje ? ([t.nroTicket?('E '+esc(t.nroTicket)):'', t.nroTicketRetiro?('R '+esc(t.nroTicketRetiro)):''].filter(Boolean).join(' · ')||'—') : esc(t.nroTicket||'—');
+        const prod = esCanje ? `${esc(t.productoNombre||'grano')}${t.canjeProductoNombre?(' → '+esc(t.canjeProductoNombre)):''}` : esc(t.productoNombre||'—');
+        const kg = esCanje
+          ? ([(Number(t.kgNetoFinal)||0)?('↙ '+_kg(t.kgNetoFinal)):'', (Number(t.canjeKg)||0)?('↗ '+_kg(t.canjeKg)):''].filter(Boolean).join('<br>')||'—')
+          : _kg(t.kgNetoFinal);
+        return `<tr>
+          <td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td class="whitespace-nowrap">${_TKM[t.modo]||t.modo}</td><td class="whitespace-nowrap">${nros}</td>
+          <td>${prod}</td><td class="text-right">${kg}</td><td class="text-[11px]">${_TKC[t.condicionPago]||t.condicionPago||''}</td>
+          <td class="text-center">${can('stock:create')?`<button class="text-slate-500 hover:text-slate-800" title="Editar" onclick='ticketEditarFicha(${JSON.stringify(t.id)})'>✏️</button>`:''}</td></tr>`;
+      }).join('')}</tbody></table></div>
+      <div class="text-[10px] text-slate-400 mt-1">En canje: <b>E</b> = N° de entrega, <b>R</b> = N° de retiro · <b>↙</b> lo que entra (grano), <b>↗</b> lo que retira (producto).</div>
     </div>` : '';
   box.innerHTML = `
     <div class="flex items-center gap-2 mb-2 flex-wrap"><h3 class="font-semibold text-slate-800">${esc(d.nombre)}</h3> ${chips} ${rango} ${d.cuit?`<span class="text-xs text-slate-500 font-mono ml-auto">CUIT ${esc(d.cuit)}</span>`:''}</div>
@@ -36356,6 +36371,19 @@ function ticketCanjePesada(){
 // Abrir el ticket en modo EDICIÓN (reusa el mismo formulario).
 function ticketEditar(id){
   const t=(state._tickets||[]).find(x=>x.id===id); if(!t) return toast('No encontré el ticket','warn');
+  ticketForm(t);
+}
+// Editar un ticket desde la Ficha del contacto (asegura las cachés que el form necesita).
+async function ticketEditarFicha(id){
+  const t=(state._fichaTickets||state._tickets||[]).find(x=>x.id===id); if(!t) return toast('No encontré el ticket','warn');
+  try{
+    if(!state.cache.productos){ state.cache.productos=(await api('/api/productos')).data||[]; }
+    if(!state.cache.depositos){ state.cache.depositos=(await api('/api/depositos')).data||[]; }
+    if(!state.cache.bancoCuentas){ state.cache.bancoCuentas=(await api('/api/banco-cuentas')).data||[]; }
+    if(!state.cache.clientes){ state.cache.clientes=(await api('/api/clientes')).data||[]; }
+    if(!state.cache.proveedores){ state.cache.proveedores=(await api('/api/proveedores')).data||[]; }
+    try{ await cargarCotizVivas(); }catch{}
+  }catch(e){ return toast(e.message,'error'); }
   ticketForm(t);
 }
 // Rellena el formulario con los datos de un ticket existente (para editarlo).
