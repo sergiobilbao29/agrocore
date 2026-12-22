@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.68';
+const AGROCORE_VERSION = '2.499.69';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -5321,6 +5321,64 @@ mountCrud({
     { model: 'ctaCte', where: (id) => ({ contactoTipo: 'cliente', contactoId: id }), label: 'movimientos de cuenta corriente' },
   ],
 });
+// ============================================================
+// INTERMEDIARIOS: empresas a las que se le FACTURA en nombre de un cliente.
+// El cliente (cuenta corriente / cobranza) es el intermediario; estas son las
+// razones sociales/CUIT a las que sale el comprobante fiscal (ARCA).
+// ============================================================
+const _facRecSchema = z.object({
+  razonSocial: z.string().min(1),
+  cuit: z.string().nullable().optional(),
+  condIVA: z.string().nullable().optional(),
+  activo: z.boolean().optional(),
+});
+app.get('/api/clientes/:id/facturaciones', requireCompany, requirePermission('contactos:read'), async (req, res, next) => {
+  try {
+    const cli = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { id: true } });
+    if (!cli) return res.status(404).json({ ok: false, error: 'Cliente no encontrado' });
+    const data = await prisma.clienteFacturacion.findMany({ where: { companyId: req.companyId, clienteId: cli.id }, orderBy: { razonSocial: 'asc' } });
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.post('/api/clientes/:id/facturaciones', requireCompany, requirePermission('contactos:update'), async (req, res, next) => {
+  try {
+    const cli = await prisma.cliente.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { id: true } });
+    if (!cli) return res.status(404).json({ ok: false, error: 'Cliente no encontrado' });
+    const d = _facRecSchema.parse(req.body);
+    const data = await prisma.clienteFacturacion.create({ data: {
+      companyId: req.companyId, clienteId: cli.id,
+      razonSocial: d.razonSocial.trim(), cuit: (d.cuit || '').trim() || null,
+      condIVA: (d.condIVA || '').trim() || null, activo: d.activo !== false,
+    }});
+    res.status(201).json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.put('/api/facturaciones/:id', requireCompany, requirePermission('contactos:update'), async (req, res, next) => {
+  try {
+    const row = await prisma.clienteFacturacion.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { id: true } });
+    if (!row) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    const d = _facRecSchema.partial().parse(req.body);
+    const data = await prisma.clienteFacturacion.update({ where: { id: row.id }, data: {
+      ...(d.razonSocial != null ? { razonSocial: d.razonSocial.trim() } : {}),
+      ...(d.cuit !== undefined ? { cuit: (d.cuit || '').trim() || null } : {}),
+      ...(d.condIVA !== undefined ? { condIVA: (d.condIVA || '').trim() || null } : {}),
+      ...(d.activo !== undefined ? { activo: !!d.activo } : {}),
+    }});
+    res.json({ ok: true, data });
+  } catch (e) { next(e); }
+});
+app.delete('/api/facturaciones/:id', requireCompany, requirePermission('contactos:update'), async (req, res, next) => {
+  try {
+    const row = await prisma.clienteFacturacion.findFirst({ where: { id: req.params.id, companyId: req.companyId }, select: { id: true } });
+    if (!row) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    // Si tiene facturas asociadas, no se borra: se desactiva (no se puede emitir mas con ella).
+    const usos = await prisma.factura.count({ where: { companyId: req.companyId, facturacionId: row.id } });
+    if (usos > 0) { await prisma.clienteFacturacion.update({ where: { id: row.id }, data: { activo: false } }); return res.json({ ok: true, data: { desactivada: true, usos } }); }
+    await prisma.clienteFacturacion.delete({ where: { id: row.id } });
+    res.json({ ok: true, data: { borrada: true } });
+  } catch (e) { next(e); }
+});
+
 mountCrud({
   path: 'proveedores', modelName: 'proveedor', perm: 'contactos',
   schema: clienteSchema.extend({ rubro: z.string().nullable().optional(), esGranos: z.boolean().optional() }),
@@ -7090,10 +7148,19 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
       abonoPeriodo: z.string().nullable().optional(),      // período del abono (YYYY-MM)
       imputacionCC: _imputCCSchema,                        // reparto del INGRESO por centro de costo (opt-in)
       anulaFacturaId: z.string().nullable().optional(),    // NC/ND: id de la factura que ajusta/anula (para el CbteAsoc de ARCA)
+      facturacionId: z.string().nullable().optional(),     // intermediarios: empresa a la que se le factura (receptor fiscal) distinta del cliente
       items: z.array(itemFacSchema).min(1),
     });
     const input = schema.parse(req.body);
     const _clase0 = input.clase || 'factura';
+    // Intermediarios: si viene facturacionId, el RECEPTOR FISCAL (ARCA) es esa empresa,
+    // no el cliente. La cuenta corriente sigue siendo del cliente. Resolvemos el snapshot.
+    let _facRec = null;
+    if (input.facturacionId) {
+      _facRec = await prisma.clienteFacturacion.findFirst({ where: { id: input.facturacionId, companyId: req.companyId }, select: { id: true, clienteId: true, razonSocial: true, cuit: true, condIVA: true } });
+      if (!_facRec) return res.status(400).json({ ok: false, error: 'La empresa a facturar elegida no existe.' });
+      if (input.clienteId && _facRec.clienteId !== input.clienteId) return res.status(400).json({ ok: false, error: 'La empresa a facturar no pertenece a ese cliente.' });
+    }
     // Config ARCA de la empresa (para emitir con CAE REAL vía WSFE).
     const _co = await prisma.company.findUnique({
       where: { id: req.companyId },
@@ -7133,6 +7200,8 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
       try {
         let _cli = null;
         if (input.clienteId) _cli = await prisma.cliente.findFirst({ where: { id: input.clienteId, companyId: req.companyId }, select: { cuit: true, condIVA: true } });
+        // Intermediario: el receptor fiscal es la empresa a facturar, no el cliente de cuenta corriente.
+        if (_facRec) _cli = { cuit: _facRec.cuit, condIVA: _facRec.condIVA };
         const _tot = calcFactura(input.items);
         // NC/ND: buscamos la factura original para enviar el comprobante asociado a ARCA (error 10197).
         let _cbteAsoc = null;
@@ -7209,6 +7278,10 @@ app.post('/api/facturas', requireCompany, requirePermission('ventas:create'), as
           arcaReal: !!_usarArca,
           origen: _interno ? 'interno' : input.origen,
           anulaFacturaId: (_clase === 'nota_credito' || _clase === 'nota_debito') ? (input.anulaFacturaId || null) : null,
+          facturacionId: _facRec ? _facRec.id : null,
+          receptorRazonSocial: _facRec ? _facRec.razonSocial : null,
+          receptorCuit: _facRec ? (_facRec.cuit || null) : null,
+          receptorCondIva: _facRec ? (_facRec.condIVA || null) : null,
           items: { create: totales.items },
         },
         include: { cliente: true, items: true },
@@ -14886,10 +14959,49 @@ app.get('/api/contacto-ficha', requireCompany, requirePermission('finanzas:read'
     for (const m of movKgRaw) { cumKg = r2(cumKg + m.kg); saldoKg = cumKg; if (inRange(m.fecha)) movKg.push({ fecha: m.fecha, detalle: m.detalle, kg: m.kg, saldo: cumKg, origen: m.origen }); }
     const tieneKg = esGranos || movKgRaw.length > 0;
 
+    // ---- Desglose por EMPRESA FACTURADA (intermediarios) ----
+    // Si a este cliente se le facturó en nombre de terceros (Ali Junin, Oliga...),
+    // separamos lo pendiente por cada empresa facturada, para saber cuánto debe cada
+    // una dentro de la cuenta del intermediario y cuánto demora en pagar.
+    let porReceptor = [];
+    if (clienteId) {
+      const facRefs = ctas.filter(c => c.contactoTipo === 'cliente' && String(c.referencia || '').startsWith('FAC-'));
+      const byFac = {};
+      for (const c of facRefs) {
+        const fid = String(c.referencia).replace(/^FAC-/, '');
+        (byFac[fid] ||= { debe: 0, haber: 0, ultCobro: null });
+        byFac[fid].debe += Number(c.debe || 0); byFac[fid].haber += Number(c.haber || 0);
+        if (Number(c.haber || 0) > 0) { const dd = new Date(c.fecha); if (!byFac[fid].ultCobro || dd > byFac[fid].ultCobro) byFac[fid].ultCobro = dd; }
+      }
+      const fids = Object.keys(byFac);
+      const facs = fids.length ? await prisma.factura.findMany({ where: { companyId, id: { in: fids } }, select: { id: true, fecha: true, receptorRazonSocial: true, facturacionId: true, estado: true, tipo: true, puntoVenta: true, numero: true, clase: true } }) : [];
+      const facMap = Object.fromEntries(facs.map(f => [f.id, f]));
+      const grupos = {};
+      for (const fid of fids) {
+        const f = facMap[fid]; if (!f || f.estado === 'anulada') continue;
+        const key = f.facturacionId ? ('R:' + f.facturacionId) : 'PROPIO';
+        const nom = f.receptorRazonSocial || nombre;
+        (grupos[key] ||= { nombre: nom, facturacionId: f.facturacionId || null, pendiente: 0, total: 0, cant: 0, pendCant: 0, diasSum: 0, diasCant: 0 });
+        const g = grupos[key];
+        const pend = Number(byFac[fid].debe || 0) - Number(byFac[fid].haber || 0);
+        g.total += Number(byFac[fid].debe || 0); g.pendiente += pend; g.cant += 1;
+        if (pend > 0.5) g.pendCant += 1;
+        else if (byFac[fid].ultCobro) { const dias = Math.round((byFac[fid].ultCobro - new Date(f.fecha)) / 86400000); if (dias >= 0) { g.diasSum += dias; g.diasCant += 1; } }
+      }
+      porReceptor = Object.values(grupos).map(g => ({
+        nombre: g.nombre, facturacionId: g.facturacionId, esPropio: !g.facturacionId,
+        pendiente: r2(g.pendiente), total: r2(g.total), cant: g.cant, pendCant: g.pendCant,
+        demoraProm: g.diasCant ? Math.round(g.diasSum / g.diasCant) : null,
+      })).sort((a, b) => b.pendiente - a.pendiente);
+    }
+    // Hay intermediarios si alguna empresa facturada no es el propio cliente.
+    const tieneIntermediarios = porReceptor.some(g => !g.esPropio);
+
     res.json({ ok: true, data: {
       nombre, cuit, clienteId, proveedorId, esGranos, vinculado,
       saldoCobrar: r2(saldoCobrar), saldoPagar: r2(saldoPagar), saldoNetoArs: r2(saldoCobrar - saldoPagar),
       movDinero, tieneKg, saldoKg: r2(saldoKg), movKg,
+      porReceptor, tieneIntermediarios,
     }});
   } catch (e) { next(e); }
 });

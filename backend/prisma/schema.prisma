@@ -794,9 +794,32 @@ model Cliente {
   company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   facturas        Factura[]
   laboresServicio LaborAplicada[]
+  facturaciones   ClienteFacturacion[]
 
   @@index([companyId])
   @@index([vinculoId])
+}
+
+// Empresas a las que se le FACTURA en nombre de un cliente INTERMEDIARIO.
+// Ej: el cliente (cuenta corriente / cobranza) es "Gonzalez", pero la factura
+// fiscal (ARCA) sale a nombre de "Ali Junin" u "Oliga" (otro CUIT). La cuenta
+// corriente y el cobro quedan SIEMPRE en el cliente; esto es solo el receptor fiscal.
+model ClienteFacturacion {
+  id            String   @id @default(cuid())
+  companyId     String
+  clienteId     String
+  razonSocial   String
+  cuit          String?
+  condIVA       String?   // "RI" | "Monotributo" | "Exento" | "ConsumidorFinal"
+  activo        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  cliente       Cliente  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  facturas      Factura[]
+
+  @@index([companyId])
+  @@index([clienteId])
 }
 
 model Proveedor {
@@ -867,12 +890,21 @@ model Factura {
   suscripcionId   String?   // si esta factura corresponde a la cuota de un abono, lo vinculamos acá
   abonoPeriodo    String?   // período del abono facturado (YYYY-MM) — junto con suscripcionId identifica la cuota
   anulaFacturaId  String?   // NC/ND: id del comprobante que esta nota ANULA/revierte (trazabilidad NC↔ND)
+  // Intermediarios: receptor FISCAL distinto del cliente de cuenta corriente.
+  // Si facturacionId esta seteado, la factura (ARCA) salio a nombre de esa empresa
+  // (receptorRazonSocial/receptorCuit/receptorCondIva = snapshot al momento de emitir),
+  // pero la cuenta corriente / cobranza siguen siendo del clienteId (el intermediario).
+  facturacionId       String?
+  receptorRazonSocial String?
+  receptorCuit        String?
+  receptorCondIva     String?
   observaciones   String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
   company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   cliente         Cliente?  @relation(fields: [clienteId], references: [id])
+  facturacion     ClienteFacturacion? @relation(fields: [facturacionId], references: [id])
   items           FacturaItem[]
   imputacionesCC  ImputacionCC[]
 

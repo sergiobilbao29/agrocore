@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Nuevo', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'22/12/2026',
+      titulo:'🏢 v2.499.69 — Clientes intermediarios: facturar a un tercero y cobrarle al intermediario',
+      desc:'Para los casos donde el cliente es un <b>intermediario</b> (ej. González) pero la factura va a nombre de <b>otra empresa</b> (Ali Junín, Oliga…), ahora en <b>Emitir comprobante</b> hay un campo <b>“Facturar a (intermediario)”</b>: elegís a cuál de las empresas del cliente se emite la <b>factura fiscal</b> (ARCA, con su CUIT y condición de IVA), mientras la <b>cuenta corriente y la cobranza quedan en el cliente</b> (González). Cada cliente tiene su lista de empresas a facturar (botón <b>gestionar</b>). En la <b>ficha del cliente</b> se agregó el panel <b>“Por empresa facturada”</b>: ves cuánto se le facturó y cuánto está <b>pendiente por cada empresa</b> (Ali Junín, Oliga, o el propio González), más la <b>demora promedio de pago</b> — así sabés quién tarda y cuánto, aunque haya varias cartas de porte pendientes a la vez. Si una empresa manda un cobro, lo imputás a su factura y baja el pendiente donde corresponde.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'22/12/2026',
       titulo:'📊 v2.499.68 — Fábrica: filtros en Carga de ticket + resumen estimado en $ en la ficha',
       desc:'Dos mejoras del reordenamiento de la planta. (1) En <b>Carga de ticket</b> ahora hay <b>filtros</b>: <b>Desde / Hasta</b> por fecha (por defecto trae el <b>último mes</b>), por <b>tipo</b> (ingreso / egreso / canje), por <b>condición</b> y un <b>buscador</b> por cliente, producto, N° de ticket o chofer; arriba se ve cuántos tickets coinciden y el total de kilos y pesos del filtro. (2) En la <b>ficha del contacto</b> se agregó el <b>Resumen de la cuenta (estimado en $)</b>: junta el saldo real en pesos con el saldo en kilos <b>valorizado a la cotización viva de la soja</b>, así hasta los clientes que sólo tienen saldo en kilos (canje/grano) ven una <b>cifra estimada en pesos</b>. Cuarto paso del reordenamiento de la planta.' },
@@ -17688,6 +17691,7 @@ pages.facturacion = async function() {
     const movFact = rows.map(r => ({
       kind:'factura', id:r.id, fecha:r.fecha, clienteId:r.clienteId,
       clienteNombre:r.cliente?.razonSocial||'Consumidor final',
+      receptor: r.receptorRazonSocial||null,
       tipoKey: r.clase==='nota_credito'?'nc':(r.clase==='nota_debito'?'nd':'factura'),
       letra:r.tipo, pv:r.puntoVenta, nro:r.numero, cae:r.cae, estado:r.estado, origen:r.origen, total:r.total, pagada:r.pagada, anulaId:r.anulaFacturaId||null,
       numeroInterno:r.numeroInterno||null, esInterno:!!r.esInterno,
@@ -17730,7 +17734,7 @@ pages.facturacion = async function() {
                     ? `<span class="badge badge-gray" title="Comprobante interno (sin factura fiscal)">🧾 Interno</span> <span class="font-mono">${esc(m.numeroInterno||'')}</span>`
                     : `<span class="badge badge-blue">${esc(m.letra)}</span> <span class="font-mono">${String(m.pv).padStart(4,'0')}-${String(m.nro).padStart(8,'0')}</span>${m.origen==='arca_externa'?` <span class="badge badge-yellow text-[10px]" title="Cargada manualmente desde ARCA">📥 ARCA ext.</span>`:''}${m.anulaId&&_rowById[m.anulaId]?` <span class="badge badge-purple text-[10px]" title="Este comprobante anula a ${esc(_nroCorto(_rowById[m.anulaId]))}">↩ anula ${esc(_nroCorto(_rowById[m.anulaId]))}</span>`:''}${_anuladoPor[m.id]?` <span class="badge badge-gray text-[10px]" title="Neutralizada por ${esc(_nroCorto(_anuladoPor[m.id]))}">↔ anulada por ${esc(_nroCorto(_anuladoPor[m.id]))}</span>`:''}${m.numeroInterno?` <span class="text-[10px] text-slate-400" title="Nº de comprobante interno">· int ${esc(m.numeroInterno)}</span>`:''}`)
                 : `<span class="text-slate-500">Recibo${m.numero?' '+esc(m.numero):''}</span>${m.enviado?' <span title="Enviado por email">✉️</span>':''}`}</td>
-              <td>${esc(m.clienteNombre)}</td>
+              <td>${esc(m.clienteNombre)}${m.receptor?`<div class="text-[10px] text-amber-700" title="Factura emitida a nombre de ${esc(m.receptor)} (intermediario)">🏢 facturada a ${esc(m.receptor)}</div>`:''}</td>
               <td class="text-right font-bold">${fmt$(m.total)}</td>
               <td>${m.kind==='factura'?(m.estado==='anulada'?'<span class="badge badge-red">Anulada</span>':(m.esInterno?'<span class="badge badge-gray" title="Comprobante interno: todavía sin factura fiscal">🧾 A facturar</span>':(m.cae?'<span class="badge badge-green">Autorizada</span>':'<span class="badge badge-yellow">Sin CAE</span>'))):'<span class="badge badge-green">Cobrado</span>'}</td>
               <td class="text-right whitespace-nowrap">
@@ -18490,11 +18494,17 @@ async function factForm(prefill = null) {
             ${_depsVta.map(d=>`<option value="${esc(d.id)}">${esc(d.nombre)}</option>`).join('')}
           </select>
         </div>
-        <div class="col-span-2"><label class="label">Cliente</label>
-          <select id="f-cli" class="input">
+        <div class="col-span-2"><label class="label">Cliente (cuenta corriente)</label>
+          <select id="f-cli" class="input" onchange="factClienteCambio()">
             <option value="">-- Consumidor final --</option>
             ${clientes.map(c=>`<option value="${c.id}">${esc(c.razonSocial)} ${c.cuit?`(${esc(c.cuit)})`:''}</option>`).join('')}
           </select>
+        </div>
+        <div class="col-span-2" id="f-facrec-wrap" style="display:none"><label class="label">Facturar a (intermediario) <button type="button" class="text-[11px] text-sky-600 underline" onclick="factRecGestion()">gestionar</button></label>
+          <select id="f-facrec" class="input">
+            <option value="">— El mismo cliente —</option>
+          </select>
+          <div class="text-[10px] text-slate-400 mt-0.5">La factura fiscal (ARCA) sale a nombre de esta empresa; la cuenta corriente y el cobro quedan en el cliente.</div>
         </div>
         <div class="col-span-2"><label class="label">Condición venta</label>
           <select id="f-cv" class="input">
@@ -18612,6 +18622,7 @@ async function factForm(prefill = null) {
       if (prefill.clienteId && $('#f-cli')) {
         const opt = [...$('#f-cli').options].find(o => o.value === prefill.clienteId);
         if (opt) $('#f-cli').value = prefill.clienteId;
+        try { factClienteCambio(prefill.facturacionId || ''); } catch(_){}
       }
       if (prefill.moneda){ const _m=document.getElementById('f-moneda'); if(_m){ _m.value=prefill.moneda; const _w=document.getElementById('f-cotiz-wrap'); if(_w)_w.style.display=(prefill.moneda==='ARS')?'none':''; const _c=document.getElementById('f-cotiz'); if(_c&&prefill.cotizacion){ _c.value=prefill.cotizacion; _c.dataset.manual='1'; } } }
       if (Array.isArray(prefill.items) && prefill.items.length) {
@@ -18978,6 +18989,70 @@ async function _cobroContadoDesdeVenta(facturaId, data, items) {
     toast('Guardado, pero hubo un problema al registrar el ingreso: ' + pErr.message, 'warn');
   }
 }
+// ── Intermediarios: empresas a facturar del cliente ("Facturar a") ─────────────
+// Al elegir cliente, cargamos sus empresas a facturar y llenamos el selector.
+async function factClienteCambio(preSel){
+  const cliId = document.getElementById('f-cli')?.value || '';
+  const wrap = document.getElementById('f-facrec-wrap');
+  const sel = document.getElementById('f-facrec');
+  if(!sel || !wrap) return;
+  sel.innerHTML = `<option value="">— El mismo cliente —</option>`;
+  if(!cliId){ wrap.style.display='none'; state._factRecs=[]; return; }
+  let recs=[];
+  try{ recs = (await api('/api/clientes/'+encodeURIComponent(cliId)+'/facturaciones')).data || []; }catch{ recs=[]; }
+  state._factRecs = recs;
+  const activos = recs.filter(r=>r.activo!==false);
+  sel.innerHTML = `<option value="">— El mismo cliente —</option>` + activos.map(r=>`<option value="${esc(r.id)}" ${r.id===preSel?'selected':''}>${esc(r.razonSocial)}${r.cuit?` (${esc(r.cuit)})`:''}</option>`).join('');
+  if(preSel) sel.value = preSel;
+  // Mostramos el selector siempre (así descubren la función), pero destacamos si ya tiene empresas cargadas.
+  wrap.style.display='';
+}
+// Gestionar (alta/edición/baja) las empresas a facturar del cliente elegido.
+async function factRecGestion(){
+  const cliId = document.getElementById('f-cli')?.value || '';
+  if(!cliId) return toast('Elegí primero el cliente (intermediario).','warn');
+  const cli = (state.cache.clientes||[]).find(c=>c.id===cliId);
+  const recs = state._factRecs || [];
+  const condOpts = (sel)=>[['','—'],['RI','Responsable Inscripto'],['Monotributo','Monotributo'],['Exento','Exento'],['ConsumidorFinal','Consumidor Final']].map(([v,l])=>`<option value="${v}" ${v===sel?'selected':''}>${l}</option>`).join('');
+  const filas = recs.map(r=>`<tr data-rid="${esc(r.id)}">
+      <td><input class="input text-sm" data-ff="razonSocial" value="${esc(r.razonSocial||'')}"/></td>
+      <td><input class="input text-sm" data-ff="cuit" value="${esc(r.cuit||'')}" placeholder="CUIT"/></td>
+      <td><select class="input text-sm" data-ff="condIVA">${condOpts(r.condIVA||'')}</select></td>
+      <td class="text-center">${r.activo===false?'<span class="text-[10px] text-slate-400">inactiva</span>':''}</td>
+      <td class="text-center whitespace-nowrap">
+        <button class="btn btn-ghost text-xs" title="Guardar" onclick="factRecGuardar('${esc(r.id)}')">💾</button>
+        <button class="btn btn-ghost text-xs text-red-600" title="Eliminar/desactivar" onclick="factRecBorrar('${esc(r.id)}')">🗑️</button>
+      </td></tr>`).join('');
+  openModal2({
+    title:'Empresas a facturar — '+esc(cli?.razonSocial||'cliente'), size:'max-w-3xl',
+    body:`<p class="text-xs text-slate-500 mb-2">Son las empresas a las que se le emite la <b>factura fiscal</b> en nombre de este cliente intermediario. La <b>cuenta corriente y el cobro</b> siguen siendo de <b>${esc(cli?.razonSocial||'')}</b>.</p>
+      <div class="overflow-x-auto"><table class="table w-full text-sm"><thead><tr><th>Razón social *</th><th>CUIT</th><th>Condición IVA</th><th></th><th></th></tr></thead>
+      <tbody id="facrec-body">${filas || `<tr><td colspan="5" class="text-center text-slate-400 py-3">Todavía no cargaste empresas a facturar.</td></tr>`}</tbody></table></div>
+      <div class="mt-3 p-2 bg-slate-50 rounded border grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+        <div class="sm:col-span-2"><label class="label text-xs">Nueva: razón social</label><input id="facrec-new-rs" class="input text-sm"/></div>
+        <div><label class="label text-xs">CUIT</label><input id="facrec-new-cuit" class="input text-sm"/></div>
+        <div><label class="label text-xs">Cond. IVA</label><select id="facrec-new-iva" class="input text-sm">${condOpts('')}</select></div>
+        <div class="sm:col-span-4"><button class="btn btn-primary text-sm" onclick="factRecCrear('${esc(cliId)}')">＋ Agregar empresa</button></div>
+      </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal2()">Cerrar</button>`,
+  });
+}
+async function factRecCrear(cliId){
+  const rs=(document.getElementById('facrec-new-rs')?.value||'').trim();
+  if(!rs) return toast('Poné la razón social','warn');
+  const body={ razonSocial:rs, cuit:(document.getElementById('facrec-new-cuit')?.value||'').trim()||null, condIVA:document.getElementById('facrec-new-iva')?.value||null };
+  try{ await api('/api/clientes/'+encodeURIComponent(cliId)+'/facturaciones',{method:'POST',body:JSON.stringify(body)}); toast('Empresa agregada','success'); await factClienteCambio(document.getElementById('f-facrec')?.value||''); factRecGestion(); }catch(e){ toast(e.message,'error'); }
+}
+async function factRecGuardar(id){
+  const tr=document.querySelector(`#facrec-body tr[data-rid="${id}"]`); if(!tr) return;
+  const g=(f)=>tr.querySelector(`[data-ff="${f}"]`)?.value;
+  const rs=(g('razonSocial')||'').trim(); if(!rs) return toast('La razón social no puede quedar vacía','warn');
+  try{ await api('/api/facturaciones/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({ razonSocial:rs, cuit:(g('cuit')||'').trim()||null, condIVA:g('condIVA')||null })}); toast('Guardado','success'); await factClienteCambio(document.getElementById('f-facrec')?.value||''); }catch(e){ toast(e.message,'error'); }
+}
+async function factRecBorrar(id){
+  if(!confirm('¿Eliminar esta empresa a facturar? Si ya tiene facturas, queda desactivada (no se borra).')) return;
+  try{ const r=await api('/api/facturaciones/'+encodeURIComponent(id),{method:'DELETE'}); toast(r.data?.desactivada?'Desactivada (tenía facturas)':'Eliminada','success'); await factClienteCambio(document.getElementById('f-facrec')?.value||''); factRecGestion(); }catch(e){ toast(e.message,'error'); }
+}
 async function factSave() {
   const externa = !!document.getElementById('f-externa')?.checked;
   const items = $$('#fi-tbody tr[data-fi]').map(tr => ({
@@ -19025,6 +19100,7 @@ async function factSave() {
     numero: Number($('#f-nro').value||1),
     fecha: new Date($('#f-fec').value).toISOString(),
     clienteId: $('#f-cli').value || null,
+    facturacionId: $('#f-facrec')?.value || null,
     depositoId: ($('#f-deposito')?.value === '__nostock__') ? null : ($('#f-deposito')?.value || null),
     sinStock: $('#f-deposito')?.value === '__nostock__',
     condicionVenta: $('#f-cv').value,
@@ -24474,6 +24550,19 @@ async function fichaComercialVer(){
         <div class="text-[10px] text-slate-400 mt-2">El valor en pesos del saldo en kilos es <b>estimado</b>: se valoriza a la cotización viva de la soja (${_sojaTn>0?fmt$(_sojaTn)+'/t':'no disponible'}). El neto en pesos es el saldo real de cuenta corriente.</div>
       </div>`;
     })()}
+    ${(d.tieneIntermediarios && (d.porReceptor||[]).length) ? `<div class="kpi mb-3" style="border-left:4px solid #b45309">
+      <div class="text-xs font-semibold text-slate-500 mb-2">🏢 Por empresa facturada (intermediario)</div>
+      <div class="overflow-x-auto"><table class="table w-full text-sm"><thead><tr><th>Empresa facturada</th><th class="text-right">Facturado</th><th class="text-right">Pendiente</th><th class="text-right">Facturas</th><th class="text-right">Demora prom. pago</th></tr></thead>
+        <tbody>${d.porReceptor.map(g=>`<tr>
+          <td>${esc(g.nombre)}${g.esPropio?' <span class="text-[10px] text-slate-400">(el propio cliente)</span>':''}</td>
+          <td class="text-right">${fmt$(g.total)}</td>
+          <td class="text-right font-medium ${g.pendiente>0.5?'text-amber-700':'text-slate-400'}">${fmt$(g.pendiente)}</td>
+          <td class="text-right">${g.cant}${g.pendCant?` <span class="text-[10px] text-amber-600">(${g.pendCant} pend.)</span>`:''}</td>
+          <td class="text-right">${g.demoraProm!=null?(g.demoraProm+' días'):'—'}</td></tr>`).join('')}</tbody>
+        <tfoot><tr class="font-semibold border-t"><td>Total ${esc(d.nombre)}</td><td class="text-right">${fmt$(d.porReceptor.reduce((a,g)=>a+(g.total||0),0))}</td><td class="text-right text-amber-700">${fmt$(d.porReceptor.reduce((a,g)=>a+(g.pendiente||0),0))}</td><td></td><td></td></tr></tfoot>
+      </table></div>
+      <div class="text-[10px] text-slate-400 mt-1">La factura fiscal salió a nombre de cada empresa, pero la cuenta corriente es de <b>${esc(d.nombre)}</b>. Si una empresa (ej. Ali Junín) manda un cobro, imputalo a su factura al registrar el cobro para que el pendiente baje donde corresponde. La <b>demora promedio</b> es el tiempo entre la fecha de cada factura pagada y su cobro.</div>
+    </div>`:''}
     <div class="kpi mb-3">
       <div class="flex flex-wrap gap-4 text-xs mb-2">
         <div>Te debe (cliente): <b class="text-emerald-700">${fmt$(d.saldoCobrar)}</b></div>
