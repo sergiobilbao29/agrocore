@@ -3189,6 +3189,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'23/12/2026',
+      titulo:'📁 v2.499.73 — Backups del CRM: cada uno en su subcarpeta "Backup"',
+      desc:'Al guardar un <b>backup</b> desde <b>Instancias / Accesos</b>, además de crear la carpeta del cliente (si no existe), ahora crea adentro una subcarpeta <b>Backup</b> y guarda ahí el <code>.sql</code> — queda <code>&lt;tu carpeta&gt;\\&lt;Cliente&gt;\\Backup\\</code> — así no se mezcla con otros archivos (claves, pre-updates, etc.).' },
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'23/12/2026',
       titulo:'⚖️ v2.499.72 — Importar resumen con el signo correcto + Ajustar saldo de caja + backups a tu carpeta',
       desc:'Tres mejoras de tesorería. (1) Al <b>importar un resumen bancario</b>, el sistema ahora usa la <b>columna Saldo del banco</b> para poner bien el <b>signo</b> de cada movimiento: se terminó el caso de una <b>transferencia que entraba pero quedaba como salida</b> (típico en transferencias "mismo titular"). (2) En <b>Control de efectivo</b>, cada caja tiene el botón <b>⚖️ Ajustar saldo</b>: ponés el <b>saldo real</b> que tiene que quedar y el sistema crea solo el <b>movimiento de ajuste</b> por la diferencia — ideal cuando una caja quedó con plata que no es real. (3) En <b>Instancias / Accesos</b>, si hacés un <b>Backup</b> sin haber elegido carpeta, ahora te <b>ofrece elegirla en el momento</b> (y crea sola una subcarpeta por cliente), en vez de mandarlo a Descargas sin avisar.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'22/12/2026',
@@ -13458,10 +13461,13 @@ async function instBackup(id){
     if(dir){
       try{
         const safe=(c.razonSocial||'cliente').replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,40)||'cliente';
-        const sub=await dir.getDirectoryHandle(safe,{create:true});
-        const fh=await sub.getFileHandle(fn,{create:true});
+        // <carpeta base>\<Cliente>\Backup\<archivo>.sql — así el .sql no se mezcla con
+        // Claves.docx, pre-update, etc. Se crean las dos carpetas si no existen.
+        const subCli=await dir.getDirectoryHandle(safe,{create:true});
+        const subBk=await subCli.getDirectoryHandle('Backup',{create:true});
+        const fh=await subBk.getFileHandle(fn,{create:true});
         const w=await fh.createWritable(); await w.write(blob); await w.close();
-        toast('Backup guardado en '+dir.name+'\\'+safe+'\\'+fn,'success'); return true;
+        toast('Backup guardado en '+dir.name+'\\'+safe+'\\Backup\\'+fn,'success'); return true;
       }catch(e){ toast('No pude escribir en la carpeta ('+(e.message||e.name)+'), lo bajo a Descargas.','warn'); }
     }
     const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),4000);
