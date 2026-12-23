@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'23/12/2026',
+      titulo:'🏦 v2.499.74 — Importar resumen: se corrigió el signo (volvía invertido) + cambiar el Tipo ya corrige el signo',
+      desc:'<b>Arreglo:</b> al importar resúmenes de <b>Banco Nación y Macro</b>, varios movimientos quedaban con el <b>signo invertido</b> (un ingreso aparecía como egreso y al revés). Era una corrección automática que habíamos agregado y que, en los bancos cuyo resumen muestra el <b>Saldo antes del movimiento</b>, daba vuelta signos que ya venían bien. Se quitó: ahora se <b>respeta el signo que trae el banco en la columna Monto</b> (y cuando el banco no lo trae, se deduce por la variación del saldo como antes). Además, en la pantalla de <b>revisar los movimientos</b>, si cambiás el <b>Tipo</b> de un movimiento (ej. de "Transferencia enviada" a "recibida"), ahora el <b>importe se pone en + o − solo</b>, así podés corregir a mano cualquier signo que haya quedado mal.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'23/12/2026',
       titulo:'📁 v2.499.73 — Backups del CRM: cada uno en su subcarpeta "Backup"',
       desc:'Al guardar un <b>backup</b> desde <b>Instancias / Accesos</b>, además de crear la carpeta del cliente (si no existe), ahora crea adentro una subcarpeta <b>Backup</b> y guarda ahí el <code>.sql</code> — queda <code>&lt;tu carpeta&gt;\\&lt;Cliente&gt;\\Backup\\</code> — así no se mezcla con otros archivos (claves, pre-updates, etc.).' },
@@ -49257,6 +49260,25 @@ async function bcoImportResumenSubir() {
     toast(e.message || 'No pude leer el PDF','error');
   }
 }
+// Importe tipeado a número (tolera signo). Guarda numérico y recolorea la celda.
+function _briNum(v){ const n=Number(String(v).replace(/[^\d.\-]/g,'')); return isFinite(n)?n:0; }
+function bcoImpSetImporte(i, val){
+  if(!state._bcoImportMovs||!state._bcoImportMovs[i]) return;
+  const n=_briNum(val); state._bcoImportMovs[i].importe=n;
+  const cell=document.getElementById('bri-impcell-'+i); if(cell){ cell.classList.toggle('text-green-700', n>=0); cell.classList.toggle('text-red-700', n<0); }
+}
+// Al cambiar el TIPO, ajusta el SIGNO del importe a ese tipo (ingreso → +, egreso → −),
+// así se puede corregir a mano un signo que vino mal. "Otro" no fuerza signo.
+function bcoImpSetTipo(i, tipo){
+  if(!state._bcoImportMovs||!state._bcoImportMovs[i]) return;
+  const m=state._bcoImportMovs[i]; m.tipo=tipo;
+  const sign=(BANCO_TIPOS[tipo]||{}).sign;
+  if(sign===1||sign===-1){
+    const signed=Math.abs(_briNum(m.importe))*sign; m.importe=signed;
+    const inp=document.getElementById('bri-imp-'+i); if(inp) inp.value=String(signed);
+    const cell=document.getElementById('bri-impcell-'+i); if(cell){ cell.classList.toggle('text-green-700', signed>=0); cell.classList.toggle('text-red-700', signed<0); }
+  }
+}
 function bcoImportResumenPreview(fuente) {
   const c = (state.cache.bancoCuentas||[]).find(x => x.id === state.bancoCuentaId);
   const mon = c ? c.moneda : 'ARS';
@@ -49273,10 +49295,10 @@ function bcoImportResumenPreview(fuente) {
       <td class="p-1 text-center"><input type="checkbox" class="bri-chk" data-i="${i}" ${dup?'':'checked'}/></td>
       <td class="p-1"><input type="date" class="input input-sm !py-0.5 !text-xs" value="${esc((m.fecha||'').slice(0,10))}" onchange="state._bcoImportMovs[${i}].fecha=this.value"/></td>
       <td class="p-1"><input class="input input-sm !py-0.5 !text-xs w-full" value="${esc(m.concepto||'')}" onchange="state._bcoImportMovs[${i}].concepto=this.value"/>${dup?`<div class="text-[10px] text-amber-700 font-semibold mt-0.5">⚠️ Posible duplicado (ya hay uno igual ese día por ese importe)</div>`:''}</td>
-      <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].tipo=this.value">${opts.replace('value="'+m.tipo+'"','value="'+m.tipo+'" selected')}</select></td>
+      <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="bcoImpSetTipo(${i}, this.value)">${opts.replace('value="'+m.tipo+'"','value="'+m.tipo+'" selected')}</select></td>
       <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].cuentaContraId=this.value||null">${ctaOpts.replace('value="'+(m.cuentaContraId||'')+'"','value="'+(m.cuentaContraId||'')+'" selected')}</select></td>
       <td class="p-1"><select class="input input-sm !py-0.5 !text-xs" onchange="state._bcoImportMovs[${i}].categoriaGastoId=this.value||null">${catOpts.replace('value="'+(m.categoriaGastoId||'')+'"','value="'+(m.categoriaGastoId||'')+'" selected')}</select></td>
-      <td class="p-1 text-right font-semibold ${cred?'text-green-700':'text-red-700'}"><input class="input input-sm !py-0.5 !text-xs text-right w-28" value="${esc(String(m.importe))}" onchange="state._bcoImportMovs[${i}].importe=this.value"/></td>
+      <td id="bri-impcell-${i}" class="p-1 text-right font-semibold ${cred?'text-green-700':'text-red-700'}"><input id="bri-imp-${i}" class="input input-sm !py-0.5 !text-xs text-right w-28" value="${esc(String(m.importe))}" onchange="bcoImpSetImporte(${i}, this.value)"/></td>
     </tr>`;
   }).join('');
   const nDup = (movs||[]).filter(m=>m.dup).length;

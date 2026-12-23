@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.73';
+const AGROCORE_VERSION = '2.499.74';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -26106,17 +26106,12 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
     movs = (movs || []).filter(m => m.fecha && isFinite(m.importe) && m.importe !== 0);
     if (!movs.length) return res.status(422).json({ ok: false, error: 'No pude reconocer movimientos en este archivo. Revisá que sea el resumen del banco (PDF, Excel, CSV o foto), activá la IA (Super Admin → IA) o cargalos a mano.' });
 
-    // Corregir el SIGNO de los importes con la columna Saldo del resumen (fuente de verdad):
-    // evita que un movimiento quede como egreso cuando el banco lo acreditó (y viceversa),
-    // típico en "transferencias mismo titular". Calculamos el saldo actual del sistema para
-    // esta cuenta (saldo inicial + Σ de sus movimientos) como referencia de la primera fila.
-    try {
-      const _movExist = await prisma.bancoMovimiento.findMany({ where: { companyId: cuenta.companyId, cuentaId: cuenta.id }, select: { tipo: true, monto: true } });
-      let _saldoApertura = Number(cuenta.saldoInicial || 0);
-      for (const mv of _movExist) { const s = BANCO_TIPOS_INGRESO.includes(mv.tipo) ? 1 : (BANCO_TIPOS_EGRESO.includes(mv.tipo) ? -1 : 0); _saldoApertura += s * Number(mv.monto || 0); }
-      const _nfix = _corregirSignosConSaldo(movs, _saldoApertura);
-      if (_nfix) console.log('[RESUMEN] signos corregidos por saldo:', _nfix);
-    } catch (_) { /* si falla, seguimos con los signos tal como vinieron */ }
+    // NOTA (v2.499.74): el parser de texto ya resuelve el signo correctamente — usa el signo
+    // explícito de la columna Monto cuando el banco lo trae (BNA, Macro, etc.) y, cuando no,
+    // lo deduce por la variación del saldo detectando la convención (ver _parseResumenBancarioTexto).
+    // La "corrección por saldo" a nivel endpoint que había acá invertía signos que ya venían
+    // bien en los bancos cuyo Saldo es "antes del movimiento" (BNA/Macro). Se eliminó. Para la
+    // lectura por IA, el prompt ya pide respetar el signo del Monto y usar la columna Saldo.
 
     // Saldo de CIERRE del banco (para poder ajustar el saldo inicial de la cuenta y
     // que cuadre, aunque el resumen sea parcial). OJO: la columna "Saldo" NO usa la
