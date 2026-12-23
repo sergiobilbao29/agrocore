@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.71';
+const AGROCORE_VERSION = '2.499.72';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24468,6 +24468,45 @@ app.post('/api/banco-cuentas/cambio-divisas', requireCompany, requirePermission(
   }
 });
 
+// AJUSTAR el SALDO de una caja de efectivo: ponés el saldo REAL que tiene que quedar y el
+// sistema crea el movimiento de ajuste (ingreso o egreso) por la diferencia. Útil cuando
+// una caja quedó con un saldo que no es real (ej. efectivo registrado en otra empresa).
+app.post('/api/efectivo/ajustar-saldo', requireCompany, requirePermission('finanzas:create'), async (req, res, next) => {
+  try {
+    const d = z.object({
+      caja: z.string().min(1),
+      moneda: z.string().optional(),
+      saldoObjetivo: z.number(),
+      fecha: zFecha.optional(),
+      observaciones: z.string().nullable().optional(),
+    }).parse(req.body);
+    // Moneda de la caja (una "Caja USD" ajusta en dólares). Si no viene, la saco del catálogo.
+    let moneda = (d.moneda || '').toUpperCase();
+    if (!moneda) {
+      const _cj = await prisma.catalogo.findFirst({ where: { companyId: req.companyId, tipo: 'Caja', nombre: d.caja }, select: { monedaPrecio: true } }).catch(() => null);
+      moneda = (_cj && _cj.monedaPrecio ? String(_cj.monedaPrecio).toUpperCase() : 'ARS');
+    }
+    // Saldo actual de la caja = Σ(ingresos − egresos) de esa caja en esa moneda.
+    const movs = await prisma.efectivo.findMany({ where: { companyId: req.companyId, caja: d.caja, moneda, tipo: { in: ['ingreso', 'egreso'] } }, select: { tipo: true, monto: true } });
+    const saldoActual = movs.reduce((a, m) => a + (m.tipo === 'ingreso' ? 1 : -1) * Number(m.monto || 0), 0);
+    const diff = Math.round((Number(d.saldoObjetivo) - saldoActual) * 100) / 100;
+    if (Math.abs(diff) < 0.005) return res.json({ ok: true, data: { sinCambios: true, saldoActual, saldoObjetivo: d.saldoObjetivo } });
+    const mov = await prisma.efectivo.create({ data: {
+      companyId: req.companyId,
+      fecha: d.fecha || new Date(),
+      tipo: diff > 0 ? 'ingreso' : 'egreso',
+      concepto: 'Ajuste de saldo de caja',
+      monto: Math.abs(diff),
+      moneda,
+      caja: d.caja,
+      clasificacion: 'empresa',
+      referencia: 'AJUSTE-CAJA',
+      observaciones: d.observaciones || `Ajuste manual: el saldo real de la caja quedó en ${moneda} ${Number(d.saldoObjetivo).toLocaleString('es-AR')}.`,
+    }});
+    res.status(201).json({ ok: true, data: { saldoActual, saldoObjetivo: d.saldoObjetivo, ajuste: diff, tipo: mov.tipo, moneda, movimientoId: mov.id } });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/movimientos-diarios', requireCompany, requirePermission('finanzas:create'), async (req, res, next) => {
   try {
     const schema = z.object({
@@ -25382,6 +25421,8 @@ async function _iaParseResumenBancario(textoPdf, ia) {
     '- Una entrada por cada movimiento/transacción real. Ignorá encabezados, totales, saldos y pies de página.',
     '- importe: número con signo. NEGATIVO = débito (sale plata). POSITIVO = crédito (entra plata). Usá punto decimal, sin separador de miles ni símbolos.',
     '- NO uses la columna Saldo como importe: el importe es la columna Monto/Débito/Crédito de esa fila.',
+    '- IMPORTANTE para el SIGNO: mirá la columna Saldo. El signo del importe tiene que hacer que (saldo_anterior + importe = saldo_de_esa_fila). Si el Saldo SUBE respecto del movimiento anterior, el importe es POSITIVO (crédito); si BAJA, es NEGATIVO (débito). No decidas el signo por el texto del concepto (una "transferencia" puede ser entrante o saliente).',
+    '- saldo: si la fila tiene columna Saldo (saldo de la cuenta DESPUÉS del movimiento), devolvé ese número en el campo "saldo" (mismo formato que importe). Si no hay, omitilo.',
     '- referencia: número de comprobante/operación si está; si no, cadena vacía.',
     '- fecha en formato AAAA-MM-DD.',
     'Respondé SOLO el JSON.',
@@ -25406,8 +25447,36 @@ async function _iaParseResumenBancario(textoPdf, ia) {
       concepto: String(m.concepto || m.detalle || 'Movimiento').trim(),
       referencia: String(m.referencia || m.comprobante || '').trim(),
       importe: _numAr(m.importe != null ? m.importe : m.monto),
+      saldo: (m.saldo != null && m.saldo !== '') ? _numAr(m.saldo) : null,
     })).filter(m => m.fecha && isFinite(m.importe) && m.importe !== 0);
   } catch (e) { if (e.name !== 'AbortError') console.warn('IA resumen bancario error:', e.message); clearTimeout(to); return null; }
+}
+// Corrige el SIGNO de los importes usando la columna Saldo del resumen (fuente de verdad
+// del banco), para que no dependa de adivinar por el concepto (ej. "TRANSF MISMO TITULAR"
+// que puede ser entrante o saliente). Sólo cambia un signo cuando el saldo lo PRUEBA sin
+// ambigüedad: compara |importe| contra el delta de saldo; si coincide exactamente con un
+// único signo, lo aplica. Nunca inventa montos ni toca filas sin saldo confiable.
+// `saldoApertura` = saldo actual del sistema para esa cuenta ANTES de este import (para la
+// primera fila, que no tiene fila anterior en el resumen). Devuelve cuántos corrigió.
+function _corregirSignosConSaldo(movs, saldoApertura) {
+  const cent = n => Math.round(Number(n) * 100);
+  const chron = (movs || []).map((m, i) => ({ m, i }))
+    .filter(x => x.m.saldo != null && isFinite(x.m.saldo) && isFinite(x.m.importe))
+    .sort((a, b) => String(a.m.fecha).localeCompare(String(b.m.fecha)) || a.i - b.i);
+  if (!chron.length) return 0;
+  let prev = (saldoApertura != null && isFinite(saldoApertura)) ? Number(saldoApertura) : null;
+  let fixed = 0;
+  for (const { m } of chron) {
+    const amt = Math.abs(Number(m.importe));
+    if (prev != null && amt > 0) {
+      const pos = cent(prev + amt) === cent(m.saldo);   // si fuera crédito, cuadra el saldo
+      const neg = cent(prev - amt) === cent(m.saldo);   // si fuera débito, cuadra el saldo
+      if (pos && !neg && m.importe < 0) { m.importe = amt; m._signoFix = true; fixed++; }
+      else if (neg && !pos && m.importe > 0) { m.importe = -amt; m._signoFix = true; fixed++; }
+    }
+    prev = Number(m.saldo); // el saldo de la fila es DESPUÉS del movimiento → base para la próxima
+  }
+  return fixed;
 }
 
 // Extrae del texto del resumen los datos de la cuenta (para verificar contra la
@@ -26036,6 +26105,18 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
 
     movs = (movs || []).filter(m => m.fecha && isFinite(m.importe) && m.importe !== 0);
     if (!movs.length) return res.status(422).json({ ok: false, error: 'No pude reconocer movimientos en este archivo. Revisá que sea el resumen del banco (PDF, Excel, CSV o foto), activá la IA (Super Admin → IA) o cargalos a mano.' });
+
+    // Corregir el SIGNO de los importes con la columna Saldo del resumen (fuente de verdad):
+    // evita que un movimiento quede como egreso cuando el banco lo acreditó (y viceversa),
+    // típico en "transferencias mismo titular". Calculamos el saldo actual del sistema para
+    // esta cuenta (saldo inicial + Σ de sus movimientos) como referencia de la primera fila.
+    try {
+      const _movExist = await prisma.bancoMovimiento.findMany({ where: { companyId: cuenta.companyId, cuentaId: cuenta.id }, select: { tipo: true, monto: true } });
+      let _saldoApertura = Number(cuenta.saldoInicial || 0);
+      for (const mv of _movExist) { const s = BANCO_TIPOS_INGRESO.includes(mv.tipo) ? 1 : (BANCO_TIPOS_EGRESO.includes(mv.tipo) ? -1 : 0); _saldoApertura += s * Number(mv.monto || 0); }
+      const _nfix = _corregirSignosConSaldo(movs, _saldoApertura);
+      if (_nfix) console.log('[RESUMEN] signos corregidos por saldo:', _nfix);
+    } catch (_) { /* si falla, seguimos con los signos tal como vinieron */ }
 
     // Saldo de CIERRE del banco (para poder ajustar el saldo inicial de la cuenta y
     // que cuadre, aunque el resumen sea parcial). OJO: la columna "Saldo" NO usa la

@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'23/12/2026',
+      titulo:'⚖️ v2.499.72 — Importar resumen con el signo correcto + Ajustar saldo de caja + backups a tu carpeta',
+      desc:'Tres mejoras de tesorería. (1) Al <b>importar un resumen bancario</b>, el sistema ahora usa la <b>columna Saldo del banco</b> para poner bien el <b>signo</b> de cada movimiento: se terminó el caso de una <b>transferencia que entraba pero quedaba como salida</b> (típico en transferencias "mismo titular"). (2) En <b>Control de efectivo</b>, cada caja tiene el botón <b>⚖️ Ajustar saldo</b>: ponés el <b>saldo real</b> que tiene que quedar y el sistema crea solo el <b>movimiento de ajuste</b> por la diferencia — ideal cuando una caja quedó con plata que no es real. (3) En <b>Instancias / Accesos</b>, si hacés un <b>Backup</b> sin haber elegido carpeta, ahora te <b>ofrece elegirla en el momento</b> (y crea sola una subcarpeta por cliente), en vez de mandarlo a Descargas sin avisar.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'22/12/2026',
       titulo:'🏷️ v2.499.71 — Se arregló la clasificación de la deuda (ya no se vuelve a "Normal") + filtro pagadas/impagas',
       desc:'<b>Arreglo importante:</b> la <b>clasificación de la deuda</b> (Normal / Deuda compartida / Deuda vieja) que ponías en una factura <b>se borraba y volvía a "Normal"</b> cada vez que se editaba la factura (porque el editor no leía el valor guardado y lo pisaba al guardar). Ahora el editor <b>carga la clasificación real</b> y, al guardar una factura, <b>ya no la pisa</b> — aplica a facturas de <b>compra y de venta</b>. <b>Importante:</b> las que se hayan vuelto "Normal" por este error hay que <b>volver a clasificarlas una vez</b> (desde la propia factura o desde <b>Cuentas a pagar → Deudas</b>); a partir de ahora quedan fijas. Además, en <b>Movimientos de compras</b> y en <b>Movimientos de ventas</b> se agregó el filtro <b>Estado de pago</b>: ver solo las <b>impagas (abiertas 🖊️)</b> o las <b>pagadas/cobradas (cerradas 🔒)</b>.' },
@@ -13436,6 +13439,14 @@ async function instBackup(id){
   // IMPORTANTE: resolver la carpeta (y el permiso) AHORA, antes de bajar el backup del server.
   // Si se hace después del fetch, el navegador ya perdió el "gesto" del clic y manda a Descargas.
   let dir=null; try{ dir=await _bkDirReady(true); }catch(_){}
+  // Si todavía no eligió carpeta, en vez de mandar a Descargas en silencio le ofrecemos
+  // elegirla AHORA (aprovechando el gesto del clic, requisito del navegador).
+  if(!dir && window.showDirectoryPicker){
+    if(confirm('Todavía no elegiste una carpeta para los backups, así que este iría a Descargas.\n\n¿Querés elegir la carpeta ahora? Se crea sola una subcarpeta por cliente y queda recordada para la próxima.')){
+      try{ const h=await window.showDirectoryPicker({mode:'readwrite',id:'agrocore-backups'}); try{ await h.requestPermission({mode:'readwrite'}); }catch(_){} state._bkDir=h; await _bkDirSet(h); state._bkDirName=h.name; dir=h; }
+      catch(_){ /* canceló el selector: seguimos y bajará a Descargas */ }
+    }
+  }
   toast('Generando backup de '+(c.razonSocial||'')+'…','info');
   try{
     const r=await fetch(API_BASE+'/api/admin/cliente/'+id+'/backup',{ headers:{ 'Authorization':'Bearer '+state.token, 'X-Company-Id':state.companyId } });
@@ -41088,6 +41099,40 @@ async function movDiariosGuardar() {
   } catch (e) { toast(e.message || 'Error al registrar', 'error'); }
 }
 
+// ⚖️ Ajustar el saldo REAL de una caja: ponés cuánto hay de verdad y el sistema crea el
+// movimiento de ajuste (ingreso/egreso) por la diferencia. Útil cuando una caja quedó con
+// un saldo que no es real (ej. efectivo que se registró en otra empresa).
+function efAjustarSaldoForm(caja, moneda, saldoActual){
+  const sim = (typeof monedaSimbolo==='function') ? monedaSimbolo(moneda||'ARS') : '$';
+  openModal({
+    title:'⚖️ Ajustar saldo — '+esc(caja), size:'max-w-md',
+    body:`
+      <p class="text-xs text-slate-500 mb-3">Poné el <b>saldo real</b> que tiene que quedar en la caja <b>${esc(caja)}</b>${(moneda&&moneda!=='ARS')?` (en <b>${esc(moneda)}</b>)`:''}. El sistema crea solo el <b>movimiento de ajuste</b> por la diferencia; no borra nada.</p>
+      <div class="kpi mb-3 text-sm"><div class="flex justify-between"><span class="text-slate-500">Saldo actual (sistema)</span><b class="${saldoActual>=0?'text-emerald-700':'text-red-600'}">${sim} ${Number(saldoActual||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})}</b></div></div>
+      <div class="grid grid-cols-1 gap-3">
+        <div><label class="label">Saldo real que debe quedar (${esc(moneda||'ARS')})</label><input id="ef-aj-saldo" type="number" step="0.01" class="input" value="${Number(saldoActual||0)}"/></div>
+        <div><label class="label">Fecha del ajuste</label><input id="ef-aj-fecha" type="date" class="input" value="${new Date().toISOString().slice(0,10)}"/></div>
+        <div><label class="label">Observación (opcional)</label><input id="ef-aj-obs" class="input" placeholder="Ej: se registró en otra empresa / arqueo de caja"/></div>
+        <div id="ef-aj-prev" class="text-xs text-slate-500"></div>
+      </div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick='efAjustarSaldoSave(${JSON.stringify(caja)},${JSON.stringify(moneda||"ARS")},${Number(saldoActual)||0})'>Crear ajuste</button>`,
+  });
+  const inp=document.getElementById('ef-aj-saldo'), prev=document.getElementById('ef-aj-prev');
+  const upd=()=>{ const obj=Number(inp.value||0); const d=Math.round((obj-(Number(saldoActual)||0))*100)/100; prev.innerHTML = Math.abs(d)<0.005 ? 'No hay diferencia: no se crea ningún movimiento.' : `Se va a crear un <b>${d>0?'ingreso':'egreso'}</b> de <b>${sim} ${Math.abs(d).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})}</b> para dejar la caja en ${sim} ${obj.toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})}.`; };
+  if(inp){ inp.oninput=upd; upd(); }
+}
+async function efAjustarSaldoSave(caja, moneda, saldoActual){
+  const saldoObjetivo=Number(document.getElementById('ef-aj-saldo')?.value);
+  if(!isFinite(saldoObjetivo)) return toast('Poné el saldo real','warn');
+  const fecha=document.getElementById('ef-aj-fecha')?.value;
+  const obs=(document.getElementById('ef-aj-obs')?.value||'').trim()||null;
+  try{
+    const r=await api('/api/efectivo/ajustar-saldo',{method:'POST',body:JSON.stringify({ caja, moneda, saldoObjetivo, fecha:fecha?new Date(fecha).toISOString():undefined, observaciones:obs })});
+    if(r.data?.sinCambios) toast('La caja ya estaba en ese saldo','info'); else toast('Ajuste creado ✓','success');
+    closeModal(); pages.efectivo();
+  }catch(e){ toast(e.message,'error'); }
+}
 pages.efectivo = async function() {
   setHeader('Control de efectivo', 'Cajas físicas, transferencias entre ellas y gastos por caja');
   if (!can('finanzas:read')) { $('#page-body').innerHTML = stubPage('efectivo','Control de efectivo'); return; }
@@ -41200,6 +41245,7 @@ pages.efectivo = async function() {
               <span>↑ Gastos ${fmtCaja(i.gastoEmpresa+i.gastoPropio,i.moneda)}</span>
               ${(i.transfIn||i.transfOut)?`<span class="text-blue-600">⇄ +${fmtCaja(i.transfIn,i.moneda)} / -${fmtCaja(i.transfOut,i.moneda)}</span>`:''}
             </div>
+            ${can('finanzas:create')?`<div class="mt-2 text-right"><button class="btn btn-ghost text-xs" title="Poner el saldo REAL de esta caja (crea el ajuste necesario)" onclick='efAjustarSaldoForm(${JSON.stringify(c)},${JSON.stringify(i.moneda)},${Number(i.saldo)||0})'>⚖️ Ajustar saldo</button></div>`:''}
           </div>`; }).join('')}
       </div>
 
