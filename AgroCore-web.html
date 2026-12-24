@@ -3188,6 +3188,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'24/12/2026',
+      titulo:'📅 v2.499.78 — Ajuste de saldo de caja: la fecha ya no se corre un día',
+      desc:'<b>Arreglo:</b> al crear un <b>Ajuste de saldo de caja</b>, el movimiento quedaba con la <b>fecha del día anterior</b> en la lista de la empresa (se guardaba a medianoche UTC en vez de a mediodía como el resto de los movimientos). Ahora se guarda con la <b>fecha correcta</b>.' },
     { tag:'Mejora', color:'bg-emerald-100 text-emerald-800 border-emerald-300', fecha:'24/12/2026',
       titulo:'📇 v2.499.77 — Ficha del contacto como cuenta corriente + Flujo de fondos más completo',
       desc:'Pedidos de la operación. (1) En la <b>ficha del cliente/proveedor</b>, los <b>Movimientos en pesos</b> ahora muestran el <b>concepto</b> de cada factura (ej. “4000 litros”) y una columna <b>Vence</b> con la fecha de vencimiento de pago — queda como una <b>cuenta corriente completa</b> (fecha, vencimiento, detalle, importe y saldo). (2) En <b>Flujo de Fondos</b> ahora también aparecen los <b>vencimientos de las tarjetas de crédito</b> (💳), y en las cuotas de facturas de proveedor se muestra el <b>nombre del proveedor</b> (antes decía solo “proveedor”).' },
@@ -41148,7 +41151,9 @@ async function efAjustarSaldoSave(caja, moneda, saldoActual){
   const fecha=document.getElementById('ef-aj-fecha')?.value;
   const obs=(document.getElementById('ef-aj-obs')?.value||'').trim()||null;
   try{
-    const r=await api('/api/efectivo/ajustar-saldo',{method:'POST',body:JSON.stringify({ caja, moneda, saldoObjetivo, fecha:fecha?new Date(fecha).toISOString():undefined, observaciones:obs })});
+    // Mandar la fecha en crudo (YYYY-MM-DD): el backend la guarda a mediodía local (zFecha).
+    // Con toISOString() se guardaba a medianoche UTC y se corría un día en la lista.
+    const r=await api('/api/efectivo/ajustar-saldo',{method:'POST',body:JSON.stringify({ caja, moneda, saldoObjetivo, fecha:fecha||undefined, observaciones:obs })});
     if(r.data?.sinCambios) toast('La caja ya estaba en ese saldo','info'); else toast('Ajuste creado ✓','success');
     closeModal(); pages.efectivo();
   }catch(e){ toast(e.message,'error'); }
