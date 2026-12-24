@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.76';
+const AGROCORE_VERSION = '2.499.77';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -14954,7 +14954,23 @@ app.get('/api/contacto-ficha', requireCompany, requirePermission('finanzas:read'
       // Neto desde NUESTRO lado: + = nos deben (a favor nuestro); - = debemos.
       const delta = c.contactoTipo === 'cliente' ? base : -base;
       cumNet = r2(cumNet + delta);
-      if (inRange(c.fecha)) movDinero.push({ fecha: c.fecha, detalle: c.detalle, referencia: c.referencia || null, rol: c.contactoTipo, delta: r2(delta), saldo: cumNet });
+      if (inRange(c.fecha)) movDinero.push({ fecha: c.fecha, detalle: c.detalle, referencia: c.referencia || null, vencimiento: c.vencimiento || null, concepto: null, rol: c.contactoTipo, delta: r2(delta), saldo: cumNet });
+    }
+    // Concepto de cada movimiento = descripción de los ítems de la factura (compra/venta)
+    // que lo generó, para que la ficha se lea como una cuenta corriente (ej. "4000 litros")
+    // en vez del código interno. La referencia es FACC-<id> (compra) o FAC-<id> (venta).
+    {
+      const faccIds = [...new Set(movDinero.map(m => String(m.referencia || '')).filter(r => r.startsWith('FACC-')).map(r => r.slice(5)))];
+      const facIds = [...new Set(movDinero.map(m => String(m.referencia || '')).filter(r => /^FAC-/.test(r)).map(r => r.slice(4)))];
+      const _concat = (its) => [...new Set((its || []).map(i => String(i.descripcion || '').trim()).filter(Boolean))].join(' · ').slice(0, 120) || null;
+      const [compras, ventas] = await Promise.all([
+        faccIds.length ? prisma.facturaCompra.findMany({ where: { companyId, id: { in: faccIds } }, select: { id: true, items: { select: { descripcion: true } } } }) : [],
+        facIds.length ? prisma.factura.findMany({ where: { companyId, id: { in: facIds } }, select: { id: true, items: { select: { descripcion: true } } } }) : [],
+      ]);
+      const conceptoDe = {};
+      compras.forEach(f => { conceptoDe['FACC-' + f.id] = _concat(f.items); });
+      ventas.forEach(f => { conceptoDe['FAC-' + f.id] = _concat(f.items); });
+      movDinero.forEach(m => { if (m.referencia && conceptoDe[m.referencia]) m.concepto = conceptoDe[m.referencia]; });
     }
 
     // ---- Movimientos en Kg (grano pendiente + canje) ----
@@ -22753,6 +22769,16 @@ async function _construirFlujoProyectado(req, opts = {}) {
   }
   const saldoInicialARS = bancosARS + efectivoTotal;
 
+  // Nombres de proveedores/clientes (para mostrar el NOMBRE en las cuotas de cuenta
+  // corriente del flujo, en vez de la palabra "proveedor"/"cliente").
+  const [_provsFlu, _clisFlu] = await Promise.all([
+    prisma.proveedor.findMany({ where: { companyId: { in: companyIds } }, select: { id: true, razonSocial: true } }),
+    prisma.cliente.findMany({ where: { companyId: { in: companyIds } }, select: { id: true, razonSocial: true } }),
+  ]);
+  const _nombreCtoFlu = {};
+  _provsFlu.forEach(p => { _nombreCtoFlu['proveedor:' + p.id] = p.razonSocial; });
+  _clisFlu.forEach(c => { _nombreCtoFlu['cliente:' + c.id] = c.razonSocial; });
+
   // === Items proyectados y vencidos ===
   const items = [];
   const vencidos = [];
@@ -22810,8 +22836,31 @@ async function _construirFlujoProyectado(req, opts = {}) {
       importe: montoOrigen * cot,   // ARS-equivalente (para display por defecto)
       moneda, montoOrigen,          // para reproyectar en otra moneda / simulador
       ref: c.id,
-      contacto: c.nombreLibre || c.contactoTipo || null,
+      // Mostrar el NOMBRE del proveedor/cliente (no la palabra "proveedor"); el nº de
+      // comprobante ya viene en el concepto (c.detalle = "Compra A 0020-...").
+      contacto: _nombreCtoFlu[c.contactoTipo + ':' + c.contactoId] || c.nombreLibre || c.contactoTipo || null,
       empresaId: c.companyId,
+    });
+  }
+
+  // 2.b) Vencimientos de TARJETAS de crédito (gastos de tarjeta con fecha de vencimiento,
+  // todavía sin pagar). Van como EGRESO en el flujo, igual que en la Agenda.
+  const gastosTarjeta = await prisma.efectivo.findMany({
+    where: { companyId: { in: companyIds }, tipo: 'egreso', vencimiento: { not: null }, vencimientoPagadoEn: null },
+    select: { id: true, concepto: true, monto: true, interes: true, vencimiento: true, caja: true, bancoTarjeta: true, articuloLabel: true, moneda: true, companyId: true },
+  });
+  for (const g of gastosTarjeta) {
+    const imp = Number(g.monto || 0) + Number(g.interes || 0);
+    if (imp <= 0) continue;
+    const tj = g.caja || g.bancoTarjeta || 'Tarjeta';
+    const det = g.articuloLabel || g.concepto || 'Gasto de tarjeta';
+    push(g.vencimiento, {
+      tipo: 'egreso', categoria: 'tarjeta',
+      concepto: `💳 Tarjeta ${tj}: ${det}`,
+      importe: imp, ref: g.id,
+      contacto: tj,
+      moneda: g.moneda || 'ARS',
+      empresaId: g.companyId,
     });
   }
 
