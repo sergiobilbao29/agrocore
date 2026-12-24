@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.74';
+const AGROCORE_VERSION = '2.499.76';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -24486,9 +24486,26 @@ app.post('/api/efectivo/ajustar-saldo', requireCompany, requirePermission('finan
       const _cj = await prisma.catalogo.findFirst({ where: { companyId: req.companyId, tipo: 'Caja', nombre: d.caja }, select: { monedaPrecio: true } }).catch(() => null);
       moneda = (_cj && _cj.monedaPrecio ? String(_cj.monedaPrecio).toUpperCase() : 'ARS');
     }
-    // Saldo actual de la caja = Σ(ingresos − egresos) de esa caja en esa moneda.
-    const movs = await prisma.efectivo.findMany({ where: { companyId: req.companyId, caja: d.caja, moneda, tipo: { in: ['ingreso', 'egreso'] } }, select: { tipo: true, monto: true } });
-    const saldoActual = movs.reduce((a, m) => a + (m.tipo === 'ingreso' ? 1 : -1) * Number(m.monto || 0), 0);
+    // Saldo actual de la caja = IGUAL que en Control de efectivo: ingresos (+), egresos (−)
+    // de esta caja, MÁS las TRANSFERENCIAS entre cajas (salida de esta caja = −, entrada a
+    // esta caja como cajaDestino = +). Sin esto, una caja que recibió plata por transferencia
+    // mostraba un saldo distinto y el ajuste quedaba mal.
+    const movs = await prisma.efectivo.findMany({
+      where: { companyId: req.companyId, moneda, OR: [{ caja: d.caja }, { cajaDestino: d.caja }] },
+      select: { tipo: true, monto: true, caja: true, cajaDestino: true },
+    });
+    const saldoActual = movs.reduce((a, m) => {
+      const n = Number(m.monto || 0);
+      if (m.tipo === 'ingreso' && m.caja === d.caja) return a + n;
+      if (m.tipo === 'egreso' && m.caja === d.caja) return a - n;
+      if (m.tipo === 'transferencia') {
+        let s = 0;
+        if (m.caja === d.caja) s -= n;          // salió de esta caja
+        if (m.cajaDestino === d.caja) s += n;   // entró a esta caja
+        return a + s;
+      }
+      return a;
+    }, 0);
     const diff = Math.round((Number(d.saldoObjetivo) - saldoActual) * 100) / 100;
     if (Math.abs(diff) < 0.005) return res.json({ ok: true, data: { sinCambios: true, saldoActual, saldoObjetivo: d.saldoObjetivo } });
     const mov = await prisma.efectivo.create({ data: {
@@ -27175,6 +27192,11 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       return res.status(422).json({ ok: false, scanned: true,
         error: 'Este PDF es una foto escaneada (no tiene texto adentro). Subí la FOTO original (JPG/PNG) en vez del PDF y la leo con IA, o cargá la factura a mano.' });
     }
+    // Facturas de cooperativas/servicios (luz, agua) traen una sección "Deuda a la fecha /
+    // Deuda Total" con la DEUDA ACUMULADA de meses anteriores (números MUY grandes) y un
+    // listado de comprobantes adeudados (PV-Nro). Eso NO es el total NI el número de ESTA
+    // factura. Preparamos una versión del texto SIN esa sección para no confundirla.
+    const _textoSinDeuda = String(texto).replace(/(?:Deuda\s+a\s+la\s+fecha|Deuda\s+Total)[\s\S]*$/i, '');
 
     // === Helpers de parseo ===
     const num = (s) => {
@@ -27305,10 +27327,21 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       if (!resultado.puntoVenta) resultado.puntoVenta = Number(mLetraNum[2]);
       if (!resultado.numero) resultado.numero = Number(mLetraNum[3]);
     }
-    // Compacto SIN letra: "0002-00006490". Puede haber varios (CAI, IIBB, etc.); si ya
-    // conocemos el PV elegimos el que coincida, si no el primero.
+    // Encabezado de cooperativas/servicios: 'FACTURA "A" N° 0010 00027990' o
+    // 'LIQ. DE SERV. A N° 0050 00039344' → PV y Nro separados por ESPACIO (no guión).
+    // Es el número de ESTA factura (va antes del listado de deuda).
     if (!resultado.puntoVenta || !resultado.numero) {
-      const todos = [...texto.matchAll(/\b(\d{4,5})\s*-\s*(\d{7,8})\b/g)];
+      const mHead = _textoSinDeuda.match(/(?:FACTURA|LIQ[^\n]*|NOTA[^\n]*)\s*["'“”]?\s*[ABCEM]?\s*["'“”]?\s*N[°º]\s*0*(\d{3,5})\s+0*(\d{6,8})(?!\d)/i);
+      if (mHead) {
+        if (!resultado.puntoVenta) resultado.puntoVenta = Number(mHead[1]);
+        if (!resultado.numero) resultado.numero = Number(mHead[2]);
+      }
+    }
+    // Compacto SIN letra: "0002-00006490". Puede haber varios (CAI, IIBB, etc.); si ya
+    // conocemos el PV elegimos el que coincida, si no el primero. Buscamos en el texto SIN
+    // la sección de deuda para no tomar un comprobante ADEUDADO en vez de este.
+    if (!resultado.puntoVenta || !resultado.numero) {
+      const todos = [...String(_textoSinDeuda).matchAll(/\b(\d{4,5})\s*-\s*(\d{7,8})\b/g)];
       let elegido = resultado.puntoVenta ? todos.find(m => Number(m[1]) === Number(resultado.puntoVenta)) : null;
       if (!elegido) elegido = todos[0];
       if (elegido) {
@@ -27437,14 +27470,18 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       resultado.total =
            _totalTrasEtiqueta('Importe\\s+Total(?!\\s+(?:Otros|Neto|Conceptos))', false)
         || _totalTrasEtiqueta('Total\\s+a\\s+pagar', false)
+        || _totalTrasEtiqueta('\\bA\\s*PAGAR\\s*:', false)     // facturas de servicios (luz/agua): "A PAGAR: 4500,00"
+        || _totalTrasEtiqueta('\\bTotal\\s*\\$', false)        // "Vencimiento ... Total $ 4.500,00" (no matchea "Subtotal $")
         || _totalTrasEtiqueta('Total\\s+final', false)
         || _totalTrasEtiqueta('Total\\s+factura', false)
         || _totalTrasEtiqueta('Total\\s+c\\/?\\s*iva', false)
         || _totalTrasEtiqueta('Total\\s+general', false)
         || _totalTrasEtiqueta('\\bTOTAL\\b', true);
     }
-    // Respaldo: si no hubo etiqueta de total, tomamos el MAYOR monto del comprobante.
-    if (!resultado.total && _montosDoc.length) resultado.total = Math.max(..._montosDoc);
+    // Respaldo: si no hubo etiqueta de total, tomamos el MAYOR monto del comprobante —
+    // pero EXCLUYENDO la sección "Deuda a la fecha / Deuda Total" (deuda acumulada de meses
+    // anteriores), que es mucho mayor y no es el total de ESTA factura.
+    if (!resultado.total) { const _m = _montosDe(_textoSinDeuda); if (_m.length) resultado.total = Math.max(..._m); }
     // Control de coherencia: el total NUNCA puede quedar por debajo del neto gravado.
     if (resultado.total && resultado.netoGravado && resultado.total < resultado.netoGravado - 0.5) {
       const mx = _montosDoc.length ? Math.max(..._montosDoc) : resultado.total;
