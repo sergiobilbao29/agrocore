@@ -258,7 +258,7 @@
       <img src="/web/img/logo-icon-128.png" srcset="/web/img/logo-icon-128.png 1x, /web/img/logo-icon-256.png 2x" alt="AgroCore Argentina" class="w-14 h-14 object-contain"/>
       <div>
         <div class="flex items-baseline gap-1.5">
-          <h1 class="text-2xl font-bold text-slate-900 leading-none">AgroCore</h1>
+          <h1 class="text-2xl font-bold text-slate-900 leading-none">AgroCore<sup class="text-[0.5em] align-top text-amber-600">®</sup></h1>
           <span class="text-[10px] font-bold text-amber-600 uppercase tracking-wider leading-none">Argentina</span>
         </div>
         <p class="text-xs text-slate-500 mt-1">El corazón del negocio agrícola</p>
@@ -306,6 +306,7 @@
         <span id="login-demo-super" class="hidden"><span class="font-mono text-slate-700">Super</span> / <span class="font-mono text-slate-700">super123</span> (super admin)</span>
       </p>
     </div>
+    <p class="text-[10px] text-slate-400 text-center mt-5 leading-relaxed">AgroCore® es una marca registrada en Argentina (INPI), clases 9 y 42.</p>
   </div>
 </div>
 
@@ -325,7 +326,7 @@
           <img src="/web/img/logo-white-96.png" srcset="/web/img/logo-white-96.png 1x, /web/img/logo-white-192.png 2x" alt="AgroCore Argentina" class="w-7 h-7 object-contain flex-shrink-0"/>
           <div class="text-left min-w-0 leading-tight">
             <div class="flex items-baseline gap-1">
-              <div class="font-bold text-sm">AgroCore</div>
+              <div class="font-bold text-sm">AgroCore<sup class="text-[0.6em] align-top text-amber-300">®</sup></div>
               <div class="text-[8px] font-bold text-amber-300 uppercase tracking-wider">AR</div>
             </div>
             <div class="text-[9px] opacity-60" id="brand-version">v0.2 · API</div>
@@ -3188,6 +3189,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Novedad', color:'bg-amber-100 text-amber-800 border-amber-300', fecha:'28/12/2026',
+      titulo:'🏅 v2.499.81 — AgroCore® ya es marca registrada',
+      desc:'<b>AgroCore</b> es ahora <b>marca registrada en Argentina (INPI)</b>, en las clases <b>9 y 42</b> (software y software como servicio). Desde esta versión vas a ver el símbolo <b>®</b> junto al nombre y la leyenda legal en el pie. Un paso más en el compromiso de largo plazo con quienes usan el sistema.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'28/12/2026',
       titulo:'🧾 v2.499.80 — Presupuestador: los subtotales y el total se actualizan al toque',
       desc:'<b>Arreglo:</b> en el <b>Presupuestador / cotización rápida</b>, al cargar las <b>hectáreas</b> y la <b>tarifa</b> el <b>subtotal de la fila</b> y el <b>total</b> ahora se actualizan al instante (antes había que agregar otra fila para que recalcule). Y al <b>borrar una fila</b>, los totales se recalculan solos (antes quedaban en blanco).' },
