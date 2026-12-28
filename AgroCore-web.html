@@ -3188,6 +3188,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'28/12/2026',
+      titulo:'🧾 v2.499.80 — Presupuestador: los subtotales y el total se actualizan al toque',
+      desc:'<b>Arreglo:</b> en el <b>Presupuestador / cotización rápida</b>, al cargar las <b>hectáreas</b> y la <b>tarifa</b> el <b>subtotal de la fila</b> y el <b>total</b> ahora se actualizan al instante (antes había que agregar otra fila para que recalcule). Y al <b>borrar una fila</b>, los totales se recalculan solos (antes quedaban en blanco).' },
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'28/12/2026',
+      titulo:'🔧 v2.499.79 — Servicios a terceros: el botón "Mantenimiento" ya abre',
+      desc:'<b>Arreglo:</b> en <b>Servicios a terceros</b>, el botón <b>🔧 Mantenimiento</b> no hacía nada al tocarlo (el contenido se cargaba en una ventana que quedaba oculta). Ahora <b>abre normalmente</b> el plan de mantenimiento por máquina, con tus activos reales, el estado de cada service (al día / próximo / vencido) y el PDF.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'24/12/2026',
       titulo:'📅 v2.499.78 — Ajuste de saldo de caja: la fecha ya no se corre un día',
       desc:'<b>Arreglo:</b> al crear un <b>Ajuste de saldo de caja</b>, el movimiento quedaba con la <b>fecha del día anterior</b> en la lista de la empresa (se guardaba a medianoche UTC en vez de a mediodía como el resto de los movimientos). Ahora se guarda con la <b>fecha correcta</b>.' },
@@ -34579,8 +34585,17 @@ async function mantContShow(){
   const footer=`<button class="btn btn-secondary" onclick="state._mantCont=false; closeModal()">Cerrar</button>
     ${can('finanzas:create')?`<button class="btn btn-secondary" onclick="afForm()">＋ Máquina</button>`:''}
     <button class="btn btn-primary" onclick="planMantenimientoPDF()">📄 PDF</button>`;
-  if(document.getElementById('modal-body')){ document.getElementById('modal-body').innerHTML=body; }
-  else { openModal({ title:'🔧 Plan de mantenimiento por máquina', size:'max-w-5xl', body, footer }); }
+  // #modal-body existe SIEMPRE en el DOM: hay que mirar si el modal esta ABIERTO (visible).
+  // Si esta abierto, refrescamos en el lugar; si no, lo abrimos (antes escribia en el modal
+  // oculto y "no hacia nada" al tocar el boton).
+  const _m = document.getElementById('modal');
+  const _abierto = _m && !_m.classList.contains('hidden');
+  if (_abierto) {
+    document.getElementById('modal-body').innerHTML = body;
+    const _f = document.getElementById('modal-footer'); if (_f) _f.innerHTML = footer;
+  } else {
+    openModal({ title:'🔧 Plan de mantenimiento por máquina', size:'max-w-5xl', body, footer });
+  }
 }
 function _mantContBody(){
   const fleet=_mantFleet();
@@ -34988,6 +35003,7 @@ async function presupuestador(){
   state._pz={ ...data, rows:[{labor:'',ha:'',tarifa:''}], iva:21, traslado:'', cliId:'', obs:'' };
   openModal({ title:'🧾 Presupuestador / cotización rápida', size:'max-w-3xl', body:_pzBody(),
     footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button><button class="btn btn-secondary" onclick="pzMsg()">💬 WhatsApp</button><button class="btn btn-primary" onclick="pzPDF()">📄 PDF</button>` });
+  pzTot(); // mostrar el total desde el arranque
 }
 function _pzCli(c){ return c?(c.razonSocial||c.nombreFantasia||c.nombre||'—'):'—'; }
 function _pzBody(){
@@ -34998,7 +35014,7 @@ function _pzBody(){
     <td><input class="input input-sm w-full" list="pz-lab" value="${esc(r.labor||'')}" oninput="pzUpd(${i},'labor',this.value)" placeholder="Labor"></td>
     <td><input class="input input-sm w-24 text-right" type="number" step="0.01" value="${r.ha!=null?r.ha:''}" oninput="pzUpd(${i},'ha',this.value)" placeholder="ha"></td>
     <td><input class="input input-sm w-28 text-right" type="number" step="0.01" value="${r.tarifa!=null?r.tarifa:''}" oninput="pzUpd(${i},'tarifa',this.value)" placeholder="$/ha"></td>
-    <td class="text-right text-sm font-medium">${_ctM((Number(r.ha)||0)*(Number(r.tarifa)||0))}</td>
+    <td class="text-right text-sm font-medium" id="pz-sub-${i}">${_ctM((Number(r.ha)||0)*(Number(r.tarifa)||0))}</td>
     <td class="text-center"><button class="text-red-500 text-xs" onclick="pzDel(${i})">✕</button></td></tr>`).join('');
   return `<div class="space-y-3">
     <div class="text-[12px] text-slate-600 bg-emerald-50 border border-emerald-200 rounded p-2">Elegí el <b>cliente</b> y cargá las <b>labores</b> (salen del catálogo con su tarifa) y las <b>hectáreas</b>. Sale el presupuesto con neto, IVA y total, listo para <b>PDF</b> o <b>WhatsApp</b>.</div>
@@ -35016,10 +35032,15 @@ function _pzBody(){
     <div id="pz-tot" class="text-right"></div>
   </div>`;
 }
-function pzUpd(i,f,v){ state._pz.rows[i][f]=v; if(f==='labor'){ const cat=(state._pz.laboresCat||[]).find(c=>(c.nombre||'').trim().toLowerCase()===v.trim().toLowerCase()); if(cat&&cat.precioReferencia&&!state._pz.rows[i].tarifa){ state._pz.rows[i].tarifa=cat.precioReferencia; const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); return; } } pzTot(); }
+// Re-dibuja el cuerpo del presupuesto Y recalcula el total (antes el total quedaba vacio
+// al agregar/borrar una fila porque no se volvia a llamar a pzTot).
+function _pzRender(){ const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); pzTot(); }
+function pzUpd(i,f,v){ state._pz.rows[i][f]=v; if(f==='labor'){ const cat=(state._pz.laboresCat||[]).find(c=>(c.nombre||'').trim().toLowerCase()===v.trim().toLowerCase()); if(cat&&cat.precioReferencia&&!state._pz.rows[i].tarifa){ state._pz.rows[i].tarifa=cat.precioReferencia; _pzRender(); return; } }
+  // Actualizar en vivo el subtotal de ESA fila (ha/tarifa) + el total, sin re-dibujar todo.
+  const r=state._pz.rows[i]; const sc=document.getElementById('pz-sub-'+i); if(sc) sc.innerHTML=_ctM((Number(r.ha)||0)*(Number(r.tarifa)||0)); pzTot(); }
 function pzUpdCli(v){ state._pz.cliId=v; }
-function pzAdd(){ state._pz.rows.push({labor:'',ha:'',tarifa:''}); const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); }
-function pzDel(i){ state._pz.rows.splice(i,1); if(!state._pz.rows.length) state._pz.rows=[{labor:'',ha:'',tarifa:''}]; const b=document.getElementById('modal-body'); if(b) b.innerHTML=_pzBody(); }
+function pzAdd(){ state._pz.rows.push({labor:'',ha:'',tarifa:''}); _pzRender(); }
+function pzDel(i){ state._pz.rows.splice(i,1); if(!state._pz.rows.length) state._pz.rows=[{labor:'',ha:'',tarifa:''}]; _pzRender(); }
 function _pzCompute(){
   const p=state._pz; const items=(p.rows||[]).map(r=>({ labor:r.labor||'', ha:Number(r.ha)||0, tarifa:Number(r.tarifa)||0, sub:(Number(r.ha)||0)*(Number(r.tarifa)||0) })).filter(x=>x.sub>0||x.labor);
   const tras=Number(p.traslado)||0; const neto=items.reduce((a,x)=>a+x.sub,0)+tras;
