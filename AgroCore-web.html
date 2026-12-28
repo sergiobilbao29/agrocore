@@ -3189,6 +3189,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'28/12/2026',
+      titulo:'🧾 v2.499.84 — Cobros/pagos: la retención puede cancelar toda la factura',
+      desc:'<b>Arreglo:</b> al cobrar (o pagar) cargando <b>retenciones</b>, si la retención <b>cubre toda la factura</b> (no entra plata al banco) ahora se puede <b>registrar igual</b> (antes frenaba con "el monto debe ser mayor a 0"). Y si la <b>retención supera</b> a la factura, la factura se <b>cancela</b> y el <b>excedente queda como saldo a favor</b> del cliente/proveedor. Ejemplo: factura $323.718 con retención $323.748 → la factura se salda y quedan $30 a favor.' },
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'28/12/2026',
       titulo:'🤖 v2.499.83 — Cora ya sabe que AgroCore es marca registrada',
       desc:'Si le preguntás a <b>Cora</b> (el asistente, en la web o dentro del sistema) <i>"¿está registrada la marca?"</i>, ahora responde que <b>sí</b>: AgroCore es <b>marca registrada en Argentina (INPI)</b>, clases 9 y 42.' },
@@ -26144,8 +26147,11 @@ function pagoCobroRecalcular() {
       diffEl.innerHTML = `<span class="text-red-700">❌ Las notas de crédito superan por $${(-totalTildado).toFixed(2)} a las facturas tildadas. Destildá alguna NC o tildá más facturas.</span>`;
       return;
     }
-    // El neto a mover por banco/caja = total tildado − retenciones.
-    const netoAMover = Math.round((totalTildado - sumaRet) * 100) / 100;
+    // El neto a mover por banco/caja = total tildado − retenciones (nunca negativo:
+    // si la retención SUPERA la factura, el excedente queda como saldo a favor).
+    const _netoRaw = Math.round((totalTildado - sumaRet) * 100) / 100;
+    const excedenteRet = _netoRaw < -0.01 ? Math.round(-_netoRaw * 100) / 100 : 0;
+    const netoAMover = Math.max(0, _netoRaw);
     if (sumaRet > 0.01 || !inpTotal.dataset.touched) inpTotal.value = netoAMover.toFixed(2);
     const totalPago = Number(inpTotal.value || 0);
     const diff = totalPago - netoAMover;
@@ -26154,6 +26160,7 @@ function pagoCobroRecalcular() {
     if (totalTildado <= 0.01) {
       diffEl.innerHTML = '<span class="text-emerald-700">🔗 Las notas de crédito cubren todo: se vincula sin mover plata (no hace falta caja/banco).</span>';
     }
+    else if (excedenteRet > 0.01) diffEl.innerHTML = `<span class="text-emerald-700">✅ La factura se cancela por ${fmt$(totalTildado)} · retención ${fmt$(sumaRet)} (no ${esPago?'sale':'entra'} del banco). El excedente ${fmt$(excedenteRet)} queda como saldo a favor del ${esPago?'proveedor':'cliente'}.</span>`;
     else if (sumaRet > 0.01 && Math.abs(diff) < 0.01) diffEl.innerHTML = `<span class="text-emerald-700">✅ La factura se cancela por ${fmt$(totalTildado)} · retención ${fmt$(sumaRet)} (no ${esPago?'sale':'entra'} del banco) · ${esPago?'sale':'entra'} ${fmt$(totalPago)}.</span>`;
     else if (Math.abs(diff) < 0.01) diffEl.innerHTML = '<span class="text-emerald-700">✅ Total (facturas − notas de crédito) listo para ' + (esPago?'pagar':'cobrar') + '.</span>';
     else if (diff > 0) diffEl.innerHTML = `<span class="text-amber-700">⚠️ Estás ${esPago?'pagando':'cobrando'} $${diff.toFixed(2)} más que el neto. Ajustá los importes.</span>`;
@@ -27155,7 +27162,11 @@ async function pagoCobroConfirmar(modo) {
   if (creditos.length && !comprobantes.length) return toast('Tildá al menos una factura para aplicarle la nota de crédito.', 'warn');
   // Sin comprobantes tildados = pago/cobro "a cuenta". Con NC que cubren todo, monto = 0 (solo vinculación).
   const monto = Number(document.getElementById('pc-total-pago').value || 0);
-  if (monto <= 0 && !creditos.length) return toast(comprobantes.length ? 'El monto debe ser mayor a 0' : 'Ingresá el monto a cuenta', 'warn');
+  // Retención que cubre toda la factura: el neto al banco es 0 (o la retención supera a
+  // la factura y el excedente queda a favor). En ese caso monto 0 es válido.
+  const _sumaRetPrelim = (d._retenciones || []).reduce((a, r) => a + (Number(r.importe) || 0), 0);
+  const _cubiertoPorRet = comprobantes.length > 0 && _sumaRetPrelim > 0.01;
+  if (monto <= 0 && !creditos.length && !_cubiertoPorRet) return toast(comprobantes.length ? 'El monto debe ser mayor a 0' : 'Ingresá el monto a cuenta', 'warn');
   if (monto < -0.01) return toast('El monto no puede ser negativo', 'warn');
   const monedaDeuda = d._monedaDeuda || 'ARS';
   const esACuenta = comprobantes.length === 0;
@@ -27182,8 +27193,11 @@ async function pagoCobroConfirmar(modo) {
   //  · pago MAYOR → el excedente queda como saldo a favor.
   //  · pago MENOR → se aplica de la más vieja a la más nueva (pago parcial).
   const _puedeAjustar = comprobantes.length && !creditos.length && sumaRet < 0.01 && !pagaOtraMoneda;
-  // El neto (facturas − NC − retenciones) debe coincidir con el monto, salvo que se pueda ajustar.
-  if (comprobantes.length && !pagaOtraMoneda && !_puedeAjustar && Math.abs((sumaComp - sumaCred - sumaRet) - monto) > 0.01)
+  // Si la retención SUPERA lo que se cobra (facturas − NC), ese excedente queda como
+  // SALDO A FAVOR del cliente/proveedor (la factura se cancela, al banco no entra nada).
+  const excedenteRet = Math.max(0, Math.round((sumaRet - (sumaComp - sumaCred)) * 100) / 100);
+  // El neto (facturas − NC − retenciones + excedente a favor) debe coincidir con el monto, salvo que se pueda ajustar.
+  if (comprobantes.length && !pagaOtraMoneda && !_puedeAjustar && Math.abs((sumaComp - sumaCred - sumaRet + excedenteRet) - monto) > 0.01)
     return toast(`El neto (facturas ${monedaFmt(monedaDeuda,sumaComp)} − NC ${monedaFmt(monedaDeuda,sumaCred)}${sumaRet?` − retenciones ${monedaFmt(monedaDeuda,sumaRet)}`:''}) no coincide con el monto (${monedaFmt(monedaDeuda,monto)})`, 'error');
 
   const body = {
@@ -27191,6 +27205,7 @@ async function pagoCobroConfirmar(modo) {
     comprobantes, creditos, metodo, monto, fecha, observaciones: obs,
   };
   if (retenciones.length) body.retenciones = retenciones;
+  if (excedenteRet > 0.01) body.excedenteACuenta = excedenteRet;
   if (monedaPago && (esACuenta || pagaOtraMoneda)) { body.monedaPago = monedaPago; body.cotizacionPago = d._cotizPago || null; }
   // Neto 0 (las NC cubren todo): es sólo vinculación, no se pide caja/banco/cheque.
   if (monto > 0.01) {
@@ -27398,9 +27413,12 @@ async function pagoCobroConfirmar(modo) {
     if (!esPago && d.liqCobradaId) { try { await api('/api/liquidaciones-cereal/'+d.liqCobradaId+'/marcar-cobrado', { method:'PUT' }); } catch {} }
     closeModal();
     const _ncTxt = creditos.length ? ` · ${creditos.length} NC aplicada${creditos.length===1?'':'s'}` : '';
+    const _excTxt = (excedenteRet > 0.01) ? ` · excedente ${fmt$(excedenteRet)} a favor` : '';
     const _msg = monto > 0.01
       ? (esPago ? '💸 Pago' : '💰 Cobro') + ` registrado por ${fmt$(monto)} (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt})`
-      : `🔗 Notas de crédito vinculadas (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt}) — sin movimiento de plata`;
+      : (retenciones.length
+          ? `🧾 ${esPago?'Factura':'Factura'} cancelada con retención (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt}${_excTxt}) — no ${esPago?'sale':'entra'} plata del banco`
+          : `🔗 Notas de crédito vinculadas (${comprobantes.length} comprobante${comprobantes.length===1?'':'s'}${_ncTxt}) — sin movimiento de plata`);
     toast(_msg, 'success');
     // Si el cobro vino de Abonos/Clientes, al terminar volvemos a esa pantalla — PERO
     // primero dejamos que se genere el Recibo (bloque de abajo), para que SÍ figure en
