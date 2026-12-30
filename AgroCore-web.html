@@ -3189,6 +3189,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
+      titulo:'🧾 v2.499.89 — Deudas: filtro por tipo de comprobante (solo facturas / solo tickets) + total en el PDF',
+      desc:'En <b>Cuentas corrientes → 🏷️ Deudas (clasificación)</b> sumamos el filtro <b>Comprobante</b>: <b>Todos / Solo facturas / Solo tickets</b>. Combinado con <b>Tipo → A pagar (proveedores)</b> podés ver (y <b>descargar el PDF</b>) solo las <b>facturas pendientes de pagar</b>, <b>dejando afuera los tickets</b> de grano — ideal para pasarle la lista de proveedores a pagar al contador/encargado. El <b>PDF</b> ahora también trae el <b>total en pesos</b> al pie y aclara en el título el filtro aplicado.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'30/12/2026',
       titulo:'🏷️ v2.499.88 — Clasificación de deuda: ahora se guarda al CARGAR una factura de compra nueva',
       desc:'<b>Arreglo.</b> Al <b>cargar una factura de compra nueva</b> y elegir la <b>clasificación de la deuda</b> (Deuda compartida / Deuda vieja), quedaba igual guardada como <b>Normal</b> (el alta no la grababa en la cuenta corriente; sí la editar y las ventas, que ya se habían arreglado antes). Ahora el <b>alta de compra</b> guarda la clasificación elegida, y al abrir la factura con el <b>lapicito</b> aparece la que pusiste. <b>Las facturas que ya cargaste con este error</b> hay que <b>reclasificarlas una vez</b> (desde la factura o desde <b>Cuentas a pagar → Deudas</b>); de ahí en más quedan fijas.' },
@@ -25323,12 +25326,14 @@ pages.ctasCtes = async function() {
     });
     deudas.sort((a, b) => (new Date(a.vencimiento || a.fecha)) - (new Date(b.vencimiento || b.fecha)));
     state._deudasClas = deudas;
-    state.ccDeudaFiltro = state.ccDeudaFiltro || { etiqueta: '', tipo: '', texto: '' };
+    state.ccDeudaFiltro = state.ccDeudaFiltro || { etiqueta: '', tipo: '', texto: '', comprobante: '' };
+    if (state.ccDeudaFiltro.comprobante === undefined) state.ccDeudaFiltro.comprobante = '';
     const f = state.ccDeudaFiltro;
     const _etOpts = (sel) => `<option value="" ${sel===''||sel==='normal'?'selected':''}>Normal</option><option value="deuda_compartida" ${sel==='deuda_compartida'?'selected':''}>Deuda compartida</option><option value="deuda_vieja" ${sel==='deuda_vieja'?'selected':''}>Deuda vieja</option>`;
     const vis = deudas.filter(d =>
       (!f.etiqueta || (d.etiqueta || 'normal') === f.etiqueta) &&
       (!f.tipo || d.tipo === f.tipo) &&
+      (!f.comprobante || _deudaEsComprobante(d.referencia, f.comprobante)) &&
       (!f.texto || ((d.contacto + ' ' + d.detalle + ' ' + d.referencia).toLowerCase().includes(f.texto.toLowerCase())))
     );
     const badge = (e) => e === 'deuda_compartida' ? '<span class="badge badge-blue text-[10px]">Compartida</span>' : (e === 'deuda_vieja' ? '<span class="badge badge-amber text-[10px]">Vieja</span>' : '');
@@ -25346,6 +25351,12 @@ pages.ctasCtes = async function() {
             <option value="" ${f.tipo===''?'selected':''}>Todas (a pagar y a cobrar)</option>
             <option value="proveedor" ${f.tipo==='proveedor'?'selected':''}>A pagar (proveedores)</option>
             <option value="cliente" ${f.tipo==='cliente'?'selected':''}>A cobrar (clientes)</option>
+          </select></div>
+        <div><label class="label text-xs">Comprobante</label>
+          <select class="input text-sm" onchange="state.ccDeudaFiltro.comprobante=this.value;pages.ctasCtes()">
+            <option value="" ${f.comprobante===''?'selected':''}>Todos</option>
+            <option value="factura" ${f.comprobante==='factura'?'selected':''}>Solo facturas</option>
+            <option value="ticket" ${f.comprobante==='ticket'?'selected':''}>Solo tickets</option>
           </select></div>
         <div class="flex-1 min-w-[180px]"><label class="label text-xs">Buscar</label>
           <input class="input text-sm" value="${esc(f.texto||'')}" placeholder="Contacto, comprobante…" onchange="state.ccDeudaFiltro.texto=this.value;pages.ctasCtes()"/></div>
@@ -25408,6 +25419,15 @@ pages.ctasCtes = async function() {
   }
 };
 function ccSwitchTab(t) { state.ccTab = t; pages.ctasCtes(); }
+// Clasifica una deuda por su referencia: factura (FAC-/FACC-) o ticket (TICKET-).
+// Sirve para el filtro "Comprobante" de la vista de Deudas (ej. pasarle a Fede solo
+// las FACTURAS a pagar, dejando afuera los tickets de grano).
+function _deudaEsComprobante(ref, tipo) {
+  const r = String(ref || '').toUpperCase();
+  if (tipo === 'factura') return /^FACC?-/.test(r);
+  if (tipo === 'ticket')  return /^TICKET-/.test(r);
+  return true;
+}
 // Descargar PDF de la lista actual (A pagar / A cobrar / Deudas clasificadas) para
 // compartir (ej. mandarlo al grupo de la planta y cotejar con el Excel de Fede).
 function ccExportPDF() {
@@ -25425,10 +25445,18 @@ function ccExportPDF() {
     const vis = (state._deudasClas || []).filter(d =>
       (!f.etiqueta || (d.etiqueta || 'normal') === f.etiqueta) &&
       (!f.tipo || d.tipo === f.tipo) &&
+      (!f.comprobante || _deudaEsComprobante(d.referencia, f.comprobante)) &&
       (!f.texto || ((d.contacto + ' ' + d.detalle + ' ' + d.referencia).toLowerCase().includes((f.texto || '').toLowerCase()))));
-    titulo = 'Deudas pendientes (clasificación)';
+    const _compLbl = f.comprobante === 'factura' ? ' · Solo facturas' : (f.comprobante === 'ticket' ? ' · Solo tickets' : '');
+    const _tipoLbl = f.tipo === 'proveedor' ? ' — A pagar' : (f.tipo === 'cliente' ? ' — A cobrar' : '');
+    titulo = 'Deudas pendientes (clasificación)' + _tipoLbl + _compLbl;
     head = ['Contacto', 'Tipo', 'Comprobante', 'Vence', 'Saldo', 'Clasif.'];
     body = vis.map(d => [d.contacto, d.tipo === 'proveedor' ? 'A pagar' : 'A cobrar', (d.detalle || '') + (d.referencia ? ' · ' + d.referencia : ''), d.vencimiento ? fmtFecha(d.vencimiento) : '—', monedaFmt(d.moneda, d.saldo), _etLbl(d.etiqueta)]);
+    // Total al pie (suma los de ARS; avisa si hay otras monedas sin sumar).
+    const _arsVis = vis.filter(d => (d.moneda || 'ARS') === 'ARS');
+    const _totArs = _arsVis.reduce((a, d) => a + Number(d.saldo || 0), 0);
+    const _hayOtras = vis.some(d => (d.moneda || 'ARS') !== 'ARS');
+    nota = `${vis.length} deuda(s) · Total ARS: ${fmt$(_totArs)}` + (_hayOtras ? ' (hay comprobantes en otra moneda, no sumados)' : '');
   } else {
     const dd = state._ccData || {};
     const grupos = (tab === 'pagar' ? dd.proveedoresCC : dd.clientesCC) || [];
