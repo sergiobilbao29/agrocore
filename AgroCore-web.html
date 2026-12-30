@@ -3190,6 +3190,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
+      titulo:'⚡ v2.499.91 — Molienda automática + tickets que ya se cobraron',
+      desc:'<b>⚡ Molienda automática</b> (se activa y se apaga cuando quieras): en <b>Molienda / Fábrica → ⚙️ Fórmulas</b> tocá <b>Activar automática</b> y elegí desde qué día. Desde ahí, cada vez que entra soja por <b>ticket</b>, el sistema la pasa a molienda solo: descuenta la soja e ingresa expeller, aceite y merma según la fórmula. Si borrás o corregís el ticket, la molienda se ajusta sola.<br><b>🎫 Tickets</b>: <b>arreglo</b> — al pasar un ticket de <b>a cuenta en kilos</b> a pesos, el total quedaba en <b>$ 0</b> aunque pusieras el precio; ahora se calcula. Nueva condición <b>Cuenta corriente en $</b>: usala cuando el cliente <b>ya pagó y los cobros están cargados</b>; el ticket descuenta ese saldo a favor. Además, <b>Ya estaba pago</b> ahora deja ver el precio y el monto, y queda guardado. Y al editar un ticket ya no se pierden los cobros que tenía aplicados.<br><b>🔁 Canje</b>: en Ajuste manual sumamos <b>Saldo inicial</b>, para cargar lo que cada uno traía de antes de empezar con el sistema.' },
+    { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
       titulo:'🔁 v2.499.90 — Canje: la cuenta ahora se puede llevar en kilos de EXPELLER (y dejar el saldo exacto)',
       desc:'En <b>Fábrica → Canje (grano)</b>, cada movimiento tiene el dato <b>La cuenta se lleva en</b>: <b>kg de soja</b> (como siempre) o <b>kg de un producto</b>, por ejemplo <b>expeller</b>. Así cargás lo que se debe tal cual lo cuentan, <b>sin convertir a soja</b>.<br>• <b>✏️ Ajuste manual → Dejar el saldo en…</b>: ponés los kilos que te dan en el Excel, si <b>le debemos</b> o <b>nos debe</b>, y el sistema calcula solo la diferencia. No mueve stock.<br>• La cuenta en expeller <b>incluye los tickets de canje</b> (grano entregado × % − lo retirado), y el saldo es <b>el mismo</b> en Canje, en la <b>Ficha Cliente/Proveedor</b> y en <b>Cuentas de Fábrica</b>. Por eso ahora también aparecen en Canje los contactos que solo tienen tickets.<br>• Si una persona es <b>cliente y proveedor</b>, se muestra en un solo renglón.<br>• Lo que ya estaba cargado <b>en soja queda igual</b>; soja y expeller se muestran por separado y no se mezclan.' },
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
@@ -24631,7 +24634,7 @@ async function fichaComercialVer(){
       <td class="text-right font-medium">${_kg(m.saldo)}</td></tr>`).join('') : `<tr><td colspan="4" class="text-center text-slate-400 py-3">Sin movimientos en kilos${(desde||hasta)?' en el rango':''}.</td></tr>`;
   const b = g.clienteId, p = g.proveedorId, nom = JSON.stringify(g.nombre);
   const _TKM={ingreso:'📥 Ingreso',egreso:'📤 Egreso',canje:'🔁 Canje'};
-  const _TKC={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'};
+  const _TKC={a_cuenta_kg:'A cuenta (kg)',cta_cte:'Cta. cte. $',contado:'Contado','15':'15 días','30':'30 días'};
   // Cuenta de canje EN PRODUCTO (ej. expeller): tickets de canje + movimientos y ajustes de la
   // pantalla Canje. La arma el servidor, así el saldo es el mismo en las dos pantallas.
   const canjeBox = (d.canjeProd||[]).map(c=>{
@@ -36380,7 +36383,7 @@ function _ticketRender(){
   const rows = _ticketFiltradas(all);
   const f = state._tkF;
   const badge = (m)=>{ const x=TK_MODOS[m]||{}; return `<span class="badge" style="background:${x.col}1a;color:${x.col}">${x.ico||''} ${x.lbl? x.lbl.split(' ')[0] : m}</span>`; };
-  const condTxt = { a_cuenta_kg:'A cuenta (kg)', contado:'Contado', '15':'15 días', '30':'30 días' };
+  const condTxt = { a_cuenta_kg:'A cuenta (kg)', cta_cte:'Cta. cte. $', contado:'Contado', '15':'15 días', '30':'30 días' };
   const hayFiltro = !!(f.desde||f.hasta||f.modo||f.cond||f.texto);
   const totalKg = rows.reduce((a,r)=>a+(Number(r.kgNetoFinal)||0),0);
   const totalMonto = rows.reduce((a,r)=>a+(Number(r.montoPesos)||0),0);
@@ -36401,6 +36404,7 @@ function _ticketRender(){
           <select id="tkf-cond" class="input text-sm" onchange="_ticketAplicarFiltro()">
             <option value="">Todas</option>
             <option value="a_cuenta_kg" ${f.cond==='a_cuenta_kg'?'selected':''}>A cuenta (kg)</option>
+            <option value="cta_cte" ${f.cond==='cta_cte'?'selected':''}>Cuenta corriente en $</option>
             <option value="contado" ${f.cond==='contado'?'selected':''}>Contado</option>
             <option value="15" ${f.cond==='15'?'selected':''}>15 días</option>
             <option value="30" ${f.cond==='30'?'selected':''}>30 días</option>
@@ -36544,7 +36548,7 @@ function ticketForm(pre){
     <div class="kpi mb-2" style="border-left:4px solid #64748b">
       <div class="text-xs font-semibold text-slate-500 mb-1">🕓 Carga histórica (opcional)</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
-        <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" id="tk-yapago" onchange="ticketCond()"/> <b>Ya estaba pago</b> — no registrar cobro ni deuda (el pago ya se cargó antes)</label>
+        <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" id="tk-yapago" onchange="ticketCond()"/> <b>Ya estaba pago</b> — no registrar cobro ni deuda (ni el pago ni el ticket van a la cuenta)</label>
         <label class="text-xs flex items-center gap-1 text-slate-600"><input type="checkbox" id="tk-yastock"/> <b>Ya estaba en stock</b> — no mover stock (ya se contó en su momento)</label>
       </div>
       <div class="text-[11px] text-slate-400 mt-1">Usalas al cargar tickets viejos cuyo pago o stock ya se registraron, para que no se dupliquen.</div>
@@ -36555,6 +36559,7 @@ function ticketForm(pre){
         <div><label class="label text-xs">Condición</label>
           <select id="tk-cond" class="input" onchange="ticketCond()">
             <option value="a_cuenta_kg">A cuenta (queda en kg)</option>
+            <option value="cta_cte">Cuenta corriente en $ (los pagos ya están cargados)</option>
             <option value="contado">Contado (paga ahora)</option>
             <option value="15">15 días</option>
             <option value="30">30 días</option>
@@ -36574,6 +36579,8 @@ function ticketForm(pre){
       </div>
       <div class="tk-pesos text-sm text-slate-700 mt-2" style="display:none">Monto: <input id="tk-monto" type="number" step="0.01" class="input inline-block w-40 text-right" oninput="this.dataset.manual='1'"/> <span class="text-xs text-slate-400">(se calcula solo; podés ajustarlo)</span>
         <div id="tk-iva-desglose" class="text-[11px] text-slate-500 mt-1" style="display:none"></div></div>
+      <div class="tk-ctacte text-sm text-emerald-700 mt-2" style="display:none">El ticket queda como <b>deuda en pesos</b> en la cuenta del contacto y <b>se descuenta de los pagos que ya estén cargados</b>. No registra plata nueva.</div>
+      <div class="tk-yapago-msg text-sm text-amber-800 bg-amber-50 rounded p-2 mt-2" style="display:none"><b>Ya estaba pago:</b> el ticket se guarda con su precio, pero <b>no toca la cuenta corriente ni la caja</b>. Si los pagos del cliente <b>ya están cargados</b> en su cuenta (te aparece con saldo a favor), destildalo y elegí la condición <b>Cuenta corriente en $</b>.</div>
       <div class="tk-acuenta text-sm text-emerald-700 mt-2">El saldo queda <b>a cuenta en kilos</b> en la cuenta del contacto (se liquida o canjea después).</div>
     </div>
     <div class="mb-1"><label class="label">Observaciones</label><input id="tk-obs" class="input"/></div>`;
@@ -36677,9 +36684,11 @@ function ticketModo(m){
 function ticketCond(){
   const c = document.getElementById('tk-cond').value;
   const yaPago = !!(document.getElementById('tk-yapago')||{}).checked;
-  const pesos = c!=='a_cuenta_kg' && !yaPago;
+  const pesos = c!=='a_cuenta_kg' || yaPago; // "ya estaba pago" también muestra precio y monto (quedan de dato)
   document.querySelectorAll('.tk-pesos').forEach(e=>e.style.display = pesos?'':'none');
   document.querySelectorAll('.tk-contado').forEach(e=>e.style.display = (c==='contado'&&!yaPago)?'':'none');
+  document.querySelectorAll('.tk-ctacte').forEach(e=>e.style.display = (c==='cta_cte'&&!yaPago)?'':'none');
+  document.querySelectorAll('.tk-yapago-msg').forEach(e=>e.style.display = yaPago?'':'none');
   document.querySelectorAll('.tk-acuenta').forEach(e=>e.style.display = (c==='a_cuenta_kg'&&!yaPago)?'':'none');
   // Al pasar a contado, aseguramos al menos una fila de pago (con el total precargado).
   if(c==='contado'&&!yaPago){ const cont=document.getElementById('tk-pagos'); if(cont && !cont.querySelector('.tk-pago')){ tkPagoAdd(true); } }
@@ -36855,10 +36864,20 @@ function _ticketPrefill(t){
   }
   set('tk-cond', t.condicionPago||'a_cuenta_kg');
   set('tk-cotiz', t.cotizacion!=null?t.cotizacion:''); set('tk-desc', t.descuento!=null?t.descuento:''); set('tk-iva', t.iva!=null?t.iva:'');
-  const monto=document.getElementById('tk-monto'); if(monto){ monto.value=t.montoPesos!=null?t.montoPesos:''; monto.dataset.manual='1'; }
+  // El monto guardado se respeta solo si alguien lo ajustó a mano. Si no había (ticket a cuenta en kilos)
+  // o es el calculado, sigue recalculándose con el precio; antes quedaba clavado en $ 0.
+  const monto=document.getElementById('tk-monto');
+  if(monto){
+    const guardado=Number(t.montoPesos)||0;
+    const calc=Math.round((Number(t.kgNetoFinal)||0)*(Number(t.cotizacion)||0)*(1-(Number(t.descuento)||0)/100)*(1+(Number(t.iva)||0)/100)*100)/100;
+    monto.value=guardado||'';
+    if(guardado>0 && Math.abs(guardado-calc)>0.05) monto.dataset.manual='1'; else delete monto.dataset.manual;
+  }
+  const _yp=document.getElementById('tk-yapago'); if(_yp) _yp.checked=!!t.yaPagado;
+  const _ys=document.getElementById('tk-yastock'); if(_ys) _ys.checked=!!t.yaEnStock;
   ticketCond();
   ticketRecalc(true);
-  if(t.condicionPago==='contado'){ const cont2=document.getElementById('tk-pagos'); if(cont2){ cont2.innerHTML=''; tkPagoAdd(true); } toast('Editás un ticket de contado: volvé a cargar los medios de pago (se recrean al guardar).','info'); }
+  if(t.condicionPago==='contado' && !t.yaPagado){ const cont2=document.getElementById('tk-pagos'); if(cont2){ cont2.innerHTML=''; tkPagoAdd(true); } toast('Editás un ticket de contado: volvé a cargar los medios de pago (se recrean al guardar).','info'); }
 }
 async function ticketSave(){
   if(window._tkSaving) return;   // anti doble-click/doble-tap: evita que se cargue el ticket duplicado
@@ -36888,7 +36907,7 @@ async function ticketSave(){
     kgBruto: gn('tk-bruto')||null, kgTara: gn('tk-tara')||null, kgNeto: neto||null, kgNetoFinal: netoFinal,
     mermaPct: merma||null, humedad: calidad.humedad!=null?calidad.humedad:null, calidad: Object.keys(calidad).length?calidad:null,
     condicionPago: cond, cotizacion: gn('tk-cotiz')||null, descuento: gn('tk-desc')||null, iva: gn('tk-iva')||null,
-    montoPesos: (cond!=='a_cuenta_kg' && montoEl) ? (Number(montoEl.value)||0) : null,
+    montoPesos: ((cond!=='a_cuenta_kg' || !!(document.getElementById('tk-yapago')||{}).checked) && montoEl) ? (Number(montoEl.value)||0) : null,
     observaciones: g('tk-obs').trim()||null,
   };
   // Carga histórica: ya estaba pago (no genera cobro ni deuda) / ya estaba en stock (no mueve stock).
@@ -36925,7 +36944,9 @@ async function ticketSave(){
   if(modo!=='canje' && !(netoFinal>0)) return toast('Cargá el neto (kg) de la pesada.','warn');
   if(!payload.productoId && !payload.productoNombre && modo!=='canje') return toast('Elegí o escribí el producto.','warn');
   if(cond==='a_cuenta_kg' && modo!=='canje' && !contId) return toast('Para dejar el saldo "a cuenta en kg" elegí un cliente/proveedor de la lista (la cuenta corriente necesita un contacto registrado).','warn');
-  if(cond==='contado'){
+  if(cond!=='a_cuenta_kg' && !yaPago && modo!=='canje' && !(Number(montoEl?montoEl.value:0)>0)) return toast('El total del ticket da $ 0: poné el precio ($/kg).','warn');
+  if(cond==='cta_cte' && !yaPago && modo!=='canje' && !contId) return toast('Para dejarlo en cuenta corriente elegí un cliente/proveedor de la lista.','warn');
+  if(cond==='contado' && !yaPago){
     const total=Number(montoEl?montoEl.value:0)||0;
     if(total>0){
       if(!pagos.length) return toast('Cargá al menos un medio de cobro/pago.','warn');
@@ -36945,10 +36966,11 @@ async function ticketSave(){
   window._tkSaving=true;
   const _btn=document.getElementById('tk-btn-save'); if(_btn){ _btn.disabled=true; _btn.textContent='Guardando…'; }
   try{
-    if(editId) await api('/api/tickets/'+editId,{ method:'PUT', body: JSON.stringify(payload) });
-    else await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
+    const _r = editId ? await api('/api/tickets/'+editId,{ method:'PUT', body: JSON.stringify(payload) })
+      : await api('/api/tickets',{ method:'POST', body: JSON.stringify(payload) });
     state._tkEditId=null;
-    toast(editId?'Ticket actualizado':'Ticket guardado','success'); closeModal();
+    const _mol=_r&&_r.data&&_r.data.molienda; // ⚡ molienda automática
+    toast((editId?'Ticket actualizado':'Ticket guardado')+(_mol?` · ⚡ Molienda automática: ${_mol.resultados.map(x=>`${_kg(x.kg)} de ${x.nombre}`).join(', ')}`:''),'success'); closeModal();
     delete state.cache.stockMap;
     state._tickets = (await api('/api/tickets')).data||[];
     // Refrescar la pantalla desde la que se abrió (Carga de ticket o Ficha del contacto).
@@ -36966,7 +36988,7 @@ function ticketVer(id){
   const t=(state._tickets||[]).find(x=>x.id===id); if(!t) return;
   const row=(l,v)=>v==null||v===''?'':`<tr><td class="px-2 py-1 text-slate-500">${l}</td><td class="px-2 py-1 font-medium">${v}</td></tr>`;
   const cal = (t.calidad&&typeof t.calidad==='object') ? Object.entries(t.calidad).map(([k,v])=>`${k}: ${v}%`).join(' · ') : '';
-  const condTxt={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'}[t.condicionPago]||t.condicionPago;
+  const condTxt={a_cuenta_kg:'A cuenta (kg)',cta_cte:'Cta. cte. $',contado:'Contado','15':'15 días','30':'30 días'}[t.condicionPago]||t.condicionPago;
   const body=`<table class="min-w-full text-sm"><tbody>
     ${row('Tipo',(TK_MODOS[t.modo]||{}).lbl||t.modo)}
     ${row('Fecha', t.fecha?_tkFecha(t.fecha):'')}
@@ -37020,14 +37042,16 @@ function molTabPartes() {
     const det = res.filter(r=>r.kg>0).map(r=>`${esc(r.nombre||'')}: ${_molKg(r.kg)}`).join(' · ');
     return `<tr class="table-row">
       <td class="text-xs">${fmtDate(p.fecha)}</td>
-      <td>${esc(fn)}</td>
+      <td>${esc(fn)}${p.origenRef?` <span class="badge badge-green text-[10px]" title="${esc(p.observaciones||'')}">⚡ automática</span>`:''}</td>
       <td class="text-right">${_molKg(p.kgProcesados)}</td>
       <td class="text-right">${_molFmt(p.costoTotal)}</td>
       <td class="text-xs text-slate-500">${det||'—'}</td>
       <td class="text-right">${can('stock:delete')?`<button class="btn btn-ghost btn-xs text-red-600" onclick="molParteAnular('${p.id}')">Anular</button>`:''}</td>
     </tr>`;
   }).join('');
+  const autos = fs.filter(f=>f.autoMoliendaDesde && f.activo!==false);
   $('#mol-body').innerHTML = `
+    ${autos.length?`<div class="bg-emerald-50 border border-emerald-200 rounded p-3 text-sm text-emerald-900 mb-3">⚡ <b>Molienda automática activada:</b> ${autos.map(f=>`${esc(f.nombre)} (desde el ${_tkFecha(f.autoMoliendaDesde)})`).join(' · ')}. Lo que entra se muele solo: <b>no cargues un parte por ese mismo grano</b>. Se apaga en ⚙️ Fórmulas.</div>`:''}
     <div class="mb-3">${can('stock:create')&&fs.length?`<button class="btn btn-primary" onclick="molParteForm()">+ Nuevo parte de molienda</button>`:(!fs.length?`<div class="bg-amber-50 border border-amber-200 rounded p-3 text-sm text-amber-800">Primero creá una <b>fórmula</b> (pestaña ⚙️ Fórmulas) para definir el grano de origen y sus coproductos con los porcentajes.</div>`:'')}</div>
     <div class="kpi overflow-x-auto"><table class="table w-full text-sm">
       <thead><tr><th>Fecha</th><th>Fórmula</th><th class="text-right">Procesado</th><th class="text-right">Costo total</th><th>Resultado</th><th></th></tr></thead>
@@ -37357,7 +37381,10 @@ function molTabFormulas() {
     const _sal=(f.items||[]).filter(i=>!i.esEntrada); const _ent=(f.items||[]).filter(i=>i.esEntrada);
     const items=_sal.map(i=>`${esc(i.productoNombre||'')} ${i.rendimientoPct}%${i.esMerma?' (merma)':''}`).join(' · ')+(_ent.length?` <span class="text-slate-400">+ entra: ${_ent.map(i=>`${esc(i.productoNombre||'')} ${i.rendimientoPct}%`).join(', ')}</span>`:'');
     const suma=_sal.reduce((a,i)=>a+(Number(i.rendimientoPct)||0),0);
-    return `<tr class="table-row"><td>${esc(f.nombre)} ${f.activo===false?'<span class="text-[10px] text-slate-400">(inactiva)</span>':''}</td>
+    return `<tr class="table-row"><td>${esc(f.nombre)} ${f.activo===false?'<span class="text-[10px] text-slate-400">(inactiva)</span>':''}
+        ${f.activo===false?'':(f.autoMoliendaDesde
+          ? `<div class="text-[11px] text-emerald-700">⚡ Automática desde el ${_tkFecha(f.autoMoliendaDesde)}${can('stock:update')?` <button class="btn btn-ghost btn-xs text-red-600" onclick="molAutoApagar('${f.id}')">Apagar</button>`:''}</div>`
+          : (can('stock:update')?`<div><button class="btn btn-ghost btn-xs text-emerald-700" onclick="molAutoForm('${f.id}')">⚡ Activar automática</button></div>`:''))}</td>
       <td class="text-xs">${esc(f.origenNombre||'')}</td><td class="text-xs text-slate-500">${items}</td>
       <td class="text-right ${Math.abs(suma-100)<0.01?'text-emerald-700':'text-amber-600'}">${suma}%</td>
       <td class="text-right">${can('stock:update')?`<button class="btn btn-ghost btn-xs" onclick="molFormulaForm('${f.id}')">Editar</button>`:''}${can('stock:delete')?`<button class="btn btn-ghost btn-xs text-red-600" onclick="molFormulaDel('${f.id}')">🗑️</button>`:''}</td></tr>`;
@@ -37372,6 +37399,31 @@ function molTabFormulas() {
       <tbody>${filas || `<tr><td colspan="5" class="text-center text-slate-400 py-6">Sin fórmulas. Creá la primera.</td></tr>`}</tbody>
     </table></div>`;
 }
+// ---- ⚡ Molienda automática: el grano que entra se procesa solo con los % de la fórmula ----
+function molAutoForm(id){
+  const f=(state._molFormulas||[]).find(x=>x.id===id); if(!f) return;
+  const sal=(f.items||[]).filter(i=>!i.esEntrada), suma=Math.round(sal.reduce((a,i)=>a+(Number(i.rendimientoPct)||0),0)*100)/100;
+  const sinDep=sal.filter(i=>!i.depositoDestinoId).map(i=>i.productoNombre);
+  const hoy=new Date(); const iso=`${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
+  openModal({ title:'⚡ Activar molienda automática', size:'max-w-lg', body:`
+    <div class="text-sm text-slate-700 mb-3">Cada vez que entre <b>${esc(f.origenNombre||'el grano')}</b> por ticket (ingreso o canje), por Canje (grano) o por entrega de grano, el sistema la descuenta y da ingreso solo a:
+      <div class="mt-1">${sal.map(i=>`<b>${esc(i.productoNombre||'')}</b> ${i.rendimientoPct}%`).join(' · ')}</div></div>
+    ${Math.abs(suma-100)>0.01?`<div class="bg-amber-50 border border-amber-200 rounded p-2 text-xs text-amber-800 mb-2">⚠️ Los rendimientos suman ${suma}%, no 100%. Conviene corregir la fórmula antes.</div>`:''}
+    ${sinDep.length?`<div class="bg-amber-50 border border-amber-200 rounded p-2 text-xs text-amber-800 mb-2">⚠️ Sin depósito de destino: ${sinDep.map(n=>esc(n||'')).join(', ')}. Va a entrar al stock sin depósito.</div>`:''}
+    <label class="label">Desde qué día *</label><input id="ma-desde" type="date" class="input" value="${iso}"/>
+    <ul class="text-xs text-slate-500 mt-2 list-disc pl-4">
+      <li>Vale para lo que <b>cargues a partir de ahora</b> con fecha de ese día en adelante. Lo ya cargado no se toca: la soja que tengas hoy en stock pasala con un parte común.</li>
+      <li>Usa los rendimientos de la fórmula, no los reales, y no suma luz, gasoil ni personal.</li>
+      <li>Lo que entra por factura o remito de compra no se muele solo.</li></ul>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="molAutoGuardar('${id}',document.getElementById('ma-desde').value)">⚡ Activar</button>` });
+}
+async function molAutoGuardar(id, desde){
+  if(desde==='') return toast('Elegí la fecha','warn');
+  try{ await api('/api/formulas-molienda/'+id,{method:'PUT',body:JSON.stringify({autoMoliendaDesde:desde})});
+    state._molFormulas=(await api('/api/formulas-molienda')).data||[]; toast(desde?'Molienda automática activada':'Molienda automática apagada','success'); if(desde) closeModal(); molRender();
+  }catch(e){ toast(e.message,'error'); }
+}
+function molAutoApagar(id){ if(confirm('¿Apagar la molienda automática? Lo que entre desde ahora queda en stock hasta que cargues un parte. Lo ya molido no cambia.')) molAutoGuardar(id,null); }
 // Productos filtrados por su rol en la fábrica. Si NADIE marcó ese rol todavía,
 // cae a todos los activos no-hacienda (para no romper empresas que aún no marcaron).
 function _molProdPorRol(rol){
@@ -37845,7 +37897,8 @@ function molCtaCanjeForm(tipo, presetContacto, cuenta) {
       ${esLiq?`<div><label class="label">Kilos de <span class="cc-uni"></span> a liquidar *</label><input id="cc-cant" type="number" step="0.01" class="input" oninput="molCtaCanjeCalc()"/></div>
       <div><label class="label">Precio ($/kg de <span class="cc-uni"></span>) *</label><input id="cc-precio" type="number" step="0.0001" class="input" data-piz="${_pizKg}" value="" oninput="molCtaCanjeCalc()"/><div class="text-[10px] text-slate-400 mt-1" id="cc-precio-ayuda"></div></div>`:''}
       ${esAjuste?`<div class="md:col-span-2"><label class="label">¿Qué querés hacer? *</label><select id="cc-modo" class="input" onchange="molCtaCanjeCalc()">
-          <option value="saldo">Dejar el saldo en… (el que tenés en el Excel)</option>
+          <option value="saldo">Dejar el saldo de HOY en… (el sistema calcula la diferencia)</option>
+          <option value="inicial">Cargar el saldo inicial (lo que traía de antes del sistema)</option>
           <option value="mov">Sumar o restar kilos al saldo actual</option></select></div>
       <div><label class="label">Kilos de <span class="cc-uni"></span> *</label><input id="cc-equiv" type="number" step="0.01" min="0" class="input" placeholder="ej. 1250" oninput="molCtaCanjeCalc()"/></div>
       <div><label class="label">¿A favor de quién? *</label><select id="cc-dir" class="input" onchange="molCtaCanjeCalc()"><option value="">— Elegir —</option><option value="1">Le debemos al cliente (+)</option><option value="-1">El cliente nos debe (−)</option></select></div>`:''}
@@ -37903,6 +37956,9 @@ function molCtaCanjeCalc(){
     if ($('#cc-modo').value==='saldo') {
       if (kgTxt!=='' && (dir||!kg)) { const obj=r2(kg*(dir||1)); txt=`<div>El saldo queda en: ${saldo(obj)}</div>${act==null?'':`<div class="text-xs text-slate-500">Se registra un ajuste de ${_ccSigno(r2(obj-act))}. No mueve stock.</div>`}`; }
       else txt='<div>Poné los kilos y a favor de quién quedan. El sistema calcula la diferencia.</div>';
+    } else if ($('#cc-modo').value==='inicial') {
+      txt = '<div class="text-xs text-slate-500">Se suma a los tickets y movimientos que ya están cargados. Poné la fecha en que empezaron con el sistema.</div>'
+        + ((kg>0&&dir) ? `<div>Saldo inicial: ${saldo(r2(kg*dir))}</div>${act==null?'':`<div>Hoy queda en: ${saldo(r2(act+kg*dir))}</div>`}` : '<div>Poné los kilos y a favor de quién.</div>');
     } else txt = (kg>0&&dir) ? `<div>Ajuste de <b>${_ccSigno(kg*dir)} de ${uni}</b>. No mueve stock.</div>${queda(kg*dir)}` : '<div>Poné los kilos y a favor de quién.</div>';
   } else {
     const cant=Number($('#cc-cant')?.value||0), f=_ccFactorMov();
@@ -37939,6 +37995,7 @@ async function molCtaCanjeSave(tipo){
     const kgTxt=$('#cc-equiv')?.value, kg=Math.abs(Number(kgTxt||0)), dir=Number($('#cc-dir')?.value||0), aSaldo=$('#cc-modo')?.value==='saldo';
     if (kgTxt==='' || (!kg && !aSaldo)) return toast('Poné los kilos','warn');
     if (kg && !dir) return toast('Elegí si le debemos o nos debe','warn');
+    if ($('#cc-modo')?.value==='inicial') body.observaciones = 'Saldo inicial' + (body.observaciones ? ' · '+body.observaciones : '');
     if (aSaldo) body.saldoObjetivo = kg*(dir||1); else body.equivSoja = kg*dir; // equivSoja = kilos en la unidad de la cuenta
   }
   try {

@@ -3911,6 +3911,7 @@ model FormulaMolienda {
   companyId        String
   nombre           String   // ej: "Molienda de soja"
   origenProductoId String   // Producto que se procesa (Soja grano)
+  autoMoliendaDesde DateTime? // v2.499.91: con fecha = molienda automática: el grano que entra desde ese día se muele solo
   activo           Boolean  @default(true)
   observaciones    String?
   createdAt        DateTime @default(now())
@@ -3955,6 +3956,7 @@ model ParteMolienda {
   id               String   @id @default(cuid())
   companyId        String
   codigo           String?  // código corto legible (ej. MOL-2210-1) para la referencia de los movimientos
+  origenRef        String?  // v2.499.91: molienda automática: entrada que la generó (TICKET-<id>, CANJECTA-<id>, GRANOCTA-<id>)
   fecha            DateTime
   formulaId        String
   depositoOrigenId String?  // silo de donde sale la soja
@@ -3980,6 +3982,7 @@ model ParteMolienda {
   @@index([companyId])
   @@index([fecha])
   @@index([formulaId])
+  @@index([companyId, origenRef])
 }
 
 // ============================================================
@@ -4149,7 +4152,7 @@ model Ticket {
   canjeKg        Float?   // kg del producto entregado/retirado en canje (neto)
   canjeDepositoId String?
   // Condicion de pago y valorizacion
-  condicionPago  String   @default("a_cuenta_kg") // 'a_cuenta_kg' | 'contado' | '15' | '30'
+  condicionPago  String   @default("a_cuenta_kg") // 'a_cuenta_kg' | 'cta_cte' | 'contado' | '15' | '30'
   granoMoneda    String?  // codigo de grano para el saldo en kg (ej 'SOJA','MANI')
   cotizacion     Float?   // precio del dia ($/kg o $/tn segun unidad)
   descuento      Float?   // descuento aplicado ($)
@@ -4166,6 +4169,8 @@ model Ticket {
   facturaNro     String?  // N de la factura asociada (denormalizado, ej "A 0001-00001234")
   observaciones  String?
   estado         String   @default("activo") // 'activo' | 'anulado'
+  yaPagado       Boolean  @default(false) // v2.499.91: carga histórica, no generó cobro ni deuda
+  yaEnStock      Boolean  @default(false) // v2.499.91: carga histórica, no movió stock
   userId         String?
   createdAt      DateTime @default(now())
 

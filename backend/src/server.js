@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.90';
+const AGROCORE_VERSION = '2.499.91';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -12839,6 +12839,66 @@ function _molCalcular(items, kg, costoOrigenUnit, costoProduccion) {
   return { costoTotal, resultados: res };
 }
 
+// Código corto del parte: MOL-DDMM-N. Es también la referencia de sus movimientos de stock,
+// así que nunca se repite: si se anuló un parte del día, no se reusa un número ya tomado.
+async function _molCodigo(db, companyId, fecha) {
+  const pre = `MOL-${String(fecha.getDate()).padStart(2, '0')}${String(fecha.getMonth() + 1).padStart(2, '0')}-`;
+  const d0 = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate(), 0, 0, 0);
+  const d1 = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate(), 23, 59, 59);
+  let n = await db.parteMolienda.count({ where: { companyId, fecha: { gte: d0, lte: d1 } } });
+  const usados = new Set((await db.parteMolienda.findMany({ where: { companyId, codigo: { startsWith: pre } }, select: { codigo: true } })).map(p => p.codigo));
+  do { n++; } while (usados.has(pre + n));
+  return pre + n;
+}
+// ---- MOLIENDA AUTOMÁTICA (v2.499.91) ----
+// Si la fórmula del grano tiene autoMoliendaDesde, cada entrada de ese grano (desde esa fecha)
+// genera sola su parte: sale el grano y entran los coproductos según los % de la fórmula.
+// origenRef = referencia de la entrada, para revertirla junto con ella.
+// formulaId: fuerza esa fórmula (al re-guardar una entrada que ya se había molido sola).
+async function _molAutoAplicar(tx, { companyId, userId, productoId, kg, fecha, depositoId, origenRef, costoUnit, detalle, formulaId }) {
+  const KG = _round2(kg);
+  if (!productoId || !(KG > 0)) return null;
+  const f = await tx.formulaMolienda.findFirst({
+    where: { companyId, origenProductoId: productoId, ...(formulaId ? { id: formulaId } : { activo: true, autoMoliendaDesde: { not: null, lte: fecha } }) },
+    include: { items: { orderBy: { orden: 'asc' } } }, orderBy: { createdAt: 'desc' },
+  });
+  if (!f || !f.items.some(i => !i.esEntrada)) return null;
+  const prods = await tx.producto.findMany({ where: { companyId, id: { in: [productoId, ...f.items.map(i => i.productoId)] } }, select: { id: true, nombre: true, ultimoCostoCompra: true } });
+  const pm = Object.fromEntries(prods.map(p => [p.id, p]));
+  const costo = Number(costoUnit) || Number(pm[productoId]?.ultimoCostoCompra) || 0;
+  const { costoTotal, resultados } = _molCalcular(f.items.filter(i => !i.esEntrada).map(i => ({ ...i, nombre: pm[i.productoId]?.nombre || '' })), KG, costo, 0);
+  // Aditivos (ej. carbonato): % de los kg procesados, o % de los kg de un coproducto.
+  const aditivos = f.items.filter(i => i.esEntrada).map(i => {
+    const base = i.baseCalculoProductoId ? (resultados.find(r => r.productoId === i.baseCalculoProductoId)?.kg || 0) : KG;
+    return { productoId: i.productoId, nombre: pm[i.productoId]?.nombre || '', kg: _round2(base * (Number(i.rendimientoPct) || 0) / 100), depositoId: i.depositoDestinoId || null };
+  }).filter(a => a.kg > 0);
+  const codigo = await _molCodigo(tx, companyId, fecha);
+  const parte = await tx.parteMolienda.create({ data: {
+    companyId, codigo, origenRef, fecha, formulaId: f.id, depositoOrigenId: depositoId || null,
+    kgProcesados: KG, costoOrigenUnit: costo, costoProduccion: 0, costoTotal, modoReal: false,
+    entradas: [{ productoId, nombre: pm[productoId]?.nombre || '', kg: KG, kgEntrada: KG, kgSalida: KG, merma: 0, esAditivo: false, depositoId: depositoId || null, costoUnit: costo, costoTotal: _round2(KG * costo) },
+      ...aditivos.map(a => ({ ...a, kgEntrada: a.kg, kgSalida: a.kg, merma: 0, esAditivo: true, costoUnit: 0, costoTotal: 0 }))],
+    observaciones: 'Molienda automática' + (detalle ? ' · ' + detalle : ''), resultados, userId: userId || null,
+  } });
+  const mov = (productoIdM, tipo, cantidad, dep, precio, total, obs) => tx.movimiento.create({ data: {
+    companyId, productoId: productoIdM, fecha, tipo, motivo: 'molienda', cantidad, precio: precio || null, total: total || null,
+    depositoId: dep || null, referencia: codigo, observaciones: obs, userId: userId || null,
+  } });
+  await mov(productoId, 'egreso', KG, depositoId, costo, _round2(KG * costo), `Molienda automática: ${f.nombre}`);
+  for (const r of resultados) if (r.kg > 0) await mov(r.productoId, 'ingreso', r.kg, r.depositoDestinoId, r.costoKg, r.costoTotal, `Molienda automática ${f.nombre}${r.esMerma ? ' (merma)' : ''}`);
+  for (const a of aditivos) await mov(a.productoId, 'egreso', a.kg, a.depositoId, null, null, `Molienda automática ${f.nombre} (insumo de entrada)`);
+  // No se toca costoFabricacionKg: acá faltan los costos indirectos (luz, gasoil, personal).
+  return { codigo, kg: KG, formulaId: f.id, resultados: resultados.filter(r => r.kg > 0 && !r.esMerma).map(r => ({ nombre: r.nombre, kg: r.kg })) };
+}
+// Deshace la molienda automática de una entrada. Devuelve la fórmula usada (o null si no había).
+async function _molAutoRevertir(tx, companyId, origenRef) {
+  const partes = await tx.parteMolienda.findMany({ where: { companyId, origenRef }, select: { id: true, codigo: true, formulaId: true } });
+  for (const p of partes) {
+    await tx.movimiento.deleteMany({ where: { companyId, motivo: 'molienda', referencia: p.codigo } });
+    await tx.parteMolienda.delete({ where: { id: p.id } });
+  }
+  return partes[0]?.formulaId || null;
+}
 // Listar fórmulas de molienda (con items y nombres de producto/depósito)
 app.get('/api/formulas-molienda', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
   try {
@@ -12886,8 +12946,17 @@ app.put('/api/formulas-molienda/:id', requireCompany, requirePermission('stock:u
     const f = await prisma.formulaMolienda.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
     if (!f) return res.status(404).json({ ok: false, error: 'Fórmula no encontrada' });
     const items = (d.items || []).filter(i => i.productoId && Number(i.rendimientoPct) > 0);
+    // Molienda automática: fecha 'AAAA-MM-DD' = activar desde ese día; null = apagar; ausente = no tocar.
+    let auto;
+    if (d.autoMoliendaDesde !== undefined) {
+      auto = d.autoMoliendaDesde ? new Date(String(d.autoMoliendaDesde).slice(0, 10) + 'T00:00:00') : null;
+      if (auto && isNaN(auto.getTime())) return res.status(400).json({ ok: false, error: 'Fecha inválida' });
+    }
     await prisma.$transaction(async (tx) => {
+      // Una sola fórmula automática por grano, para no moler dos veces lo mismo.
+      if (auto) await tx.formulaMolienda.updateMany({ where: { companyId: req.companyId, origenProductoId: d.origenProductoId || f.origenProductoId, id: { not: f.id } }, data: { autoMoliendaDesde: null } });
       await tx.formulaMolienda.update({ where: { id: f.id }, data: {
+        ...(auto !== undefined ? { autoMoliendaDesde: auto } : {}),
         nombre: d.nombre != null ? String(d.nombre).trim() : f.nombre,
         origenProductoId: d.origenProductoId || f.origenProductoId,
         activo: d.activo != null ? !!d.activo : f.activo, observaciones: d.observaciones ?? f.observaciones,
@@ -13036,11 +13105,7 @@ app.post('/api/partes-molienda', requireCompany, requirePermission('stock:create
           if (e.kg > disp + 0.001) return res.status(400).json({ ok: false, error: `No hay stock suficiente de ${pN[e.productoId] || 'una materia prima'}: disponible ${disp.toLocaleString('es-AR')}, necesitás ${e.kg.toLocaleString('es-AR')}${e.depositoId ? ' en ese depósito' : ''}.` });
         }
       }
-      const _dd2 = String(fecha2.getDate()).padStart(2, '0'), _mm2 = String(fecha2.getMonth() + 1).padStart(2, '0');
-      const _d0 = new Date(fecha2.getFullYear(), fecha2.getMonth(), fecha2.getDate(), 0, 0, 0);
-      const _d1 = new Date(fecha2.getFullYear(), fecha2.getMonth(), fecha2.getDate(), 23, 59, 59);
-      const _n2 = await prisma.parteMolienda.count({ where: { companyId: req.companyId, fecha: { gte: _d0, lte: _d1 } } });
-      const codigo2 = `MOL-${_dd2}${_mm2}-${_n2 + 1}`;
+      const codigo2 = await _molCodigo(prisma, req.companyId, fecha2);
       const entradasSnap = entradas.map(e => ({ productoId: e.productoId, nombre: pN[e.productoId] || '', kg: _round2(e.kg),
         kgEntrada: _round2(e.kgEntrada != null ? e.kgEntrada : e.kg), kgSalida: _round2(e.kgSalida != null ? e.kgSalida : e.kg),
         merma: _round2(e.merma || 0), humEntrada: e.humEntrada ?? null, humSalida: e.humSalida ?? null,
@@ -13129,13 +13194,7 @@ app.post('/api/partes-molienda', requireCompany, requirePermission('stock:create
       if (kg > disp + 0.001) return res.status(400).json({ ok: false, error: `No hay materia prima suficiente: disponible ${disp.toLocaleString('es-AR')}, intentás procesar ${kg.toLocaleString('es-AR')}${d.depositoOrigenId ? ' en ese silo/depósito' : ''}.` });
     }
 
-    // Código corto y legible: MOL-DDMM-N (N = correlativo del día en la empresa).
-    const _dd = String(fecha.getDate()).padStart(2, '0');
-    const _mm = String(fecha.getMonth() + 1).padStart(2, '0');
-    const _desde = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate(), 0, 0, 0);
-    const _hasta = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate(), 23, 59, 59);
-    const _nDia = await prisma.parteMolienda.count({ where: { companyId: req.companyId, fecha: { gte: _desde, lte: _hasta } } });
-    const codigo = `MOL-${_dd}${_mm}-${_nDia + 1}`;
+    const codigo = await _molCodigo(prisma, req.companyId, fecha);
     const parte = await prisma.$transaction(async (tx) => {
       const p = await tx.parteMolienda.create({ data: {
         companyId: req.companyId, codigo, fecha, formulaId: f.id, depositoOrigenId: d.depositoOrigenId || null,
@@ -14410,15 +14469,34 @@ app.get('/api/tickets', requireCompany, async (req, res, next) => {
     res.json({ ok: true, data });
   } catch (e) { next(e); }
 });
-// Revierte TODOS los efectos de un ticket (stock, cta cte, caja, banco, cheque) por su referencia.
-async function _ticketRevertirEfectos(tx, companyId, t) {
+// Revierte TODOS los efectos de un ticket (stock, molienda automática, cta cte, caja, banco, cheque)
+// por su referencia. Con conservarCobros (al EDITAR) no borra los cobros/pagos que ya se le
+// aplicaron: los devuelve para volver a imputarlos a la deuda nueva.
+async function _ticketRevertirEfectos(tx, companyId, t, conservarCobros) {
   const ref = 'TICKET-' + t.id;
+  let cobros = null;
+  if (conservarCobros) {
+    const filas = await tx.ctaCte.findMany({ where: { companyId, referencia: ref } });
+    const contras = filas.filter(x => Number(x.haber || 0) > 0 && !(Number(x.debe || 0) > 0) && /^(cobro|pago) de /i.test(x.detalle || ''));
+    const deuda = filas.find(x => Number(x.debe || 0) > 0);
+    const aplicado = _round2(filas.filter(x => Number(x.debe || 0) > 0).reduce((a, x) => a + Number(x.haber || 0), 0));
+    const total = _round2(aplicado + contras.reduce((a, x) => a + Number(x.haber || 0), 0));
+    if (total > 0) cobros = { ids: contras.map(x => x.id), aplicado, total, moneda: deuda?.moneda || contras[0]?.moneda || 'ARS', contactoId: t.contactoId, etiquetaDeuda: deuda?.etiquetaDeuda || null };
+  }
+  const formulaId = await _molAutoRevertir(tx, companyId, ref);
   await tx.movimiento.deleteMany({ where: { companyId, referencia: ref } });
-  await tx.ctaCte.deleteMany({ where: { companyId, referencia: ref } });
+  await tx.ctaCte.deleteMany({ where: { companyId, referencia: ref, ...(cobros && cobros.ids.length ? { id: { notIn: cobros.ids } } : {}) } });
   await tx.canjeCtaMov.deleteMany({ where: { companyId, referencia: ref } });
   await tx.efectivo.deleteMany({ where: { companyId, referencia: ref } });
   await tx.bancoMovimiento.deleteMany({ where: { companyId, referencia: ref } });
   if (t.chequeId) { try { await tx.cheque.delete({ where: { id: t.chequeId } }); } catch (_) {} }
+  return { formulaId, cobros };
+}
+// Vuelve a imputar a la deuda nueva del ticket los cobros que tenía aplicados.
+async function _ticketReimputarCobros(tx, companyId, t, cobros) {
+  const deuda = await tx.ctaCte.findFirst({ where: { companyId, referencia: 'TICKET-' + t.id, debe: { gt: 0 }, moneda: cobros.moneda } });
+  if (!deuda || t.contactoId !== cobros.contactoId) throw Object.assign(new Error(`Este ticket ya tiene cobros/pagos aplicados por ${cobros.total.toLocaleString('es-AR')}${cobros.moneda === 'ARS' ? ' pesos' : ' ' + cobros.moneda}. Dejá el mismo contacto y una condición que genere deuda (Cuenta corriente en $, 15 o 30 días), o deshacé antes el cobro.`), { status: 400 });
+  await tx.ctaCte.update({ where: { id: deuda.id }, data: { haber: cobros.aplicado, etiquetaDeuda: cobros.etiquetaDeuda, pagado: Number(deuda.debe) - cobros.total <= 0.01 } });
 }
 // Aplica los efectos de un ticket (stock + cta cte / cobro-pago). C = valores ya calculados.
 async function _ticketAplicarEfectos(tx, companyId, userId, t, d, C) {
@@ -14427,6 +14505,12 @@ async function _ticketAplicarEfectos(tx, companyId, userId, t, d, C) {
   if (C.productoId && !d.yaEnStock) {
     if (C.modo === 'ingreso' || C.modo === 'canje') {
       await tx.movimiento.create({ data: { companyId, productoId: C.productoId, fecha: C.fecha, tipo: 'ingreso', motivo: C.modo === 'canje' ? 'canje' : 'compra', cantidad: C.kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: C.contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket ' + C.modo + nom, userId } });
+      // Molienda automática. Al EDITAR (C.molFormulaId definido) solo se vuelve a moler lo que ya
+      // se había molido solo: así corregir un ticket viejo no muele de nuevo soja ya procesada.
+      if (C.molFormulaId !== null) {
+        const neto$ = C.modo === 'ingreso' ? C.cotizacion * (1 - C.descuento / 100) : 0;
+        C.molienda = await _molAutoAplicar(tx, { companyId, userId, productoId: C.productoId, kg: C.kgNetoFinal, fecha: C.fecha, depositoId: d.depositoId || null, origenRef: ref, costoUnit: neto$, detalle: 'Ticket' + (d.nroTicket ? ' N° ' + d.nroTicket : '') + nom, formulaId: C.molFormulaId });
+      }
     }
     if (C.modo === 'egreso') {
       await tx.movimiento.create({ data: { companyId, productoId: C.productoId, fecha: C.fecha, tipo: 'egreso', motivo: 'venta', cantidad: C.kgNetoFinal, depositoId: d.depositoId || null, referencia: ref, contraparteTipo: C.contactoTipo, contraparteId: d.contactoId || null, observaciones: 'Ticket egreso' + nom, userId } });
@@ -14439,8 +14523,10 @@ async function _ticketAplicarEfectos(tx, companyId, userId, t, d, C) {
     const synthFactura = { id: t.id, fecha: C.fecha, puntoVenta: 0, numero: Number(String(d.nroTicket || '').replace(/\D/g, '')) || 0, tipo: 'Ticket', moneda: 'ARS', cotizacion: 1, total: C.montoPesos };
     if (C.condicionPago === 'a_cuenta_kg') {
       await crearCtaCteDesdeFactura(tx, { companyId, factura: { ...synthFactura, moneda: C.granoMoneda, cotizacion: C.cotizacion || null, total: _round2(C.kgNetoFinal / 1000) }, contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + C.modo, condicionDias: null });
-    } else if (C.condicionPago === '15' || C.condicionPago === '30') {
-      await crearCtaCteDesdeFactura(tx, { companyId, factura: synthFactura, contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + C.modo, condicionDias: Number(C.condicionPago) });
+    } else if (C.condicionPago === 'cta_cte' || C.condicionPago === '15' || C.condicionPago === '30') {
+      // cta_cte = deuda en $ con vencimiento el mismo día: la cancelan los cobros/pagos que ya
+      // estén en la cuenta (o los que se registren después).
+      await crearCtaCteDesdeFactura(tx, { companyId, factura: synthFactura, contactoTipo: C.contactoTipo, contactoId: d.contactoId || null, refPrefix: 'TICKET', motivo: 'Ticket ' + C.modo, condicionDias: C.condicionPago === 'cta_cte' ? 0 : Number(C.condicionPago) });
     } else if (C.condicionPago === 'contado' && C.montoPesos > 0) {
       const entra = C.modo === 'egreso';
       const concepto = 'Ticket ' + C.modo + (d.nroTicket ? ' N° ' + d.nroTicket : '') + nom;
@@ -14489,7 +14575,7 @@ async function _ticketComputar(companyId, d) {
   const mermaPct = Number(d.mermaPct) || 0;
   const mermaKg = d.mermaKg != null ? (Number(d.mermaKg) || 0) : _round2(kgNeto * mermaPct / 100);
   const kgNetoFinal = d.kgNetoFinal != null ? (Number(d.kgNetoFinal) || 0) : _round2(kgNeto - mermaKg);
-  const condicionPago = ['a_cuenta_kg', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
+  const condicionPago = ['a_cuenta_kg', 'cta_cte', 'contado', '15', '30'].includes(String(d.condicionPago)) ? String(d.condicionPago) : 'a_cuenta_kg';
   const cotizacion = Number(d.cotizacion) || 0;
   const descuento = Number(d.descuento) || 0;
   const ivaPct = Number(d.iva) || 0;
@@ -14521,8 +14607,12 @@ function _ticketDataFromBody(companyId, userId, d, C, productoId, canjeProductoI
     canjeKg: C.canjeKg || null, canjeDepositoId: d.canjeDepositoId || null,
     condicionPago: C.condicionPago, granoMoneda: C.granoMoneda, cotizacion: C.cotizacion || null, descuento: C.descuento || null, iva: C.ivaPct || null, montoPesos: C.montoPesos || null,
     metodoPago: C.metodoPago, caja: d.caja || null, bancoCuentaId: d.bancoCuentaId || null,
-    observaciones: d.observaciones || null, userId,
+    observaciones: d.observaciones || null, yaPagado: !!d.yaPagado, yaEnStock: !!d.yaEnStock, userId,
   };
+}
+// Con condición en pesos y total en $0 no se registraría ni cobro ni deuda: se avisa en vez de guardar mudo.
+function _ticketFaltaPrecio(d, C) {
+  return C.modo !== 'canje' && !d.yaPagado && C.condicionPago !== 'a_cuenta_kg' && !(C.montoPesos > 0);
 }
 
 app.post('/api/tickets', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
@@ -14530,6 +14620,7 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
     const d = req.body || {};
     const C = await _ticketComputar(req.companyId, d);
     if (C.modo !== 'canje' && !(C.kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
+    if (_ticketFaltaPrecio(d, C)) return res.status(400).json({ ok: false, error: 'El total del ticket da $0: poné el precio ($/kg).' });
     const ticket = await prisma.$transaction(async (tx) => {
       const productoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.productoId, productoNombre: d.productoNombre, productoUnidad: d.productoUnidad, productoCategoria: d.productoCategoria || 'granos' });
       let canjeProductoId = null;
@@ -14537,8 +14628,9 @@ app.post('/api/tickets', requireCompany, requirePermission('stock:create'), asyn
         canjeProductoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.canjeProductoId, productoNombre: d.canjeProductoNombre, productoUnidad: d.canjeProductoUnidad, productoCategoria: 'otros' });
       }
       const t = await tx.ticket.create({ data: _ticketDataFromBody(req.companyId, req.user?.id || null, d, C, productoId, canjeProductoId) });
-      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, { ...C, productoId, canjeProductoId });
-      return t;
+      const C2 = { ...C, productoId, canjeProductoId };
+      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, C2);
+      return { ...t, molienda: C2.molienda || null };
     });
     res.status(201).json({ ok: true, data: ticket });
   } catch (e) { next(e); }
@@ -14554,8 +14646,9 @@ app.put('/api/tickets/:id', requireCompany, requirePermission('stock:create'), a
     const d = req.body || {};
     const C = await _ticketComputar(req.companyId, d);
     if (C.modo !== 'canje' && !(C.kgNetoFinal > 0)) return res.status(400).json({ ok: false, error: 'El neto (kg) debe ser mayor a 0.' });
+    if (_ticketFaltaPrecio(d, C)) return res.status(400).json({ ok: false, error: 'El total del ticket da $0: poné el precio ($/kg).' });
     const ticket = await prisma.$transaction(async (tx) => {
-      await _ticketRevertirEfectos(tx, req.companyId, existing);
+      const prev = await _ticketRevertirEfectos(tx, req.companyId, existing, true);
       const productoId = await _ensureProductoFromItem(tx, req.companyId, { productoId: d.productoId, productoNombre: d.productoNombre, productoUnidad: d.productoUnidad, productoCategoria: d.productoCategoria || 'granos' });
       let canjeProductoId = null;
       if (C.modo === 'canje' && (d.canjeProductoId || d.canjeProductoNombre)) {
@@ -14565,8 +14658,10 @@ app.put('/api/tickets/:id', requireCompany, requirePermission('stock:create'), a
       delete data.companyId;      // no se cambia la empresa
       data.chequeId = null;       // el cheque viejo se borró en el revert; se vuelve a crear si corresponde
       const t = await tx.ticket.update({ where: { id: existing.id }, data });
-      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, { ...C, productoId, canjeProductoId });
-      return t;
+      const C2 = { ...C, productoId, canjeProductoId, molFormulaId: prev.formulaId };
+      await _ticketAplicarEfectos(tx, req.companyId, req.user?.id || null, t, d, C2);
+      if (prev.cobros) await _ticketReimputarCobros(tx, req.companyId, t, prev.cobros);
+      return { ...t, molienda: C2.molienda || null };
     });
     res.json({ ok: true, data: ticket });
   } catch (e) { next(e); }
@@ -14887,6 +14982,7 @@ app.post('/api/canje-cta', requireCompany, requirePermission('stock:create'), as
           observaciones: (tipo === 'ingreso_grano' ? 'Canje: grano recibido' : 'Canje: producto entregado') + (contactoNombre ? ' · ' + contactoNombre : ''),
           userId: req.user?.id || null,
         } });
+        if (tipo === 'ingreso_grano') await _molAutoAplicar(tx, { companyId: req.companyId, userId: req.user?.id, productoId: d.productoId, kg: cant, fecha, depositoId: d.depositoId || null, origenRef: ref, detalle: 'Canje' + (contactoNombre ? ' · ' + contactoNombre : '') });
       }
       // Liquidación en pesos: genera la deuda a pagar (igual que la liquidación de granos).
       if (tipo === 'liquidacion_pesos' && importeLiq > 0) {
@@ -14906,6 +15002,7 @@ app.delete('/api/canje-cta/:id', requireCompany, requirePermission('stock:delete
     const m = await prisma.canjeCtaMov.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
     if (!m) return res.status(404).json({ ok: false, error: 'Movimiento no encontrado' });
     await prisma.$transaction(async (tx) => {
+      await _molAutoRevertir(tx, req.companyId, 'CANJECTA-' + m.id);
       await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: 'CANJECTA-' + m.id } });
       await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, referencia: 'CANJECTA-' + m.id } });
       await tx.canjeCtaMov.delete({ where: { id: m.id } });
@@ -15264,6 +15361,7 @@ app.post('/api/granos-cta', requireCompany, requirePermission('stock:create'), a
           observaciones: 'Grano recibido' + (d.numeroComprobante ? ' · comp. ' + d.numeroComprobante : '') + (proveedorNombre ? ' · ' + proveedorNombre : ''),
           userId: req.user?.id || null,
         } });
+        await _molAutoAplicar(tx, { companyId: req.companyId, userId: req.user?.id, productoId: d.productoId, kg: kilos, fecha, depositoId: d.depositoId || null, origenRef: ref, detalle: 'Entrega de grano' + (proveedorNombre ? ' · ' + proveedorNombre : '') });
       }
       if (tipo === 'liquidacion' && modoLiquidacion === 'pesos' && importe > 0) {
         // Deuda en $ al proveedor por los kilos liquidados (haber = a pagar).
@@ -15297,6 +15395,7 @@ app.delete('/api/granos-cta/:id', requireCompany, requirePermission('stock:delet
     if (!m) return res.status(404).json({ ok: false, error: 'Movimiento no encontrado' });
     const ref = 'GRANOCTA-' + m.id;
     await prisma.$transaction(async (tx) => {
+      await _molAutoRevertir(tx, req.companyId, ref);
       await tx.movimiento.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
       await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, referencia: ref } });
       await tx.granoCtaMov.delete({ where: { id: m.id } });
@@ -20071,10 +20170,11 @@ const _AYUDA_KB = [
       'Costos indirectos por UNIDAD: la luz se carga en kWh y el gasoil en litros (el resto —personal, mantenimiento— como "$ directo"). En el gasoil elegís el ARTÍCULO y el DEPÓSITO (cisterna): el $/litro se completa solo con el costo de la última compra y, al guardar el parte, esos litros se descuentan del stock de la cisterna (vuelven si anulás el parte). La suma es el costo de producción del lote y se reparte entre los productos.',
       'COSTO DE LUZ POR FACTURA: en empresas fábrica, al cargar la factura de compra de la luz aparece un check "Es factura de luz que aplica a la producción". Tildalo, poné el período facturado (desde/hasta) y, al guardar, el total de la factura se reparte entre los Partes de producción de ese período según los kWh de cada uno (recalcula el costo de cada parte y de los productos).',
       'Antes de producir podés tocar "🖨️ Imprimir planilla en blanco": sale una hoja para que el operario anote a mano los kg de lo que usa y lo que obtiene durante la jornada, y después cargás todo al sistema.',
+      'MOLIENDA AUTOMÁTICA (opcional): si todo el grano que entra se procesa enseguida, en Molienda / Fábrica → Fórmulas tocá "⚡ Activar automática" y elegí desde qué fecha. Desde ahí, cada entrada de ese grano por Carga de ticket (ingreso o canje), por Canje (grano) con depósito o por entrega de grano con stock genera sola su parte: sale el grano y entran expeller, aceite y merma según los % de la fórmula. Los ingresos por factura o remito de compra NO se muelen solos. Se apaga con un botón cuando empieza a sobrar grano. Si se borra el ticket, se deshace también su molienda. Usa los rendimientos teóricos y no incluye luz, gasoil ni personal: la diferencia con lo real se corrige con un Control de stock.',
       'Los kilos nunca son exactos: cargá siempre los reales, el sistema ajusta el costo por kg a la producción real del día.',
       'En "Costo y precio" cargás el % de ganancia y te sugiere el precio de venta por kilo.',
       'CUENTAS DE FÁBRICA: en Fábrica → "Cuentas de Fábrica" está TODO junto en una sola lista (unificamos lo que antes eran "Proveedores de granos" y "Cuentas de Fábrica 360"). Por contacto ves: el neto en pesos (lo que te debe como cliente de subproducto menos lo que le debés como proveedor de grano), el saldo en kilos (canje + grano), y —para los proveedores de grano— su cuenta en kilos (entregado, liquidado, disponible y vencimientos) con las acciones de ➕ Entrega, 📥 De comprobantes, 💵 Liquidar y 📄 ver kg, más la 📒 Ficha completa. Arriba hay una alarma ⏰ con los kilos de grano vencidos para liquidar.',
-      'CANJE (grano): es UNA sola pantalla flexible (menú Fábrica → "Canje (grano)"). Llevás el canje con cada cliente como cuenta corriente en kilos; cargás el acuerdo pero no es estricto. En cada movimiento elegís EN QUÉ se lleva la cuenta: en kg de soja o en kg de un producto (ej. expeller). La cuenta en expeller suma sola los tickets de canje (grano × % − lo retirado) y da el mismo saldo que la ficha del contacto; soja y expeller no se mezclan. Para poner un saldo de arranque o igualarlo a un Excel: ✏️ Ajuste manual → "Dejar el saldo en…", ponés los kilos y si le debemos o nos debe, y el sistema calcula la diferencia (no mueve stock). Botones: 🌾 "Entró grano del cliente" (+kg a favor), 📦 "Se llevó producto" (−kg según la paridad que ponés en el momento), 💵 "Liquidar en pesos" (cuando en vez de llevarse producto te pide que le liquides kilos y se los pagues: ponés kilos y precio —viene de la pizarra de soja del día, editable—, baja el saldo en kg y genera la deuda a pagar que va a Cuentas a pagar) y ✏️ "Ajuste manual". El saldo en kg dice si "le falta llevar" (+) o "se pasó / debe" (−). La operación completa (entra y sale junto, acuerdo fijo) está como opción 🔁 dentro de la misma pantalla.'],
+      'CANJE (grano): es UNA sola pantalla flexible (menú Fábrica → "Canje (grano)"). Llevás el canje con cada cliente como cuenta corriente en kilos; cargás el acuerdo pero no es estricto. En cada movimiento elegís EN QUÉ se lleva la cuenta: en kg de soja o en kg de un producto (ej. expeller). La cuenta en expeller suma sola los tickets de canje (grano × % − lo retirado) y da el mismo saldo que la ficha del contacto; soja y expeller no se mezclan. Para poner un saldo de arranque o igualarlo a un Excel: ✏️ Ajuste manual, que no mueve stock y tiene dos formas: "Saldo inicial" (lo que traía de ANTES del sistema: se suma a los tickets ya cargados) o "Dejar el saldo de HOY en…" (el saldo final actual: el sistema calcula la diferencia). Botones: 🌾 "Entró grano del cliente" (+kg a favor), 📦 "Se llevó producto" (−kg según la paridad que ponés en el momento), 💵 "Liquidar en pesos" (cuando en vez de llevarse producto te pide que le liquides kilos y se los pagues: ponés kilos y precio —viene de la pizarra de soja del día, editable—, baja el saldo en kg y genera la deuda a pagar que va a Cuentas a pagar) y ✏️ "Ajuste manual". El saldo en kg dice si "le falta llevar" (+) o "se pasó / debe" (−). La operación completa (entra y sale junto, acuerdo fijo) está como opción 🔁 dentro de la misma pantalla.'],
     atajo:{ page:'molienda', label:'Abrir Molienda / Fábrica' } },
   { id:'ficha_comercial', terms:['ficha de cliente','ficha de proveedor','ficha cliente proveedor','ficha de contacto','todos los movimientos de un cliente','ver todo de un proveedor','compensar','compensacion','compensar cuentas','netear cuentas','cliente que tambien es proveedor','saldo del cliente','movimientos en pesos y en kilos','ficha comercial'],
     titulo:'Ficha de Cliente/Proveedor (todo junto + compensar)',
