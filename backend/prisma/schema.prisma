@@ -4048,6 +4048,8 @@ model CanjeCtaMov {
   cantidad       Float    @default(0)  // kg del producto movido
   factor         Float    @default(1)  // kg de GRANO por 1 kg del producto (retiro); 1 para el propio grano
   equivSoja      Float    @default(0)  // contribución al saldo EN GRANO, con signo (+ deja / - lleva)
+  cuentaProductoId String? // v2.499.90: null = la cuenta va en soja (equivSoja). Con valor = va en kg de ese producto (ej. expeller)
+  kgCuenta       Float?   // contribución al saldo en kg de cuentaProductoId, con signo (equivSoja queda en 0)
   depositoId     String?  // si mueve stock, en qué depósito
   generaStock    Boolean  @default(true) // true = crea el movimiento de stock asociado
   referencia     String?  // CANJECTA-<id>

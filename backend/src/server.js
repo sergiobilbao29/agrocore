@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.89';
+const AGROCORE_VERSION = '2.499.90';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -14606,10 +14606,11 @@ app.put('/api/tickets/:id/factura', requireCompany, requirePermission('stock:cre
 });
 
 // ============================================================
-// CUENTA DE CANJE EN ESPECIE (saldada en GRANO/soja), por cliente/proveedor.
+// CUENTA DE CANJE EN ESPECIE (en kg de soja o en kg de un producto), por cliente/proveedor.
 // Carga en dos pasos: 1) ingreso_grano (el cliente deja grano) suma a favor;
 // 2) retiro_producto (se lleva producto) descuenta su equivalente en grano.
-// Saldo = suma de equivSoja (+ a favor del cliente / - debe).
+// Saldo en soja = suma de equivSoja; saldo en producto = suma de kgCuenta + tickets de canje
+// (+ a favor del cliente / - debe).
 // ============================================================
 // Lee con IA (visión) un COMPROBANTE INTERNO MANUSCRITO de la planta (ticket de balanza)
 // y devuelve los campos para autocompletar la Carga de ticket. Es manuscrito: sirve como
@@ -14683,35 +14684,134 @@ async function _nombreContacto(req, tipo, id) {
     return c?.razonSocial || null;
   } catch { return null; }
 }
-// Saldo de canje (en grano) agrupado por contacto.
+// ---- Cuenta de canje en kilos de PRODUCTO (ej. expeller) — v2.499.90 ----
+// Agrupa cliente y proveedor que son la misma persona: por vínculo, o por CUIT cuando
+// hay un solo cliente y un solo proveedor con ese CUIT. Igual que la ficha del contacto.
+async function _canjeGrupos(db, companyId) {
+  const sel = { id: true, razonSocial: true, cuit: true, vinculoId: true };
+  const [clis, provs] = await Promise.all([
+    db.cliente.findMany({ where: { companyId }, select: sel }),
+    db.proveedor.findMany({ where: { companyId }, select: sel }),
+  ]);
+  const norm = (c) => { const n = String(c || '').replace(/\D/g, ''); return n.length === 11 && !/^(\d)\1+$/.test(n) ? n : ''; };
+  const cuenta = {}; // cuit -> {c, p}
+  for (const c of clis) { const n = norm(c.cuit); if (n && !c.vinculoId) (cuenta[n] ||= { c: 0, p: 0 }).c++; }
+  for (const p of provs) { const n = norm(p.cuit); if (n && !p.vinculoId) (cuenta[n] ||= { c: 0, p: 0 }).p++; }
+  const clave = {}, miembros = {}, nombre = {};
+  const add = (tipo, o) => {
+    const n = norm(o.cuit), id = tipo + ':' + o.id;
+    const k = o.vinculoId ? 'v:' + o.vinculoId : (n && cuenta[n].c === 1 && cuenta[n].p === 1 ? 'cuit:' + n : id);
+    clave[id] = k; (miembros[k] ||= []).push({ contactoTipo: tipo, contactoId: o.id });
+    if (!nombre[k]) nombre[k] = o.razonSocial || '';
+  };
+  clis.forEach(c => add('cliente', c)); provs.forEach(p => add('proveedor', p));
+  return {
+    claveDe: (tipo, id) => clave[tipo + ':' + id] || (tipo + ':' + id),
+    miembrosDe: (tipo, id) => miembros[clave[tipo + ':' + id]] || [{ contactoTipo: tipo, contactoId: id }],
+    nombreDe: (k) => nombre[k] || null,
+  };
+}
+// Movimientos de las cuentas en producto: los cargados en Canje (cuentaProductoId) MÁS los
+// tickets de canje (grano entregado × % − producto retirado). Una sola fuente para la
+// pantalla Canje, la ficha del contacto y Cuentas de Fábrica: el saldo da igual en las tres.
+// contactos = null (toda la empresa) o [{contactoTipo, contactoId}].
+async function _canjeProdMovs(db, companyId, contactos) {
+  const filtro = contactos ? { OR: contactos } : {};
+  const [movs, tks] = await Promise.all([
+    db.canjeCtaMov.findMany({ where: { companyId, cuentaProductoId: { not: null }, ...filtro } }),
+    db.ticket.findMany({ where: { companyId, modo: 'canje', estado: { not: 'anulado' }, contactoId: { not: null }, ...filtro },
+      select: { id: true, fecha: true, createdAt: true, nroTicket: true, nroTicketRetiro: true, contactoTipo: true, contactoId: true, contactoNombre: true, kgNetoFinal: true, canjePorc: true, canjeKg: true, canjeProductoId: true, canjeProductoNombre: true } }),
+  ]);
+  const filas = movs.map(m => ({
+    origen: 'cuenta', id: m.id, fecha: m.fecha, createdAt: m.createdAt, tipo: m.tipo,
+    contactoTipo: m.contactoTipo, contactoId: m.contactoId, contactoNombre: m.contactoNombre,
+    productoId: m.cuentaProductoId, prodMovId: m.productoId, cantidad: Number(m.cantidad || 0), factor: m.factor,
+    observaciones: m.observaciones, kg: Number(m.kgCuenta || 0),
+  }));
+  for (const t of tks) {
+    const grano = Number(t.kgNetoFinal || 0), porc = Number(t.canjePorc || 0), retiro = Number(t.canjeKg || 0);
+    const corresponde = grano * porc / 100;
+    if (!corresponde && !retiro) continue;
+    filas.push({
+      origen: 'ticket', id: t.id, fecha: t.fecha, createdAt: t.createdAt, tipo: 'ticket',
+      contactoTipo: t.contactoTipo || 'cliente', contactoId: t.contactoId, contactoNombre: t.contactoNombre,
+      productoId: t.canjeProductoId || null, _nom: t.canjeProductoNombre || null,
+      nroTicket: t.nroTicket, nroTicketRetiro: t.nroTicketRetiro, grano, porc, corresponde, retiro, kg: corresponde - retiro,
+    });
+  }
+  // Ticket con entrega sola y sin producto de canje elegido: va a la cuenta que ya tiene
+  // ese contacto; si no tiene ninguna, al último producto de canje usado en la empresa.
+  const sinProd = filas.filter(f => !f.productoId);
+  if (sinProd.length) {
+    const deContacto = {};
+    filas.forEach(f => { if (f.productoId) deContacto[f.contactoId] = f.productoId; });
+    const ult = await db.ticket.findFirst({ where: { companyId, modo: 'canje', canjeProductoId: { not: null } }, orderBy: { fecha: 'desc' }, select: { canjeProductoId: true } });
+    sinProd.forEach(f => { f.productoId = deContacto[f.contactoId] || ult?.canjeProductoId || null; });
+  }
+  const ids = [...new Set(filas.flatMap(f => [f.productoId, f.prodMovId]).filter(Boolean))];
+  const prods = ids.length ? await db.producto.findMany({ where: { companyId, id: { in: ids } }, select: { id: true, nombre: true } }) : [];
+  const pm = Object.fromEntries(prods.map(p => [p.id, p.nombre]));
+  filas.forEach(f => {
+    f.cuentaNombre = pm[f.productoId] || f._nom || 'producto'; delete f._nom;
+    f.productoNombre = pm[f.prodMovId] || '';
+  });
+  return filas.sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || new Date(a.createdAt) - new Date(b.createdAt));
+}
+// Separa los movimientos en una cuenta por producto, con saldo acumulado.
+// Se redondea el saldo, no cada movimiento, para no arrastrar centésimas.
+function _canjeProdCuentas(filas) {
+  const by = {};
+  for (const f of filas) {
+    const k = f.productoId || '';
+    const c = by[k] || (by[k] = { productoId: f.productoId || null, nombre: f.cuentaNombre, _acc: 0, movs: [] });
+    c._acc += f.kg;
+    c.movs.push({ ...f, kg: _round2(f.kg), saldoAcum: _round2(c._acc) });
+  }
+  return Object.values(by).map(({ _acc, ...c }) => ({ ...c, saldo: _round2(_acc) })).sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+}
+// Saldos de canje por contacto: en soja (saldoSoja) y en producto (saldosProd).
 app.get('/api/canje-cta/saldos', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
   try {
-    const movs = await prisma.canjeCtaMov.findMany({ where: { companyId: req.companyId }, select: { contactoTipo: true, contactoId: true, contactoNombre: true, equivSoja: true, fecha: true } });
+    const [movs, filas, grupos] = await Promise.all([
+      prisma.canjeCtaMov.findMany({ where: { companyId: req.companyId, cuentaProductoId: null }, select: { contactoTipo: true, contactoId: true, contactoNombre: true, equivSoja: true, fecha: true } }),
+      _canjeProdMovs(prisma, req.companyId, null),
+      _canjeGrupos(prisma, req.companyId),
+    ]);
     const by = {};
-    for (const m of movs) {
-      const k = m.contactoTipo + ':' + m.contactoId;
-      if (!by[k]) by[k] = { contactoTipo: m.contactoTipo, contactoId: m.contactoId, contactoNombre: m.contactoNombre, saldoSoja: 0, ultima: null };
-      by[k].saldoSoja += Number(m.equivSoja || 0);
-      if (!by[k].ultima || new Date(m.fecha) > new Date(by[k].ultima)) by[k].ultima = m.fecha;
-      if (m.contactoNombre) by[k].contactoNombre = m.contactoNombre;
-    }
-    const data = Object.values(by).map(x => ({ ...x, saldoSoja: Math.round(x.saldoSoja * 100) / 100 }))
+    const fila = (m) => {
+      const k = grupos.claveDe(m.contactoTipo, m.contactoId);
+      const x = by[k] || (by[k] = { contactoTipo: m.contactoTipo, contactoId: m.contactoId, contactoNombre: grupos.nombreDe(k) || m.contactoNombre, saldoSoja: 0, tieneSoja: false, ultima: null, _prod: [] });
+      if (!x.ultima || new Date(m.fecha) > new Date(x.ultima)) x.ultima = m.fecha;
+      return x;
+    };
+    for (const m of movs) { const x = fila(m); x.saldoSoja += Number(m.equivSoja || 0); x.tieneSoja = true; }
+    for (const f of filas) fila(f)._prod.push(f);
+    const data = Object.values(by).map(({ _prod, ...x }) => ({ ...x, saldoSoja: _round2(x.saldoSoja),
+      saldosProd: _canjeProdCuentas(_prod).map(c => ({ productoId: c.productoId, nombre: c.nombre, kg: c.saldo })) }))
       .sort((a, b) => (a.contactoNombre || '').localeCompare(b.contactoNombre || ''));
-    res.json({ ok: true, data });
+    // Sugerencias para el formulario: última cuenta y último % usados.
+    const ultima = [...filas].reverse().find(f => f.productoId) || null;
+    const ultPorc = [...filas].reverse().find(f => f.porc > 0 || (f.tipo === 'ingreso_grano' && f.factor > 0)) || null;
+    res.json({ ok: true, data, sugerido: { cuentaProductoId: ultima?.productoId || null, porc: ultPorc ? _round2(ultPorc.porc || ultPorc.factor * 100) : null } });
   } catch (e) { next(e); }
 });
-// Libro (ledger) de un contacto, con saldo acumulado.
+// Libro (ledger) de un contacto, con saldo acumulado. data/saldoSoja = cuenta en soja;
+// cuentasProd = una cuenta por producto (ej. expeller), que incluye los tickets de canje.
 app.get('/api/canje-cta', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
   try {
-    const where = { companyId: req.companyId };
-    if (req.query.contactoId) { where.contactoId = String(req.query.contactoId); where.contactoTipo = String(req.query.contactoTipo || 'cliente'); }
-    const movs = await prisma.canjeCtaMov.findMany({ where, orderBy: [{ fecha: 'asc' }, { createdAt: 'asc' }] });
+    let contactos = null;
+    if (req.query.contactoId) {
+      const g = await _canjeGrupos(prisma, req.companyId);
+      contactos = g.miembrosDe(req.query.contactoTipo === 'proveedor' ? 'proveedor' : 'cliente', String(req.query.contactoId));
+    }
+    const movs = await prisma.canjeCtaMov.findMany({ where: { companyId: req.companyId, cuentaProductoId: null, ...(contactos ? { OR: contactos } : {}) }, orderBy: [{ fecha: 'asc' }, { createdAt: 'asc' }] });
     const ids = [...new Set(movs.map(m => m.productoId).filter(Boolean))];
     const prods = ids.length ? await prisma.producto.findMany({ where: { companyId: req.companyId, id: { in: ids } }, select: { id: true, nombre: true, unidad: true } }) : [];
     const pm = Object.fromEntries(prods.map(p => [p.id, p]));
     let acc = 0;
     const data = movs.map(m => { acc += Number(m.equivSoja || 0); return { ...m, productoNombre: pm[m.productoId]?.nombre || '', saldoAcum: Math.round(acc * 100) / 100 }; });
-    res.json({ ok: true, data, saldoSoja: Math.round(acc * 100) / 100 });
+    const cuentasProd = contactos ? _canjeProdCuentas(await _canjeProdMovs(prisma, req.companyId, contactos)) : [];
+    res.json({ ok: true, data, saldoSoja: Math.round(acc * 100) / 100, cuentasProd });
   } catch (e) { next(e); }
 });
 app.post('/api/canje-cta', requireCompany, requirePermission('stock:create'), async (req, res, next) => {
@@ -14726,11 +14826,18 @@ app.post('/api/canje-cta', requireCompany, requirePermission('stock:create'), as
     const factor = Number(d.factor) || 1;
     const precioKg = Number(d.precio) || 0; // $/kg (solo liquidacion_pesos)
     const contactoNombre = d.contactoNombre || await _nombreContacto(req, contactoTipo, d.contactoId);
+    // ¿En qué se lleva la cuenta? null = kg de soja; con producto = kg de ese producto (ej. expeller).
+    let cuentaProd = null;
+    if (d.cuentaProductoId) {
+      cuentaProd = await prisma.producto.findFirst({ where: { id: String(d.cuentaProductoId), companyId: req.companyId }, select: { id: true, nombre: true } });
+      if (!cuentaProd) return res.status(400).json({ ok: false, error: 'El producto en el que se lleva la cuenta no existe' });
+      if (tipo === 'ingreso_grano' && !(Number(d.factor) > 0)) return res.status(400).json({ ok: false, error: 'Poné el % de canje (cuánto producto le corresponde por el grano)' });
+    }
     // Equivalente en grano con signo + reglas por tipo.
     let equivSoja = 0, generaStock = d.generaStock !== false, movTipo = null, importeLiq = 0, obsFinal = d.observaciones || null;
     if (tipo === 'ingreso_grano') {
       if (!(cant > 0)) return res.status(400).json({ ok: false, error: 'Cantidad de grano debe ser mayor a 0' });
-      equivSoja = cant;                 // deja grano → a favor del cliente
+      equivSoja = cuentaProd ? cant * factor : cant; // deja grano → a favor del cliente (en producto: grano × % de canje)
       movTipo = 'ingreso';              // el grano entra a tu stock
     } else if (tipo === 'retiro_producto') {
       if (!(cant > 0)) return res.status(400).json({ ok: false, error: 'Cantidad de producto debe ser mayor a 0' });
@@ -14743,15 +14850,31 @@ app.post('/api/canje-cta', requireCompany, requirePermission('stock:create'), as
       equivSoja = -cant;                // baja el saldo a favor (le liquidamos esos kilos)
       generaStock = false;
       importeLiq = Math.round(cant * precioKg * 100) / 100;
-      obsFinal = `Liquidación en pesos: ${cant} kg × $${precioKg}/kg = $${importeLiq}` + (d.observaciones ? ' · ' + d.observaciones : '');
+      obsFinal = `Liquidación en pesos: ${cant} kg${cuentaProd ? ' de ' + cuentaProd.nombre : ''} × $${precioKg}/kg = $${importeLiq}` + (d.observaciones ? ' · ' + d.observaciones : '');
     } else { // ajuste
-      equivSoja = Number(d.equivSoja) || 0;   // + o - libre, en grano
+      equivSoja = Number(d.equivSoja) || 0;   // + o - libre, en la unidad de la cuenta
       generaStock = false;
+      // "Dejar el saldo en X": el sistema calcula la diferencia contra el saldo actual.
+      if (d.saldoObjetivo != null && d.saldoObjetivo !== '') {
+        const obj = Number(d.saldoObjetivo);
+        if (!Number.isFinite(obj)) return res.status(400).json({ ok: false, error: 'Saldo inválido' });
+        const contactos = (await _canjeGrupos(prisma, req.companyId)).miembrosDe(contactoTipo, d.contactoId);
+        let actual = 0;
+        if (cuentaProd) actual = (await _canjeProdMovs(prisma, req.companyId, contactos)).filter(f => f.productoId === cuentaProd.id).reduce((a, f) => a + f.kg, 0);
+        else actual = (await prisma.canjeCtaMov.findMany({ where: { companyId: req.companyId, cuentaProductoId: null, OR: contactos }, select: { equivSoja: true } })).reduce((a, m) => a + Number(m.equivSoja || 0), 0);
+        equivSoja = _round2(obj - actual);
+        if (!equivSoja) return res.status(400).json({ ok: false, error: 'El saldo ya es ese: no hace falta ajustar nada' });
+        const kgAr = (n) => _round2(n).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+        obsFinal = `Saldo llevado a ${kgAr(obj)} kg (había ${kgAr(actual)} kg)` + (d.observaciones ? ' · ' + d.observaciones : '');
+      }
+      if (!equivSoja) return res.status(400).json({ ok: false, error: 'Poné los kilos del ajuste' });
     }
+    const kgMov = Math.round(equivSoja * 100) / 100;
     const creado = await prisma.$transaction(async (tx) => {
       const m = await tx.canjeCtaMov.create({ data: {
         companyId: req.companyId, fecha, contactoTipo, contactoId: d.contactoId, contactoNombre,
-        tipo, productoId: d.productoId || null, cantidad: cant, factor, equivSoja: Math.round(equivSoja * 100) / 100,
+        tipo, productoId: d.productoId || null, cantidad: cant, factor,
+        equivSoja: cuentaProd ? 0 : kgMov, cuentaProductoId: cuentaProd?.id || null, kgCuenta: cuentaProd ? kgMov : null,
         depositoId: d.depositoId || null, generaStock, observaciones: obsFinal, userId: req.user?.id || null,
       } });
       const ref = 'CANJECTA-' + m.id;
@@ -14769,7 +14892,7 @@ app.post('/api/canje-cta', requireCompany, requirePermission('stock:create'), as
       if (tipo === 'liquidacion_pesos' && importeLiq > 0) {
         await tx.ctaCte.create({ data: {
           companyId: req.companyId, contactoTipo, contactoId: d.contactoId, fecha,
-          detalle: `Liquidación canje: ${cant} kg × $${precioKg}/kg`, moneda: 'ARS', cotizacion: 1,
+          detalle: `Liquidación canje: ${cant} kg${cuentaProd ? ' de ' + cuentaProd.nombre : ''} × $${precioKg}/kg`, moneda: 'ARS', cotizacion: 1,
           haber: importeLiq, referencia: ref, observaciones: d.observaciones || null,
         } });
       }
@@ -14853,13 +14976,17 @@ app.get('/api/granos-cta/saldos', requireCompany, requirePermission('stock:read'
 app.get('/api/fabrica/cuentas-360', requireCompany, requirePermission('stock:read'), async (req, res, next) => {
   try {
     const companyId = req.companyId;
-    const [clientes, provs, ctas, canjeMovs, granoMovs] = await Promise.all([
+    const [clientes, provs, ctas, canjeMovs, granoMovs, canjeProd] = await Promise.all([
       prisma.cliente.findMany({ where: { companyId }, select: { id: true, razonSocial: true, cuit: true, vinculoId: true } }),
       prisma.proveedor.findMany({ where: { companyId }, select: { id: true, razonSocial: true, cuit: true, vinculoId: true, esGranos: true } }),
       prisma.ctaCte.findMany({ where: { companyId, moneda: 'ARS' }, select: { contactoTipo: true, contactoId: true, debe: true, haber: true } }),
       prisma.canjeCtaMov.findMany({ where: { companyId }, select: { contactoTipo: true, contactoId: true, equivSoja: true } }),
       prisma.granoCtaMov.findMany({ where: { companyId }, select: { proveedorId: true, kilosNeto: true } }),
+      _canjeProdMovs(prisma, companyId, null),
     ]);
+    // Canje llevado en producto (ej. expeller): va aparte, no se suma a los kilos de soja.
+    const prodDe = {};
+    for (const f of canjeProd) (prodDe[f.contactoTipo + ':' + f.contactoId] ||= []).push(f);
     const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
     // Saldo $ por contacto (cliente o proveedor).
     const saldoArs = {}; // key = tipo:id
@@ -14875,27 +15002,30 @@ app.get('/api/fabrica/cuentas-360', requireCompany, requirePermission('stock:rea
     const gkeyCli = c => c.vinculoId ? ('v:' + c.vinculoId) : ('cli:' + c.id);
     const gkeyProv = p => p.vinculoId ? ('v:' + p.vinculoId) : ('prov:' + p.id);
     function ensure(k, nombre, cuit) {
-      if (!grupos[k]) grupos[k] = { key: k, nombre: nombre || '—', cuit: cuit || null, clienteId: null, proveedorId: null, esGranos: false, saldoCobrar: 0, saldoPagar: 0, kgCanje: 0, kgGrano: 0 };
+      if (!grupos[k]) grupos[k] = { key: k, nombre: nombre || '—', cuit: cuit || null, clienteId: null, proveedorId: null, esGranos: false, saldoCobrar: 0, saldoPagar: 0, kgCanje: 0, kgGrano: 0, _prod: [] };
       const g = grupos[k]; if (!g.nombre || g.nombre === '—') g.nombre = nombre || g.nombre; if (!g.cuit && cuit) g.cuit = cuit; return g;
     }
     for (const c of clientes) {
       const g = ensure(gkeyCli(c), c.razonSocial, c.cuit); g.clienteId = c.id;
       g.saldoCobrar += (saldoArs['cliente:' + c.id] || 0);
       g.kgCanje += (kgCanje['cliente:' + c.id] || 0);
+      g._prod.push(...(prodDe['cliente:' + c.id] || []));
     }
     for (const p of provs) {
       const g = ensure(gkeyProv(p), p.razonSocial, p.cuit); g.proveedorId = p.id; if (p.esGranos) g.esGranos = true;
       g.saldoPagar += (saldoArs['proveedor:' + p.id] || 0);
       g.kgCanje += (kgCanje['proveedor:' + p.id] || 0);
+      g._prod.push(...(prodDe['proveedor:' + p.id] || []));
       g.kgGrano += (kgGrano[p.id] || 0);
     }
     // Solo grupos con actividad de fábrica: canje, grano o marcado como proveedor de granos.
     const data = Object.values(grupos)
-      .filter(g => Math.abs(g.kgCanje) > 0.001 || Math.abs(g.kgGrano) > 0.001 || g.esGranos)
+      .filter(g => Math.abs(g.kgCanje) > 0.001 || Math.abs(g.kgGrano) > 0.001 || g.esGranos || g._prod.length)
       .map(g => ({
         key: g.key, nombre: g.nombre, cuit: g.cuit, clienteId: g.clienteId, proveedorId: g.proveedorId, esGranos: g.esGranos,
         saldoCobrar: r2(g.saldoCobrar), saldoPagar: r2(g.saldoPagar), netoArs: r2(g.saldoCobrar - g.saldoPagar),
         kgCanje: r2(g.kgCanje), kgGrano: r2(g.kgGrano), kgTotal: r2(g.kgCanje + g.kgGrano),
+        canjeProd: _canjeProdCuentas(g._prod).map(c => ({ productoId: c.productoId, nombre: c.nombre, kg: c.saldo })),
         vinculado: g.key.startsWith('v:'),
       }))
       .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
@@ -14989,7 +15119,7 @@ app.get('/api/contacto-ficha', requireCompany, requirePermission('finanzas:read'
     if (clienteId) orCanje.push({ contactoTipo: 'cliente', contactoId: clienteId });
     if (proveedorId) orCanje.push({ contactoTipo: 'proveedor', contactoId: proveedorId });
     if (orCanje.length) {
-      const cj = await prisma.canjeCtaMov.findMany({ where: { companyId, OR: orCanje }, orderBy: [{ fecha: 'asc' }, { createdAt: 'asc' }] });
+      const cj = await prisma.canjeCtaMov.findMany({ where: { companyId, cuentaProductoId: null, OR: orCanje }, orderBy: [{ fecha: 'asc' }, { createdAt: 'asc' }] });
       for (const m of cj) {
         const et = m.tipo === 'ingreso_grano' ? 'Dejó grano (canje)' : (m.tipo === 'retiro_producto' ? 'Retiró producto (canje)' : 'Ajuste canje');
         movKgRaw.push({ fecha: m.fecha, createdAt: m.createdAt, detalle: `${et} · ${r2(m.cantidad)} kg`, kg: r2(m.equivSoja), origen: 'canje' });
@@ -15000,6 +15130,8 @@ app.get('/api/contacto-ficha', requireCompany, requirePermission('finanzas:read'
     const movKg = [];
     for (const m of movKgRaw) { cumKg = r2(cumKg + m.kg); saldoKg = cumKg; if (inRange(m.fecha)) movKg.push({ fecha: m.fecha, detalle: m.detalle, kg: m.kg, saldo: cumKg, origen: m.origen }); }
     const tieneKg = esGranos || movKgRaw.length > 0;
+    // Canje llevado en producto (ej. expeller): tickets + ajustes, una cuenta por producto.
+    const canjeProd = orCanje.length ? _canjeProdCuentas(await _canjeProdMovs(prisma, companyId, orCanje)) : [];
 
     // ---- Desglose por EMPRESA FACTURADA (intermediarios) ----
     // Si a este cliente se le facturó en nombre de terceros (Ali Junin, Oliga...),
@@ -15042,7 +15174,7 @@ app.get('/api/contacto-ficha', requireCompany, requirePermission('finanzas:read'
     res.json({ ok: true, data: {
       nombre, cuit, clienteId, proveedorId, esGranos, vinculado,
       saldoCobrar: r2(saldoCobrar), saldoPagar: r2(saldoPagar), saldoNetoArs: r2(saldoCobrar - saldoPagar),
-      movDinero, tieneKg, saldoKg: r2(saldoKg), movKg,
+      movDinero, tieneKg, saldoKg: r2(saldoKg), movKg, canjeProd,
       porReceptor, tieneIntermediarios,
     }});
   } catch (e) { next(e); }
@@ -19942,7 +20074,7 @@ const _AYUDA_KB = [
       'Los kilos nunca son exactos: cargá siempre los reales, el sistema ajusta el costo por kg a la producción real del día.',
       'En "Costo y precio" cargás el % de ganancia y te sugiere el precio de venta por kilo.',
       'CUENTAS DE FÁBRICA: en Fábrica → "Cuentas de Fábrica" está TODO junto en una sola lista (unificamos lo que antes eran "Proveedores de granos" y "Cuentas de Fábrica 360"). Por contacto ves: el neto en pesos (lo que te debe como cliente de subproducto menos lo que le debés como proveedor de grano), el saldo en kilos (canje + grano), y —para los proveedores de grano— su cuenta en kilos (entregado, liquidado, disponible y vencimientos) con las acciones de ➕ Entrega, 📥 De comprobantes, 💵 Liquidar y 📄 ver kg, más la 📒 Ficha completa. Arriba hay una alarma ⏰ con los kilos de grano vencidos para liquidar.',
-      'CANJE (grano): es UNA sola pantalla flexible (menú Fábrica → "Canje (grano)"). Llevás el canje con cada cliente como cuenta corriente en kilos; cargás el acuerdo pero no es estricto. Botones: 🌾 "Entró grano del cliente" (+kg a favor), 📦 "Se llevó producto" (−kg según la paridad que ponés en el momento), 💵 "Liquidar en pesos" (cuando en vez de llevarse producto te pide que le liquides kilos y se los pagues: ponés kilos y precio —viene de la pizarra de soja del día, editable—, baja el saldo en kg y genera la deuda a pagar que va a Cuentas a pagar) y ✏️ "Ajuste". El saldo en kg dice si "le falta llevar" (+) o "se pasó / debe" (−). La operación completa (entra y sale junto, acuerdo fijo) está como opción 🔁 dentro de la misma pantalla.'],
+      'CANJE (grano): es UNA sola pantalla flexible (menú Fábrica → "Canje (grano)"). Llevás el canje con cada cliente como cuenta corriente en kilos; cargás el acuerdo pero no es estricto. En cada movimiento elegís EN QUÉ se lleva la cuenta: en kg de soja o en kg de un producto (ej. expeller). La cuenta en expeller suma sola los tickets de canje (grano × % − lo retirado) y da el mismo saldo que la ficha del contacto; soja y expeller no se mezclan. Para poner un saldo de arranque o igualarlo a un Excel: ✏️ Ajuste manual → "Dejar el saldo en…", ponés los kilos y si le debemos o nos debe, y el sistema calcula la diferencia (no mueve stock). Botones: 🌾 "Entró grano del cliente" (+kg a favor), 📦 "Se llevó producto" (−kg según la paridad que ponés en el momento), 💵 "Liquidar en pesos" (cuando en vez de llevarse producto te pide que le liquides kilos y se los pagues: ponés kilos y precio —viene de la pizarra de soja del día, editable—, baja el saldo en kg y genera la deuda a pagar que va a Cuentas a pagar) y ✏️ "Ajuste manual". El saldo en kg dice si "le falta llevar" (+) o "se pasó / debe" (−). La operación completa (entra y sale junto, acuerdo fijo) está como opción 🔁 dentro de la misma pantalla.'],
     atajo:{ page:'molienda', label:'Abrir Molienda / Fábrica' } },
   { id:'ficha_comercial', terms:['ficha de cliente','ficha de proveedor','ficha cliente proveedor','ficha de contacto','todos los movimientos de un cliente','ver todo de un proveedor','compensar','compensacion','compensar cuentas','netear cuentas','cliente que tambien es proveedor','saldo del cliente','movimientos en pesos y en kilos','ficha comercial'],
     titulo:'Ficha de Cliente/Proveedor (todo junto + compensar)',

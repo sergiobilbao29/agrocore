@@ -3190,6 +3190,9 @@ pages.inicio = async function() {
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
+      titulo:'🔁 v2.499.90 — Canje: la cuenta ahora se puede llevar en kilos de EXPELLER (y dejar el saldo exacto)',
+      desc:'En <b>Fábrica → Canje (grano)</b>, cada movimiento tiene el dato <b>La cuenta se lleva en</b>: <b>kg de soja</b> (como siempre) o <b>kg de un producto</b>, por ejemplo <b>expeller</b>. Así cargás lo que se debe tal cual lo cuentan, <b>sin convertir a soja</b>.<br>• <b>✏️ Ajuste manual → Dejar el saldo en…</b>: ponés los kilos que te dan en el Excel, si <b>le debemos</b> o <b>nos debe</b>, y el sistema calcula solo la diferencia. No mueve stock.<br>• La cuenta en expeller <b>incluye los tickets de canje</b> (grano entregado × % − lo retirado), y el saldo es <b>el mismo</b> en Canje, en la <b>Ficha Cliente/Proveedor</b> y en <b>Cuentas de Fábrica</b>. Por eso ahora también aparecen en Canje los contactos que solo tienen tickets.<br>• Si una persona es <b>cliente y proveedor</b>, se muestra en un solo renglón.<br>• Lo que ya estaba cargado <b>en soja queda igual</b>; soja y expeller se muestran por separado y no se mezclan.' },
+    { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'30/12/2026',
       titulo:'🧾 v2.499.89 — Deudas: filtro por tipo de comprobante (solo facturas / solo tickets) + total en el PDF',
       desc:'En <b>Cuentas corrientes → 🏷️ Deudas (clasificación)</b> sumamos el filtro <b>Comprobante</b>: <b>Todos / Solo facturas / Solo tickets</b>. Combinado con <b>Tipo → A pagar (proveedores)</b> podés ver (y <b>descargar el PDF</b>) solo las <b>facturas pendientes de pagar</b>, <b>dejando afuera los tickets</b> de grano — ideal para pasarle la lista de proveedores a pagar al contador/encargado. El <b>PDF</b> ahora también trae el <b>total en pesos</b> al pie y aclara en el título el filtro aplicado.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'30/12/2026',
@@ -24436,7 +24439,7 @@ pages.fabricaCuentas = async function() {
       <td><b>${esc(g.nombre)}</b>${g.cuit?`<div class="text-[11px] text-slate-500 font-mono">${esc(g.cuit)}</div>`:''}
         <div class="text-[10px] text-slate-400">${g.vinculado?'🔗 vinculado':(g.clienteId&&g.proveedorId?'cliente+proveedor':(g.proveedorId?'proveedor':'cliente'))}${g.esGranos?' · 🌾 granos':''}</div></td>
       <td class="text-right font-semibold ${netoCol}">${fmt$(g.netoArs)}</td>
-      <td class="text-right ${kgCol}">${g.kgTotal>0?'+':''}${_kg(g.kgTotal)}${kgP!=null?`<div class="text-[10px] text-slate-400">${(g.kgTotal<0?'-':(g.kgTotal>0?'+':''))}${fmt$(Math.abs(kgP))}</div>`:''}</td>
+      <td class="text-right ${kgCol}">${g.kgTotal>0?'+':''}${_kg(g.kgTotal)}${kgP!=null?`<div class="text-[10px] text-slate-400">${(g.kgTotal<0?'-':(g.kgTotal>0?'+':''))}${fmt$(Math.abs(kgP))}</div>`:''}${(g.canjeProd||[]).map(c=>`<div class="text-[11px] ${_ccCol(c.kg)}">${_ccSigno(c.kg)} ${esc(c.nombre)}</div>`).join('')}</td>
       <td class="text-right text-xs">${esGr?_kg(sg.entregado):'<span class="text-slate-300">—</span>'}</td>
       <td class="text-right text-xs">${esGr?_kg(sg.liquidado):'<span class="text-slate-300">—</span>'}</td>
       <td class="text-right font-bold ${esGr?dispCol:''}">${esGr?_kg(disp):'<span class="text-slate-300">—</span>'}</td>
@@ -24489,6 +24492,7 @@ function fabCuentaVer(i){
         ${row('Canje en especie', (g.kgCanje>0?'+':'')+_kg(g.kgCanje)+vPesos(g.kgCanje,kgCanjeP))}
         ${row('Grano pendiente de liquidar', (g.kgGrano>0?'+':'')+_kg(g.kgGrano)+vPesos(g.kgGrano,kgGranoP))}
         ${row('<b>Saldo total en kg</b>', (g.kgTotal>0?'+':'')+_kg(g.kgTotal)+vPesos(g.kgTotal,kgTotP), g.kgTotal>=0?'text-emerald-700':'text-red-600')}
+        ${(g.canjeProd||[]).map(c=>row('Canje en '+esc(c.nombre)+' (aparte, no suma a la soja)', _ccSigno(c.kg), _ccCol(c.kg))).join('')}
       </div>
       <div class="text-[11px] text-slate-500">+ = a favor del contacto (le debés / le falta llevar) · − = a tu favor (te debe / debe).</div>
       ${(!g.vinculado && g.clienteId && g.proveedorId)?'':(!g.vinculado?`<div class="text-[11px] text-amber-600 mt-2">⚠️ Este contacto no está vinculado como cliente↔proveedor; el neto puede estar incompleto. Vinculalo para unificarlo.</div>`:'')}`,
@@ -24544,7 +24548,8 @@ async function fichaContacto(clienteId, proveedorId){
         <div class="text-xs font-semibold text-slate-500 mb-1">⚖️ Movimientos en kilos (grano + canje)</div>
         <div class="overflow-x-auto" style="max-height:260px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Detalle</th><th class="text-right">Kg</th><th class="text-right">Saldo kg</th></tr></thead><tbody>${kgRows}</tbody></table></div>
         <div class="text-[11px] text-slate-400 mt-1">Solo para proveedores de grano / con canje. <b>+</b> = dejó grano (le debés kg), <b>−</b> = retiró producto.</div>
-      </div>`:''}`,
+      </div>`:''}
+      ${(d.canjeProd||[]).map(c=>`<div class="kpi mb-3 text-xs">🔁 Canje en <b>${esc(c.nombre)}</b>: <b class="${_ccCol(c.saldo)}">${_ccSigno(c.saldo)}</b> ${_ccEstado(c.saldo)} <button class="btn btn-ghost btn-xs" onclick="molCtaCanjeVer(${d.clienteId?"'cliente'":"'proveedor'"},${_ccJs(d.clienteId||d.proveedorId)},${_ccJs(d.nombre)})">Ver detalle</button></div>`).join('')}`,
     footer:`
       <button class="btn btn-ghost text-xs" onclick="closeModal();go('facturacion')">🧾 Venta</button>
       <button class="btn btn-ghost text-xs" onclick="closeModal();go('compras')">🛒 Compra</button>
@@ -24627,44 +24632,44 @@ async function fichaComercialVer(){
   const b = g.clienteId, p = g.proveedorId, nom = JSON.stringify(g.nombre);
   const _TKM={ingreso:'📥 Ingreso',egreso:'📤 Egreso',canje:'🔁 Canje'};
   const _TKC={a_cuenta_kg:'A cuenta (kg)',contado:'Contado','15':'15 días','30':'30 días'};
-  // Cuenta de canje EN EXPELLER (producto): se arma con los tickets de canje del contacto.
-  // Entregó grano (soja) → le corresponde expeller según la paridad; retiró expeller; el
-  // saldo es el expeller que le queda por retirar (negativo = retiró de más, debe grano).
-  const _cj = _tks.filter(t=>t.modo==='canje');
-  let canjeBox = '';
-  if(_cj.length){
-    const entregadoGrano = _cj.reduce((a,t)=>a+(Number(t.kgNetoFinal)||0),0);
-    const correspExp = _cj.reduce((a,t)=>a+((Number(t.kgNetoFinal)||0)*(Number(t.canjePorc)||0)/100),0);
-    const retiradoExp = _cj.reduce((a,t)=>a+(Number(t.canjeKg)||0),0);
-    const saldoExp = Math.round((correspExp - retiradoExp)*100)/100;
-    const prodNom = (_cj.find(t=>t.canjeProductoNombre)||{}).canjeProductoNombre || 'producto';
-    canjeBox = `<div class="kpi mb-3" style="border-left:4px solid #6d28d9">
-      <div class="text-xs font-semibold text-slate-500 mb-2">🔁 Cuenta de canje — en ${esc(prodNom)}</div>
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-        <div><div class="text-[11px] text-slate-500">Grano entregado</div><div class="font-semibold text-slate-800">${_kg(entregadoGrano)}</div></div>
-        <div><div class="text-[11px] text-slate-500">Le corresponde</div><div class="font-semibold text-violet-700">${_kg(correspExp)}</div></div>
-        <div><div class="text-[11px] text-slate-500">Retiró</div><div class="font-semibold text-blue-700">${_kg(retiradoExp)}</div></div>
-        <div><div class="text-[11px] text-slate-500">${saldoExp>=0?'Por retirar':'Retiró de más'}</div><div class="font-bold ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(Math.abs(saldoExp))}</div></div>
+  // Cuenta de canje EN PRODUCTO (ej. expeller): tickets de canje + movimientos y ajustes de la
+  // pantalla Canje. La arma el servidor, así el saldo es el mismo en las dos pantallas.
+  const canjeBox = (d.canjeProd||[]).map(c=>{
+    const sum = k => c.movs.reduce((a,m)=>a+(Number(m[k])||0),0);
+    const suma = (t,signo) => c.movs.filter(m=>m.origen!=='ticket'&&m.tipo===t).reduce((a,m)=>a+signo*Number(m.kg||0),0);
+    const grano = sum('grano') + c.movs.filter(m=>m.tipo==='ingreso_grano').reduce((a,m)=>a+Number(m.cantidad||0),0);
+    const corr = sum('corresponde') + suma('ingreso_grano',1), ret = sum('retiro') + suma('retiro_producto',-1);
+    const ajuste = Math.round((c.saldo-(corr-ret))*100)/100;
+    const nomP = esc(c.nombre), args = `${p?"'proveedor'":"'cliente'"},${_ccJs(p||b)},${_ccJs(g.nombre)},${_ccJs(c.productoId)}`;
+    const T = {ingreso_grano:'🌾 Entró grano',retiro_producto:'📦 Se llevó producto',liquidacion_pesos:'💵 Liquidación en pesos',ajuste:'✏️ Ajuste'};
+    return `<div class="kpi mb-3" style="border-left:4px solid #6d28d9">
+      <div class="flex items-center gap-2 mb-2"><div class="text-xs font-semibold text-slate-500">🔁 Cuenta de canje — en ${nomP}</div>
+        ${can('stock:create')?`<button class="btn btn-ghost text-xs ml-auto" onclick="molCtaCanjeFormDesde('ajuste',${args})">✏️ Ajustar saldo</button>`:''}</div>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
+        <div><div class="text-[11px] text-slate-500">Grano entregado</div><div class="font-semibold text-slate-800">${_kg(grano)}</div></div>
+        <div><div class="text-[11px] text-slate-500">Le corresponde</div><div class="font-semibold text-violet-700">${_kg(corr)}</div></div>
+        <div><div class="text-[11px] text-slate-500">Retiró</div><div class="font-semibold text-blue-700">${_kg(ret)}</div></div>
+        <div><div class="text-[11px] text-slate-500">Ajustes y liquidaciones</div><div class="font-semibold text-slate-800">${ajuste>0?'+':''}${_kg(ajuste)}</div></div>
+        <div><div class="text-[11px] text-slate-500">${c.saldo>=0?'Por retirar':'Retiró de más'}</div><div class="font-bold ${c.saldo>=0?'text-emerald-700':'text-red-600'}">${_kg(Math.abs(c.saldo))}</div></div>
       </div>
-      <div class="text-[11px] text-slate-400 mt-2">${saldoExp>=0?`Le quedan <b>${_kg(saldoExp)}</b> de ${esc(prodNom)} por retirar.`:`Retiró <b>${_kg(Math.abs(saldoExp))}</b> de ${esc(prodNom)} de más (debe compensar con grano).`}</div>
+      <div class="text-[11px] text-slate-400 mt-2">${c.saldo>=0?`Le quedan <b>${_kg(c.saldo)}</b> de ${nomP} por retirar.`:`Retiró <b>${_kg(Math.abs(c.saldo))}</b> de ${nomP} de más (nos debe).`}</div>
       <details class="mt-2" open>
-        <summary class="text-[11px] text-violet-700 cursor-pointer">Ver detalle por ticket (entrega, retiro y saldo a favor)</summary>
+        <summary class="text-[11px] text-violet-700 cursor-pointer">Ver detalle (tickets, ajustes y saldo a favor)</summary>
         <div class="overflow-x-auto mt-1"><table class="table w-full text-[11px]"><thead><tr>
           <th>Fecha</th><th>N° entrega</th><th>N° retiro</th><th class="text-right">Grano entregado</th><th class="text-right">%</th><th class="text-right">Le corresponde</th><th class="text-right">Retiró</th><th class="text-right">Saldo a favor</th><th></th></tr></thead>
-          <tbody>${(()=>{ let acc=0; return _cj.slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(t=>{
-            const entr=Number(t.kgNetoFinal)||0; const pc=Number(t.canjePorc)||0; const corr=entr*pc/100; const ret=Number(t.canjeKg)||0; acc=Math.round((acc+corr-ret)*100)/100;
-            return `<tr><td class="whitespace-nowrap">${_tkFecha(t.fecha)}</td><td>${esc(t.nroTicket||'—')}</td><td>${esc(t.nroTicketRetiro||'—')}</td>
-              <td class="text-right">${entr?_kg(entr):'—'}</td><td class="text-right">${pc?pc+'%':'—'}</td>
-              <td class="text-right text-violet-700">${corr?_kg(corr):'—'}</td><td class="text-right text-blue-700">${ret?_kg(ret):'—'}</td>
-              <td class="text-right font-medium ${acc>=0?'text-emerald-700':'text-red-600'}">${_kg(acc)}</td>
-              <td class="text-center">${can('stock:create')?`<button class="text-slate-500 hover:text-violet-700" title="Editar este ticket" onclick='ticketEditarFicha(${JSON.stringify(t.id)})'>✏️</button>`:''}</td></tr>`;
-          }).join(''); })()}</tbody>
-          <tfoot><tr class="font-semibold border-t"><td colspan="3">Totales</td><td class="text-right">${_kg(entregadoGrano)}</td><td></td><td class="text-right text-violet-700">${_kg(correspExp)}</td><td class="text-right text-blue-700">${_kg(retiradoExp)}</td><td class="text-right ${saldoExp>=0?'text-emerald-700':'text-red-600'}">${_kg(saldoExp)}</td><td></td></tr></tfoot>
+          <tbody>${c.movs.map(m=>{
+            const sal=`<td class="text-right font-medium ${m.saldoAcum>=0?'text-emerald-700':'text-red-600'}">${_kg(m.saldoAcum)}</td>`;
+            if (m.origen!=='ticket') return `<tr><td class="whitespace-nowrap">${_tkFecha(m.fecha)}</td><td colspan="6">${T[m.tipo]||'Movimiento'}: <b class="${m.kg>=0?'text-emerald-700':'text-red-600'}">${m.kg>0?'+':''}${_kg(m.kg)}</b>${m.observaciones?` <span class="text-slate-400">${esc(m.observaciones)}</span>`:''}</td>${sal}<td></td></tr>`;
+            return `<tr><td class="whitespace-nowrap">${_tkFecha(m.fecha)}</td><td>${esc(m.nroTicket||'—')}</td><td>${esc(m.nroTicketRetiro||'—')}</td>
+              <td class="text-right">${m.grano?_kg(m.grano):'—'}</td><td class="text-right">${m.porc?m.porc+'%':'—'}</td>
+              <td class="text-right text-violet-700">${m.corresponde?_kg(m.corresponde):'—'}</td><td class="text-right text-blue-700">${m.retiro?_kg(m.retiro):'—'}</td>${sal}
+              <td class="text-center">${can('stock:create')?`<button class="text-slate-500 hover:text-violet-700" title="Editar este ticket" onclick='ticketEditarFicha(${JSON.stringify(m.id)})'>✏️</button>`:''}</td></tr>`;
+          }).join('')}</tbody>
         </table></div>
-        <div class="text-[10px] text-slate-400 mt-1">"Le corresponde" = grano entregado × % de canje. "Retiró" = kg de ${esc(prodNom)} que se llevó. "Saldo a favor" = lo que le va quedando por retirar (en rojo = retiró de más). Si un número no cierra, suele ser un ticket con un <b>% distinto</b>: tocá ✏️ y corregilo.</div>
+        <div class="text-[10px] text-slate-400 mt-1">"Le corresponde" = grano entregado × % de canje. "Retiró" = kg de ${nomP} que se llevó. "Saldo a favor" = lo que le va quedando por retirar (en rojo = retiró de más). Es el mismo saldo que en Canje (grano). Si un número no cierra, suele ser un ticket con un <b>% distinto</b>: tocá ✏️ y corregilo.</div>
       </details>
     </div>`;
-  }
+  }).join('');
   const ticketsBox = _tks.length ? `<div class="kpi mb-3">
       <div class="text-xs font-semibold text-slate-500 mb-1">🎫 Tickets de este contacto (${_tks.length})</div>
       <div class="overflow-x-auto" style="max-height:280px;overflow-y:auto"><table class="table w-full text-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>N° (entrega/retiro)</th><th>Producto</th><th class="text-right">Kilos</th><th>Condición</th><th></th></tr></thead><tbody>${_tks.map(t=>{
@@ -24690,7 +24695,7 @@ async function fichaComercialVer(){
       ${b?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("cliente",${JSON.stringify(b)})'>💰 Registrar cobro</button>`:''}
       ${p?`<button class="btn btn-secondary text-xs" onclick='ccCobroPagoForm("proveedor",${JSON.stringify(p)})'>💸 Registrar pago</button>`:''}
       ${(p&&d.esGranos)?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("ingreso_grano","proveedor",${JSON.stringify(p)},${nom})'>🌾 Entrega de grano</button>`:''}
-      ${d.tieneKg?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("retiro_producto",${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)},${nom})'>📦 Retiro de producto</button>`:''}
+      ${(d.tieneKg||(d.canjeProd||[]).length)?`<button class="btn btn-secondary text-xs" onclick='molCtaCanjeFormDesde("retiro_producto",${p?'"proveedor"':'"cliente"'},${JSON.stringify(p||b)},${nom})'>📦 Retiro de producto</button>`:''}
       ${(b&&p)?`<button class="btn btn-primary text-xs" onclick='compensarForm(${JSON.stringify(b)},${JSON.stringify(p)})'>🔀 Compensar</button>`:(d.cuit?`<button class="btn btn-ghost text-xs" onclick="contactoVincularForm()">🔗 Vincular cliente↔proveedor</button>`:'')}
     </div>
     ${(()=>{
@@ -24709,7 +24714,7 @@ async function fichaComercialVer(){
           <div><div class="text-[11px] text-slate-500">En kilos → estimado $</div>${d.tieneKg?(saldoKgArs!=null?`<div class="font-semibold ${favCol(saldoKgArs)}">${fmt$(saldoKgArs)}</div><div class="text-[10px] text-slate-400">${d.saldoKg>=0?'+':''}${_kg(d.saldoKg)}</div>`:`<div class="font-semibold text-slate-400">—</div><div class="text-[10px] text-slate-400">${d.saldoKg>=0?'+':''}${_kg(d.saldoKg)} · sin cotización</div>`):`<div class="font-semibold text-slate-400">—</div><div class="text-[10px] text-slate-400">sin saldo en kg</div>`}</div>
           <div class="sm:border-l sm:border-slate-200"><div class="text-[11px] text-slate-500">Estimado total</div><div class="font-bold text-lg ${favCol(estTotal)}">${fmt$(estTotal)}</div><div class="text-[10px] text-slate-400">${favTxt(estTotal)}</div></div>
         </div>
-        <div class="text-[10px] text-slate-400 mt-2">El valor en pesos del saldo en kilos es <b>estimado</b>: se valoriza a la cotización viva de la soja (${_sojaTn>0?fmt$(_sojaTn)+'/t':'no disponible'}). El neto en pesos es el saldo real de cuenta corriente.</div>
+        <div class="text-[10px] text-slate-400 mt-2">El valor en pesos del saldo en kilos es <b>estimado</b>: se valoriza a la cotización viva de la soja (${_sojaTn>0?fmt$(_sojaTn)+'/t':'no disponible'}). El neto en pesos es el saldo real de cuenta corriente.${(d.canjeProd||[]).some(c=>Math.abs(c.saldo)>0.001)?` <b>No incluye</b> el canje en producto: ${d.canjeProd.map(c=>`${c.saldo>0?'+':''}${_kg(c.saldo)} de ${esc(c.nombre)}`).join(' · ')}.`:''}</div>
       </div>`;
     })()}
     ${(d.tieneIntermediarios && (d.porReceptor||[]).length) ? `<div class="kpi mb-3" style="border-left:4px solid #b45309">
@@ -37734,34 +37739,54 @@ async function molCanjeEntregarSave(id){
 
 /* ============ CUENTA DE CANJE EN GRANO (saldo por cliente) ============ */
 const _ccKg = n => (Math.round(Number(n||0)*100)/100).toLocaleString('es-AR',{minimumFractionDigits:0,maximumFractionDigits:2});
+// La cuenta de canje se lleva en kg de soja (cuenta = '') o en kg de un producto, ej. expeller (cuenta = id del producto).
+const _ccCol = n => n > 0.001 ? 'text-emerald-700' : (n < -0.001 ? 'text-red-600' : 'text-slate-400');
+const _ccEstado = n => n > 0.001 ? 'le falta llevar (le debemos)' : (n < -0.001 ? 'se pasó (nos debe)' : 'al día');
+const _ccSigno = n => `${n>0?'+':''}${_ccKg(n)} kg`;
+// JSON seguro para poner dentro de un onclick="..." (nombres con comillas o apóstrofes incluidos).
+const _ccJs = v => esc(JSON.stringify(v==null?'':v));
+function _ccCuentaNombre(cuenta) {
+  if (!cuenta) return 'soja';
+  return (state.cache.productos||[]).find(p=>p.id===cuenta)?.nombre || (state._ccNombres||{})[cuenta] || 'producto';
+}
+async function _ccCargarSaldos() {
+  const r = await api('/api/canje-cta/saldos');
+  state._ccSug = r.sugerido || {};
+  state._ccNombres = state._ccNombres || {};
+  (r.data||[]).forEach(x=>(x.saldosProd||[]).forEach(p=>{ if (p.productoId) state._ccNombres[p.productoId]=p.nombre; }));
+  return r.data || [];
+}
 async function molTabCtaCanje() {
   const b = $('#mol-body'); if (!b) return;
   b.innerHTML = `<div class="text-slate-400 py-6 text-center">Cargando saldos…</div>`;
   let saldos = [];
-  try { saldos = (await api('/api/canje-cta/saldos')).data || []; } catch (e) { b.innerHTML = `<div class="kpi text-red-600">${esc(e.message)}</div>`; return; }
-  // Precio de soja del día (pesos por tonelada) para valorizar el saldo en kg.
+  try { saldos = await _ccCargarSaldos(); } catch (e) { b.innerHTML = `<div class="kpi text-red-600">${esc(e.message)}</div>`; return; }
+  // Precio de soja del día (pesos por tonelada) para valorizar el saldo en kg de soja.
   let precioSojaTn = 0;
   try { await cargarCotizVivas(); precioSojaTn = Number((state.cache.cotizVivas||{}).SOJA||0); } catch {}
   const _ccPesos = kg => precioSojaTn>0 ? (Number(kg||0)/1000)*precioSojaTn : null;
+  const hayProd = saldos.some(s=>(s.saldosProd||[]).length), haySoja = saldos.some(s=>s.tieneSoja) || !hayProd;
+  const vacio = '<span class="text-slate-300">—</span>';
+  const celda = (n, extra) => `<div class="font-bold ${_ccCol(n)}">${_ccSigno(n)}${extra||''}</div><div class="text-[10px] ${_ccCol(n)}">${_ccEstado(n)}</div>`;
   const filas = saldos.map(s => {
-    const n = s.saldoSoja;
-    const estado = n > 0.001 ? `<span class="text-emerald-700">le falta llevar</span>` : (n < -0.001 ? `<span class="text-red-600">se pasó / debe</span>` : '<span class="text-slate-400">al día</span>');
-    const col = n > 0.001 ? 'text-emerald-700' : (n < -0.001 ? 'text-red-600' : 'text-slate-400');
-    const pesos = _ccPesos(n);
-    const pesosTxt = pesos==null ? '<span class="text-slate-300">—</span>' : `<span class="${col}">${n>0?'+':''}${fmt$(Math.abs(pesos)*(n<0?-1:1))}</span>`;
+    const n = s.saldoSoja, pesos = _ccPesos(n);
     return `<tr class="table-row">
       <td><b>${esc(s.contactoNombre||'—')}</b> <span class="text-[10px] text-slate-400">${esc(s.contactoTipo)}</span></td>
-      <td class="text-right font-bold ${col}">${n>0?'+':''}${_ccKg(n)} kg</td>
-      <td class="text-right">${pesosTxt}</td>
-      <td class="text-xs">${estado}</td>
-      <td class="text-right"><button class="btn btn-ghost btn-xs" onclick='molCtaCanjeVer(${JSON.stringify(s.contactoTipo)},${JSON.stringify(s.contactoId)},${JSON.stringify(s.contactoNombre||"")})'>Ver detalle</button></td>
+      ${hayProd?`<td class="text-right">${(s.saldosProd||[]).map(p=>celda(p.kg, ` <span class="font-normal text-slate-500">${esc(p.nombre)}</span>`)).join('') || vacio}</td>`:''}
+      ${haySoja?`<td class="text-right">${s.tieneSoja?celda(n):vacio}</td>
+      <td class="text-right">${(pesos==null||!s.tieneSoja)?vacio:`<span class="${_ccCol(n)}">${n>0?'+':''}${fmt$(pesos)}</span>`}</td>`:''}
+      <td class="text-right"><button class="btn btn-ghost btn-xs" onclick="molCtaCanjeVer(${_ccJs(s.contactoTipo)},${_ccJs(s.contactoId)},${_ccJs(s.contactoNombre)})">Ver detalle</button></td>
     </tr>`;
   }).join('');
+  // Totales: uno por cada unidad, nunca sumados entre sí.
+  const totP = {};
+  saldos.forEach(s=>(s.saldosProd||[]).forEach(p=>{ (totP[p.productoId||''] ||= { nombre:p.nombre, kg:0 }).kg += Number(p.kg||0); }));
+  const totalesProd = Object.values(totP).map(t=>`${esc(t.nombre)}: <b class="${_ccCol(t.kg)}">${_ccSigno(t.kg)}</b>`).join(' · ');
   const totalKg = saldos.reduce((a,s)=>a+Number(s.saldoSoja||0),0);
   const totalPesos = _ccPesos(totalKg);
   b.innerHTML = `
     <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 text-[12px] text-sky-900 mb-3">
-      <b>Cómo funciona:</b> es la <b>cuenta corriente</b> del cliente. Cargás cada movimiento a medida que pasa: 1) <b>Entró grano</b>: el cliente deja soja → le queda saldo <b>a favor</b>. 2) <b>Se llevó producto</b>: cada retiro descuenta su equivalente en grano (según la paridad que pongas). El saldo (en kg de soja) te dice si <b>le falta llevar</b> (+) o <b>se pasó / debe</b> (−).
+      <b>Cómo funciona:</b> es la <b>cuenta corriente</b> del canje con cada cliente. La podés llevar en <b>kg de soja</b> o en <b>kg de un producto</b> (ej. <b>expeller</b>): lo elegís al cargar cada movimiento. 1) <b>Entró grano</b>: le queda saldo <b>a favor</b>. 2) <b>Se llevó producto</b>: lo descuenta. El saldo te dice si <b>le falta llevar</b> (+) o <b>se pasó / nos debe</b> (−). Para arrancar con el saldo que tenés en un Excel usá <b>✏️ Ajuste manual</b>. La cuenta en producto ya incluye los <b>tickets de canje</b>.
     </div>
     <div class="mb-3 flex gap-2 flex-wrap items-center">
       ${can('stock:create')?`<button class="btn btn-primary" onclick="molCtaCanjeForm('ingreso_grano')">🌾 Entró grano del cliente</button>
@@ -37771,9 +37796,10 @@ async function molTabCtaCanje() {
       <span class="mx-1 text-slate-300">|</span>
       <button class="btn btn-ghost text-sm" onclick="molTabCanje()" title="Operación completa: entregás producto y recibís grano en un solo paso (acuerdo fijo)">🔁 Operación completa</button>
     </div>
-    ${precioSojaTn>0 ? `<div class="text-[11px] text-slate-500 mb-2">💲 Saldos valorizados a la <b>soja de hoy</b>: ${fmt$(precioSojaTn)}/tn${totalPesos!=null?` · Total del grupo: <b class="${totalKg>0?'text-emerald-700':(totalKg<0?'text-red-600':'')}">${totalKg>0?'+':''}${_ccKg(totalKg)} kg ≈ ${totalPesos>0?'+':''}${fmt$(Math.abs(totalPesos)*(totalKg<0?-1:1))}</b>`:''}</div>` : `<div class="text-[11px] text-amber-600 mb-2">Sin cotización de soja de hoy: los saldos se muestran solo en kg. (El valor en pesos aparece cuando hay pizarra del día.)</div>`}
+    ${totalesProd?`<div class="text-[11px] text-slate-500 mb-2">📦 Total del grupo en producto · ${totalesProd}</div>`:''}
+    ${!haySoja?'':(precioSojaTn>0 ? `<div class="text-[11px] text-slate-500 mb-2">💲 Saldos en soja valorizados a la <b>soja de hoy</b>: ${fmt$(precioSojaTn)}/tn${totalPesos!=null?` · Total del grupo: <b class="${_ccCol(totalKg)}">${_ccSigno(totalKg)} ≈ ${totalPesos>0?'+':''}${fmt$(totalPesos)}</b>`:''}</div>` : `<div class="text-[11px] text-amber-600 mb-2">Sin cotización de soja de hoy: los saldos se muestran solo en kg. (El valor en pesos aparece cuando hay pizarra del día.)</div>`)}
     <div class="kpi overflow-x-auto"><table class="table w-full text-sm">
-      <thead><tr><th>Cliente / Proveedor</th><th class="text-right">Saldo (kg soja)</th><th class="text-right">Valor (ARS)</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>Cliente / Proveedor</th>${hayProd?'<th class="text-right">Saldo en producto</th>':''}${haySoja?'<th class="text-right">Saldo (kg soja)</th><th class="text-right">Valor (ARS)</th>':''}<th></th></tr></thead>
       <tbody>${filas || `<tr><td colspan="5" class="text-center text-slate-400 py-6">Todavía no hay movimientos de canje. Empezá con "Entró grano del cliente".</td></tr>`}</tbody>
     </table></div>`;
 }
@@ -37782,58 +37808,125 @@ function _ccContactoOpts(sel) {
   const prov = (state.cache.proveedores||[]).filter(c=>c.activo!==false).map(c=>`<option value="proveedor:${esc(c.id)}" ${sel===('proveedor:'+c.id)?'selected':''}>${esc(c.razonSocial||'')} (proveedor)</option>`);
   return '<option value="">— Elegir —</option>' + cli.join('') + prov.join('');
 }
-function molCtaCanjeForm(tipo, presetContacto) {
+// Opciones de "La cuenta se lleva en": soja, los productos de la fábrica y el resto (sin las materias primas).
+function _ccCuentaOpts(sel) {
+  const ps = (state.cache.productos||[]).filter(p=>(p.activo!==false||p.id===sel)).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  const esPF = p => p.seObtieneEnProduccion===true || p.rolFabrica==='producto_final' || !!(state._ccNombres||{})[p.id];
+  const esMP = p => p.seConsumeEnProduccion===true || p.rolFabrica==='materia_prima';
+  const o = p => `<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>kg de ${esc(p.nombre)}</option>`;
+  const pf = ps.filter(p=>esPF(p)||p.id===sel), otros = ps.filter(p=>!esPF(p)&&!esMP(p)&&p.id!==sel);
+  return `<option value="" ${!sel?'selected':''}>kg de soja (grano)</option>`
+    + (pf.length?`<optgroup label="Productos de la fábrica">${pf.map(o).join('')}</optgroup>`:'')
+    + (otros.length?`<optgroup label="Otros productos">${otros.map(o).join('')}</optgroup>`:'');
+}
+// cuenta: undefined = la última que se usó; '' = soja; id = ese producto.
+function molCtaCanjeForm(tipo, presetContacto, cuenta) {
+  state._ccVolver = null; // si antes se canceló una carga desde un detalle, no volver a ese contacto
+  const sug = state._ccSug || {};
+  const cta = cuenta!==undefined ? (cuenta||'') : (sug.cuentaProductoId||'');
   const deps = (state.cache.depositos||[]).filter(d=>d.activo!==false);
   const optD = `<option value="">— Sin depósito —</option>`+deps.map(d=>`<option value="${esc(d.id)}">${esc(d.nombre)}</option>`).join('');
   const prods = (state.cache.productos||[]).filter(p=>p.activo!==false).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
   const optP = `<option value="">— Elegir producto —</option>`+prods.map(p=>`<option value="${esc(p.id)}">${esc(p.nombre)} (${esc(p.unidad||'kg')})</option>`).join('');
-  const titulo = tipo==='ingreso_grano'?'🌾 Entró grano del cliente':(tipo==='retiro_producto'?'📦 Se llevó producto':(tipo==='liquidacion_pesos'?'💵 Liquidar en pesos (pagar kilos)':'✏️ Ajuste de saldo (en grano)'));
+  const titulo = tipo==='ingreso_grano'?'🌾 Entró grano del cliente':(tipo==='retiro_producto'?'📦 Se llevó producto':(tipo==='liquidacion_pesos'?'💵 Liquidar en pesos (pagar kilos)':'✏️ Ajuste manual del saldo'));
   const esRetiro = tipo==='retiro_producto', esAjuste = tipo==='ajuste', esIngreso = tipo==='ingreso_grano', esLiq = tipo==='liquidacion_pesos';
   const precioSojaTn = Number((state.cache.cotizVivas||{}).SOJA||0);
   const _pizKg = precioSojaTn>0 ? Math.round(precioSojaTn/1000*10000)/10000 : '';
   openModal({
     title: titulo, size:'max-w-xl',
     body:`<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <div class="md:col-span-2"><label class="label">Cliente / Proveedor *</label><select id="cc-cont" class="input">${_ccContactoOpts(presetContacto)}</select></div>
+      <div class="md:col-span-2"><label class="label">Cliente / Proveedor *</label><select id="cc-cont" class="input" onchange="molCtaCanjeSaldoActual()">${_ccContactoOpts(presetContacto)}</select></div>
+      <div><label class="label">La cuenta se lleva en *</label><select id="cc-cuenta" class="input" onchange="molCtaCanjeUnidad()">${_ccCuentaOpts(cta)}</select></div>
       <div><label class="label">Fecha *</label><input id="cc-fecha" type="date" class="input" value="${new Date().toISOString().slice(0,10)}"/></div>
-      ${(esIngreso||esRetiro)?`<div><label class="label">${esIngreso?'Grano que deja':'Producto que se lleva'} *</label><select id="cc-prod" class="input">${optP}</select></div>
+      ${(esIngreso||esRetiro)?`<div><label class="label">${esIngreso?'Grano que deja':'Producto que se lleva'} *</label><select id="cc-prod" class="input" onchange="molCtaCanjeUnidad()">${optP}</select></div>
       <div><label class="label">Cantidad (kg) *</label><input id="cc-cant" type="number" step="0.01" class="input" oninput="molCtaCanjeCalc()"/></div>`:''}
-      ${esRetiro?`<div><label class="label">Equivale a (kg soja por 1 kg producto) *</label><input id="cc-factor" type="number" step="0.0001" class="input" value="1" oninput="molCtaCanjeCalc()"/><div class="text-[10px] text-slate-400 mt-1">Ej.: si 1 kg de expeller equivale a 1,2 kg de soja, poné 1,2.</div></div>
-      <div class="md:col-span-2 text-sm bg-slate-50 rounded p-2" id="cc-prev">—</div>`:''}
-      ${esLiq?`<div><label class="label">Kilos a liquidar *</label><input id="cc-cant" type="number" step="0.01" class="input" oninput="molCtaCanjeCalc()"/></div>
-      <div><label class="label">Precio ($/kg) *</label><input id="cc-precio" type="number" step="0.0001" class="input" value="${_pizKg}" oninput="molCtaCanjeCalc()"/><div class="text-[10px] text-slate-400 mt-1">${precioSojaTn>0?`Pizarra soja hoy: $${_pizKg}/kg ($${fmtN(precioSojaTn)}/tn). Editable.`:'Poné el precio por kg (podés usar la pizarra de soja).'}</div></div>
-      <div class="md:col-span-2 text-sm bg-amber-50 rounded p-2" id="cc-prev">—</div>`:''}
-      ${esAjuste?`<div><label class="label">Ajuste en kg de soja (+ a favor / − en contra) *</label><input id="cc-equiv" type="number" step="0.01" class="input" placeholder="ej. -500"/></div>`:''}
+      ${esIngreso?`<div id="cc-porc-box"><label class="label">% de canje (<span class="cc-uni"></span> por cada 100 kg de grano) *</label><input id="cc-porc" type="number" step="0.01" class="input" value="${sug.porc||''}" placeholder="ej. 80" oninput="molCtaCanjeCalc()"/></div>`:''}
+      ${esRetiro?`<div id="cc-factor-box"><label class="label">Equivale a (kg de <span class="cc-uni"></span> por 1 kg de producto) *</label><input id="cc-factor" type="number" step="0.0001" class="input" value="1" oninput="molCtaCanjeCalc()"/><div class="text-[10px] text-slate-400 mt-1">Ej.: si 1 kg de lo que se lleva equivale a 1,2 kg, poné 1,2.</div></div>`:''}
+      ${esLiq?`<div><label class="label">Kilos de <span class="cc-uni"></span> a liquidar *</label><input id="cc-cant" type="number" step="0.01" class="input" oninput="molCtaCanjeCalc()"/></div>
+      <div><label class="label">Precio ($/kg de <span class="cc-uni"></span>) *</label><input id="cc-precio" type="number" step="0.0001" class="input" data-piz="${_pizKg}" value="" oninput="molCtaCanjeCalc()"/><div class="text-[10px] text-slate-400 mt-1" id="cc-precio-ayuda"></div></div>`:''}
+      ${esAjuste?`<div class="md:col-span-2"><label class="label">¿Qué querés hacer? *</label><select id="cc-modo" class="input" onchange="molCtaCanjeCalc()">
+          <option value="saldo">Dejar el saldo en… (el que tenés en el Excel)</option>
+          <option value="mov">Sumar o restar kilos al saldo actual</option></select></div>
+      <div><label class="label">Kilos de <span class="cc-uni"></span> *</label><input id="cc-equiv" type="number" step="0.01" min="0" class="input" placeholder="ej. 1250" oninput="molCtaCanjeCalc()"/></div>
+      <div><label class="label">¿A favor de quién? *</label><select id="cc-dir" class="input" onchange="molCtaCanjeCalc()"><option value="">— Elegir —</option><option value="1">Le debemos al cliente (+)</option><option value="-1">El cliente nos debe (−)</option></select></div>`:''}
+      <div class="md:col-span-2 text-sm bg-slate-50 rounded p-2" id="cc-prev">—</div>
       ${(esIngreso||esRetiro)?`<div class="md:col-span-2"><label class="label">Depósito (mueve stock)</label><select id="cc-dep" class="input">${optD}</select><div class="text-[10px] text-slate-400 mt-1">${esIngreso?'El grano ENTRA a este depósito.':'El producto SALE de este depósito.'} <b>Dejá vacío si NO querés mover stock</b> (solo afecta la cuenta en kilos del cliente).</div></div>`:''}
       <div class="md:col-span-2"><label class="label">Observaciones</label><input id="cc-obs" class="input" placeholder="remito, nota…"/></div>
     </div>`,
     footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="molCtaCanjeSave('${tipo}')">💾 Guardar</button>`
   });
-  molCtaCanjeCalc();
+  if (esRetiro && cta && $('#cc-prod')) $('#cc-prod').value = cta; // lo más común: se lleva el mismo producto en que va la cuenta
+  molCtaCanjeUnidad();
+}
+// Cambió la unidad de la cuenta (o el producto): acomoda textos y campos, y vuelve a pedir el saldo.
+function molCtaCanjeUnidad(){
+  const cta = $('#cc-cuenta')?.value||'';
+  document.querySelectorAll('.cc-uni').forEach(x=>{ x.textContent = _ccCuentaNombre(cta); });
+  $('#cc-porc-box')?.classList.toggle('hidden', !cta);
+  $('#cc-factor-box')?.classList.toggle('hidden', !!cta && $('#cc-prod')?.value===cta); // mismo producto: 1 a 1
+  const pr = $('#cc-precio');
+  if (pr) { // la pizarra de soja solo sirve si la cuenta va en soja
+    const piz = pr.dataset.piz||'';
+    if (cta && pr.value===piz) pr.value=''; else if (!cta && !pr.value) pr.value=piz;
+    $('#cc-precio-ayuda').textContent = (!cta&&piz) ? `Pizarra soja hoy: $${piz}/kg. Editable.` : 'Poné el precio por kg acordado.';
+  }
+  molCtaCanjeSaldoActual();
+}
+// Trae el saldo actual del contacto en la unidad elegida, para mostrar cómo queda.
+async function molCtaCanjeSaldoActual(){
+  const cv=($('#cc-cont')?.value||'').split(':'), cta=$('#cc-cuenta')?.value||'';
+  const pedido = state._ccPedido = (state._ccPedido||0)+1;
+  state._ccSaldoAct = null; molCtaCanjeCalc();
+  if (!cv[1]) return;
+  let n=null;
+  try { const r=await api(`/api/canje-cta?contactoTipo=${encodeURIComponent(cv[0])}&contactoId=${encodeURIComponent(cv[1])}`);
+    n = cta ? Number((r.cuentasProd||[]).find(c=>c.productoId===cta)?.saldo||0) : Number(r.saldoSoja||0); } catch {}
+  if (pedido!==state._ccPedido) return; // ya cambió de contacto o de unidad
+  state._ccSaldoAct = n; molCtaCanjeCalc();
+}
+function _ccFactorMov(){
+  const cta=$('#cc-cuenta')?.value||'';
+  if ($('#cc-porc')) return cta ? Number($('#cc-porc').value||0)/100 : 1;
+  if ($('#cc-factor')) return (cta && $('#cc-prod')?.value===cta) ? 1 : Number($('#cc-factor').value||0);
+  return 1;
 }
 function molCtaCanjeCalc(){
   const prev=$('#cc-prev'); if(!prev) return;
-  const cant=Number($('#cc-cant')?.value||0);
-  if ($('#cc-precio')) { // liquidación en pesos
-    const pr=Number($('#cc-precio')?.value||0);
-    prev.innerHTML = (cant>0&&pr>0) ? `Se liquidan <b>${_ccKg(cant)} kg</b> × $${pr}/kg = <b>${fmt$(cant*pr)}</b> → <b>deuda a pagar</b> al contacto, y baja su saldo en <b>${_ccKg(cant)} kg</b>.` : 'Ingresá kilos y precio.';
-    return;
+  const cta=$('#cc-cuenta')?.value||'', uni=esc(_ccCuentaNombre(cta)), act=state._ccSaldoAct;
+  const r2=n=>Math.round(n*100)/100;
+  const saldo=n=>`<b class="${_ccCol(n)}">${_ccSigno(n)} de ${uni}</b> <span class="text-xs">${_ccEstado(n)}</span>`;
+  const hoy = act==null ? '' : `<div class="text-xs text-slate-500">Saldo actual: ${saldo(act)}</div>`;
+  const queda = d => act==null ? '' : `<div>Queda en: ${saldo(r2(act+d))}</div>`;
+  let txt='';
+  if ($('#cc-modo')) {
+    const kgTxt=$('#cc-equiv')?.value, kg=Math.abs(Number(kgTxt||0)), dir=Number($('#cc-dir')?.value||0);
+    if ($('#cc-modo').value==='saldo') {
+      if (kgTxt!=='' && (dir||!kg)) { const obj=r2(kg*(dir||1)); txt=`<div>El saldo queda en: ${saldo(obj)}</div>${act==null?'':`<div class="text-xs text-slate-500">Se registra un ajuste de ${_ccSigno(r2(obj-act))}. No mueve stock.</div>`}`; }
+      else txt='<div>Poné los kilos y a favor de quién quedan. El sistema calcula la diferencia.</div>';
+    } else txt = (kg>0&&dir) ? `<div>Ajuste de <b>${_ccSigno(kg*dir)} de ${uni}</b>. No mueve stock.</div>${queda(kg*dir)}` : '<div>Poné los kilos y a favor de quién.</div>';
+  } else {
+    const cant=Number($('#cc-cant')?.value||0), f=_ccFactorMov();
+    if ($('#cc-precio')) { // liquidación en pesos
+      const pr=Number($('#cc-precio')?.value||0);
+      txt = (cant>0&&pr>0) ? `<div>Se liquidan <b>${_ccKg(cant)} kg de ${uni}</b> × $${pr}/kg = <b>${fmt$(cant*pr)}</b> → <b>deuda a pagar</b> al contacto.</div>${queda(-cant)}` : '<div>Ingresá kilos y precio.</div>';
+    } else if ($('#cc-porc')) txt = (cant>0&&f>0) ? `<div>Le suma <b>${_ccKg(cant*f)} kg de ${uni}</b> a favor.</div>${queda(cant*f)}` : `<div>Ingresá la cantidad${cta?' y el % de canje':''}.</div>`;
+    else txt = (cant>0&&f>0) ? `<div>Descuenta <b>${_ccKg(cant*f)} kg de ${uni}</b> del saldo del cliente.</div>${queda(-cant*f)}` : '<div>Ingresá la cantidad para ver cuánto descuenta.</div>';
   }
-  const f=Number($('#cc-factor')?.value||1);
-  prev.innerHTML = cant>0 ? `Descuenta <b>${_ccKg(cant*f)} kg de soja</b> del saldo del cliente.` : 'Ingresá la cantidad para ver el equivalente en soja.';
+  prev.innerHTML = hoy + txt;
 }
 async function molCtaCanjeSave(tipo){
   const cv = ($('#cc-cont')?.value||'').split(':');
   if (cv.length<2 || !cv[1]) return toast('Elegí el cliente/proveedor','warn');
-  const body = { tipo, contactoTipo: cv[0], contactoId: cv[1],
+  const cta = $('#cc-cuenta')?.value||'';
+  const body = { tipo, contactoTipo: cv[0], contactoId: cv[1], cuentaProductoId: cta||null,
     fecha: $('#cc-fecha')?.value ? new Date($('#cc-fecha').value+'T12:00:00').toISOString() : undefined,
     productoId: $('#cc-prod')?.value || null, cantidad: Number($('#cc-cant')?.value||0),
-    factor: Number($('#cc-factor')?.value||1), equivSoja: Number($('#cc-equiv')?.value||0),
-    precio: Number($('#cc-precio')?.value||0),
+    factor: _ccFactorMov(), precio: Number($('#cc-precio')?.value||0),
     depositoId: $('#cc-dep')?.value || null, observaciones: $('#cc-obs')?.value||null };
   if ((tipo==='ingreso_grano'||tipo==='retiro_producto')) {
     if (!(body.cantidad>0)) return toast('Cargá la cantidad','warn');
     if (!body.productoId) return toast('Elegí el producto','warn');
+    if (!(body.factor>0)) return toast(tipo==='ingreso_grano'?'Poné el % de canje':'Poné la equivalencia','warn');
     // El cartel dice "Dejá vacío si no querés mover stock": lo cumplimos de verdad.
     // Sin depósito elegido => NO se genera movimiento de stock (solo la cuenta en kilos).
     body.generaStock = !!body.depositoId;
@@ -37842,47 +37935,63 @@ async function molCtaCanjeSave(tipo){
     if (!(body.cantidad>0)) return toast('Cargá los kilos a liquidar','warn');
     if (!(body.precio>0)) return toast('Poné el precio ($/kg)','warn');
   }
-  if (tipo==='ajuste' && !body.equivSoja) return toast('Poné el ajuste en kg de soja','warn');
+  if (tipo==='ajuste') {
+    const kgTxt=$('#cc-equiv')?.value, kg=Math.abs(Number(kgTxt||0)), dir=Number($('#cc-dir')?.value||0), aSaldo=$('#cc-modo')?.value==='saldo';
+    if (kgTxt==='' || (!kg && !aSaldo)) return toast('Poné los kilos','warn');
+    if (kg && !dir) return toast('Elegí si le debemos o nos debe','warn');
+    if (aSaldo) body.saldoObjetivo = kg*(dir||1); else body.equivSoja = kg*dir; // equivSoja = kilos en la unidad de la cuenta
+  }
   try {
     await api('/api/canje-cta',{method:'POST',body:JSON.stringify(body)}); delete state.cache.stock; toast('Guardado','success'); closeModal();
+    state._ccSug = { ...(state._ccSug||{}), cuentaProductoId: cta||null };
+    if ($('#fc-body') && state._fichaSel) fichaComercialVer(); // si se cargó desde la ficha, que muestre el saldo nuevo
     // Si venía del detalle de un cliente, volvemos a esa cuenta (así ve el movimiento recién cargado y el saldo nuevo).
     const v = state._ccVolver; state._ccVolver = null;
-    if (v) molCtaCanjeVer(v.tipo, v.id, v.nombre); else molTabCtaCanje();
+    molTabCtaCanje(); // refresca la lista de atrás (si no está en pantalla, no hace nada)
+    if (v) molCtaCanjeVer(v.tipo, v.id, v.nombre);
   }
   catch(e){ toast(e.message,'error'); }
 }
 // Abre el form de carga preseteado al cliente de la cuenta que se está viendo, y marca que al guardar hay que volver a ese detalle.
-function molCtaCanjeFormDesde(tipoMov, contactoTipo, contactoId, nombre){
-  state._ccVolver = { tipo: contactoTipo, id: contactoId, nombre: nombre };
-  molCtaCanjeForm(tipoMov, `${contactoTipo}:${contactoId}`);
+async function molCtaCanjeFormDesde(tipoMov, contactoTipo, contactoId, nombre, cuenta){
+  await _canjeCargarDatos(); // desde la ficha puede no haberse cargado productos/depósitos todavía
+  if (!state._ccSug) { try { await _ccCargarSaldos(); } catch {} }
+  molCtaCanjeForm(tipoMov, `${contactoTipo}:${contactoId}`, cuenta);
+  state._ccVolver = { tipo: contactoTipo, id: contactoId, nombre: nombre }; // después: el form lo limpia al abrir
 }
 async function molCtaCanjeVer(tipo, id, nombre){
   openModal({ title:`Cuenta de canje — ${nombre||''}`, size:'max-w-3xl', body:`<div id="cc-det" class="text-slate-400 py-6 text-center">Cargando…</div>`, footer:`<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>` });
   let r; try { r = await api(`/api/canje-cta?contactoTipo=${encodeURIComponent(tipo)}&contactoId=${encodeURIComponent(id)}`); } catch(e){ const d=$('#cc-det'); if(d) d.innerHTML=`<div class="text-red-600">${esc(e.message)}</div>`; return; }
-  const movs = r.data||[]; const d=$('#cc-det'); if(!d) return;
-  const tLabel = t => t==='ingreso_grano'?'🌾 Entró grano':(t==='retiro_producto'?'📦 Se llevó':'✏️ Ajuste');
-  const filas = movs.map(m=>`<tr class="table-row">
-    <td class="text-xs">${fmtDate(m.fecha)}</td><td class="text-xs">${tLabel(m.tipo)}</td>
-    <td class="text-xs">${esc(m.productoNombre||'')}${m.cantidad?` · ${_ccKg(m.cantidad)}`:''}${m.tipo==='retiro_producto'&&m.factor?` ×${m.factor}`:''}</td>
-    <td class="text-right ${m.equivSoja>=0?'text-emerald-700':'text-red-600'}">${m.equivSoja>0?'+':''}${_ccKg(m.equivSoja)}</td>
-    <td class="text-right font-semibold">${_ccKg(m.saldoAcum)}</td>
-    <td class="text-right">${can('stock:delete')?`<button class="text-red-600 text-xs" onclick="molCtaCanjeDel('${m.id}','${tipo}','${id}','${String(nombre||'').replace(/[\\'"]/g,'')}')">🗑️</button>`:''}</td>
-  </tr>`).join('');
-  const saldo = r.saldoSoja||0;
-  const nombreJS = JSON.stringify(nombre||'');
-  const botones = can('stock:create') ? `
-    <div class="mb-3 flex gap-2 flex-wrap">
-      <button class="btn btn-primary btn-sm" onclick='molCtaCanjeFormDesde("ingreso_grano",${JSON.stringify(tipo)},${JSON.stringify(id)},${nombreJS})'>🌾 Entró grano</button>
-      <button class="btn btn-secondary btn-sm" onclick='molCtaCanjeFormDesde("retiro_producto",${JSON.stringify(tipo)},${JSON.stringify(id)},${nombreJS})'>📦 Se llevó producto</button>
-      <button class="btn btn-ghost btn-sm" onclick='molCtaCanjeFormDesde("ajuste",${JSON.stringify(tipo)},${JSON.stringify(id)},${nombreJS})'>✏️ Ajuste</button>
-    </div>` : '';
-  d.innerHTML = `
-    ${botones}
-    <div class="mb-2 text-sm">Saldo actual: <b class="${saldo>0?'text-emerald-700':(saldo<0?'text-red-600':'')}">${saldo>0?'+':''}${_ccKg(saldo)} kg de soja</b> ${saldo>0?'(le falta llevar)':(saldo<0?'(se pasó / debe)':'(al día)')}</div>
-    <div class="overflow-x-auto"><table class="table w-full text-sm">
-      <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th class="text-right">± soja</th><th class="text-right">Saldo</th><th></th></tr></thead>
-      <tbody>${filas||`<tr><td colspan="6" class="text-center text-slate-400 py-6">Sin movimientos.</td></tr>`}</tbody>
-    </table></div>`;
+  const d=$('#cc-det'); if(!d) return;
+  const tLabel = t => t==='ingreso_grano'?'🌾 Entró grano':(t==='retiro_producto'?'📦 Se llevó':(t==='liquidacion_pesos'?'💵 Liquidación':(t==='ticket'?'🎫 Ticket':'✏️ Ajuste')));
+  const args = `${_ccJs(tipo)},${_ccJs(id)},${_ccJs(nombre)}`;
+  const seccion = (cuenta, uni, saldo, movs) => {
+    const filas = movs.map(m=>{
+      const kg = cuenta ? m.kg : m.equivSoja, prod = m.productoNombre;
+      const det = m.origen==='ticket'
+        ? [m.grano?`Entregó ${_ccKg(m.grano)} kg × ${m.porc}% = ${_ccKg(m.corresponde)}`:'', m.retiro?`Retiró ${_ccKg(m.retiro)} kg`:'', (m.nroTicket||m.nroTicketRetiro)?`N° ${esc([m.nroTicket,m.nroTicketRetiro].filter(Boolean).join(' / '))}`:''].filter(Boolean).join(' · ')
+        : `${esc(prod||'')}${m.cantidad?` · ${_ccKg(m.cantidad)} kg`:''}${m.tipo==='retiro_producto'&&m.factor&&m.factor!==1?` ×${m.factor}`:''}${cuenta&&m.tipo==='ingreso_grano'?` × ${_ccKg(m.factor*100)}%`:''}${m.observaciones?`<div class="text-[10px] text-slate-400">${esc(m.observaciones)}</div>`:''}`;
+      return `<tr class="table-row">
+        <td class="text-xs whitespace-nowrap">${m.origen==='ticket'?_tkFecha(m.fecha):fmtDate(m.fecha)}</td><td class="text-xs whitespace-nowrap">${tLabel(m.tipo)}</td>
+        <td class="text-xs">${det}</td>
+        <td class="text-right whitespace-nowrap ${kg>=0?'text-emerald-700':'text-red-600'}">${kg>0?'+':''}${_ccKg(kg)}</td>
+        <td class="text-right font-semibold whitespace-nowrap">${_ccKg(m.saldoAcum)}</td>
+        <td class="text-right">${(m.origen!=='ticket'&&can('stock:delete'))?`<button class="text-red-600 text-xs" onclick="molCtaCanjeDel(${_ccJs(m.id)},${args})">🗑️</button>`:''}</td>
+      </tr>`; }).join('');
+    const B = (cls,t,txt) => `<button class="btn ${cls} btn-sm" onclick="molCtaCanjeFormDesde('${t}',${args},${_ccJs(cuenta)})">${txt}</button>`;
+    return `<div class="mb-5">
+      <div class="mb-2 text-sm">Saldo en <b>${esc(uni)}</b>: <b class="${_ccCol(saldo)}">${_ccSigno(saldo)}</b> <span class="${_ccCol(saldo)}">${_ccEstado(saldo)}</span></div>
+      ${can('stock:create')?`<div class="mb-2 flex gap-2 flex-wrap">${B('btn-primary','ingreso_grano','🌾 Entró grano')}${B('btn-secondary','retiro_producto','📦 Se llevó producto')}${B('btn-ghost','ajuste','✏️ Ajuste / dejar saldo en…')}</div>`:''}
+      <div class="overflow-x-auto"><table class="table w-full text-sm">
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th class="text-right">± kg ${esc(uni)}</th><th class="text-right">Saldo</th><th></th></tr></thead>
+        <tbody>${filas||`<tr><td colspan="6" class="text-center text-slate-400 py-6">Sin movimientos.</td></tr>`}</tbody>
+      </table></div></div>`;
+  };
+  const ctas = r.cuentasProd||[], soja = r.data||[];
+  d.className = 'text-slate-700';
+  d.innerHTML = ctas.map(c=>seccion(c.productoId||'', c.nombre, c.saldo, c.movs)).join('')
+    + ((soja.length||!ctas.length) ? seccion('', 'soja', r.saldoSoja||0, soja) : '')
+    + (ctas.some(c=>c.movs.some(m=>m.origen==='ticket')) ? '<div class="text-[11px] text-slate-400">Los 🎫 tickets se corrigen desde Carga de ticket o desde la Ficha Cliente/Proveedor.</div>' : '');
 }
 async function molCtaCanjeDel(id, tipo, contactoId, nombre){
   if(!confirm('¿Borrar este movimiento de la cuenta de canje? Si movió stock, también se revierte.'))return;
