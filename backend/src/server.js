@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.84';
+const AGROCORE_VERSION = '2.499.85';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -25310,6 +25310,16 @@ function _bancoTipoDesdeConcepto(concepto, signo) {
 // deducción por saldo. Devuelve +1 (crédito), -1 (débito) o 0 (no se sabe).
 function _signoPorConceptoBanco(concepto) {
   const c = ' ' + String(concepto || '').toUpperCase().replace(/[.\-]/g, ' ').replace(/\s{2,}/g, ' ') + ' ';
+  // IMPUESTO LEY 25.413 (impuesto a los débitos y créditos / "impuesto al cheque"):
+  // la palabra DÉBITO/CRÉDITO ahí nombra la OPERACIÓN GRAVADA, NO la dirección de ESTA
+  // línea. El impuesto normalmente SALE de la cuenta (débito, -1). Si es un AJUSTE/REVERSO
+  // del impuesto, ENTRA (crédito, +1). Ej. Banco del Sol: "LEY No 25.413 POR OPERACIONES DE
+  // CRÉDITO" es un débito (sale $150.000), y "AJUSTE LEY 25.413 ... DÉBITO" es un crédito.
+  // Sin esta regla, el matcher de abajo tomaba la palabra CRÉDITO/DÉBITO del texto y fijaba
+  // el signo al revés (y la corrección por saldo no lo podía pisar porque quedaba _fix).
+  if (/\bLEY\b[^]*?25\s*413/.test(c) || /IMP[^]*?25\s*413/.test(c)) {
+    return /AJUSTE|REVERS|DEVOLUC|REINTEGR/.test(c) ? 1 : -1;
+  }
   const credito = /(\sCR\s)|CR[EÉ]DITO|\sACRED|ACREDIT|RECIBID|DEP[OÓ]SITO|\sA FAVOR|\sHABER\s|\sABONO|DEVOLUC|REINTEGR|TRANSF\s+RECIB/.test(c);
   const debito  = /(\sDB\s)|D[EÉ]BITO|DEBIN|ENVIAD|EXTRACC|\sCOMISION|IMPUESTO|RETENC|TRANSF\s+ENVIAD|DEB\s+AUTOM/.test(c);
   if (credito && !debito) return 1;

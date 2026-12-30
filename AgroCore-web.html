@@ -3189,6 +3189,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'29/12/2026',
+      titulo:'🏦 v2.499.85 — Importar resumen: Banco del Sol, impuesto Ley 25.413 con el signo correcto',
+      desc:'<b>Arreglo</b> al <b>importar el resumen bancario</b> (ej. <b>Banco del Sol</b>). Los movimientos de <b>impuesto Ley 25.413</b> ("impuesto al cheque") traen en su texto la frase <i>"POR OPERACIONES DE CRÉDITO"</i> o <i>"DE DÉBITO"</i>: esa palabra nombra la <b>operación gravada</b>, no si el movimiento entra o sale. El importador tomaba esa palabra y ponía el <b>signo al revés</b> — un <b>impuesto sobre operaciones de crédito</b> (que <b>sale</b> de la cuenta) quedaba como <b>ingreso</b>, y un <b>ajuste/reverso del impuesto</b> (que <b>entra</b>) quedaba como egreso. Ahora el impuesto Ley 25.413 <b>siempre resta</b> (y si es <b>AJUSTE/REVERSO</b>, suma), así el saldo cierra igual que el del banco. Probado con un resumen real de cuenta corriente: las <b>89 filas</b> encadenan exactas y los totales de débitos y créditos coinciden al centavo. Si ya importaste uno mal, usá <b>Deshacer importación</b> y volvé a subir el PDF.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'28/12/2026',
       titulo:'🧾 v2.499.84 — Cobros/pagos: la retención puede cancelar toda la factura',
       desc:'<b>Arreglo:</b> al cobrar (o pagar) cargando <b>retenciones</b>, si la retención <b>cubre toda la factura</b> (no entra plata al banco) ahora se puede <b>registrar igual</b> (antes frenaba con "el monto debe ser mayor a 0"). Y si la <b>retención supera</b> a la factura, la factura se <b>cancela</b> y el <b>excedente queda como saldo a favor</b> del cliente/proveedor. Ejemplo: factura $323.718 con retención $323.748 → la factura se salda y quedan $30 a favor.' },
