@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.87';
+const AGROCORE_VERSION = '2.499.88';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -7956,6 +7956,7 @@ app.post('/api/facturas-compra', requireCompany, requirePermission('compras:crea
           refPrefix: 'FACC', motivo: 'Compra',
           condicion: input.condicionCompra, condicionDias: input.condicionDias,
           vencimientoFecha: _primerVto,
+          etiquetaDeuda: input.etiquetaDeuda || null,   // clasificación (Normal/Deuda compartida/Deuda vieja) desde el alta
         });
       } else {
         // Nota de crédito: reduce lo que le debemos (haber). Nota de débito: lo suma (debe).
