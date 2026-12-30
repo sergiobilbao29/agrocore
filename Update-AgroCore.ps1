@@ -116,7 +116,7 @@ Ok "Instalacion encontrada: $InstallDir"
 
 # 2. Leer AGROCORE_REPO del .env (con fallback al default)
 $envFileForRepo = Join-Path $backendDir ".env"
-$repoSlug = "agrocore-ar/agrocore"
+$repoSlug = "sergiobilbao29/agrocore"
 if (Test-Path $envFileForRepo) {
   $repoLine = Select-String -Path $envFileForRepo -Pattern '^AGROCORE_REPO=' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($repoLine) {
@@ -158,10 +158,19 @@ if ($currentVersion -ne "desconocida" -and $latestVersion -ne "desconocida" -and
 if ($latestVersion -eq "desconocida") {
   Warn "No se pudo determinar la ultima version remota."
   Warn "Esto pasa si el repositorio no tiene releases publicadas todavia, o si no hay internet."
-  $resp = Read-Host "Queres forzar el update igual (git pull + npm install + migrate)? [s/N]"
-  if ($resp -notmatch '^[sSyY]') {
-    Info "Cancelado por el usuario. Sin cambios."
-    exit 0
+  # En modo DESATENDIDO (lo lanza el boton 'Actualizar' del panel, corriendo como SYSTEM
+  # sin consola) NO podemos preguntar: un Read-Host se autoresponde vacio = 'No' y la
+  # actualizacion quedaba cancelada en silencio (le pasaba a instancias sin AGROCORE_REPO
+  # en el .env). En desatendido FORZAMOS el update por git; solo preguntamos si es
+  # interactivo (una persona corriendo el script a mano).
+  if ($Unattended) {
+    Warn "Modo desatendido: fuerzo el update por git (git fetch + reset --hard a origin/main)."
+  } else {
+    $resp = Read-Host "Queres forzar el update igual (git pull + npm install + migrate)? [s/N]"
+    if ($resp -notmatch '^[sSyY]') {
+      Info "Cancelado por el usuario. Sin cambios."
+      exit 0
+    }
   }
 }
 
