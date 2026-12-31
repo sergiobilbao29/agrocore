@@ -935,6 +935,21 @@ const parseFechaLocal = (d) => { if (!d) return null; const s = String(d); const
 // Clave de mes (YYYY-MM) en hora LOCAL — coincide con lo que muestra fmtDate. No usar toISOString (UTC) para agrupar, porque desfasa fechas de fin de mes.
 const mesKeyLocal = (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0'); };
 const iniciales = (n) => (n || '').split(' ').filter(Boolean).map(w => w[0]).join('').slice(0,2).toUpperCase();
+// Windows viejo (7/8) no trae los íconos nuevos (✏️ 🧾 👁️…) y muestra cuadraditos. Solo en ese caso
+// se carga la fuente de emojis de Google; en el resto de las computadoras no hace nada.
+(function _emojisWindowsViejo(){
+  try{
+    // Los íconos de verdad se dibujan en COLOR; un cuadradito (o un hueco) sale sin color.
+    const c=document.createElement('canvas'); c.width=c.height=40;
+    const x=c.getContext('2d',{willReadFrequently:true}); x.textBaseline='top'; x.font='24px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'; x.fillText('\u{1F9FE}',2,2);
+    const p=x.getImageData(0,0,40,40).data; let color=0;
+    for(let k=0;k<p.length;k+=4) if(p[k+3]>20 && Math.max(p[k],p[k+1],p[k+2])-Math.min(p[k],p[k+1],p[k+2])>25) color++;
+    if (color>20) return; // esta computadora ya tiene los íconos
+    const l=document.createElement('link'); l.rel='stylesheet'; l.href='https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap'; document.head.appendChild(l);
+    const st=document.createElement('style'); st.textContent="body{font-family:'Inter','Segoe UI','Noto Color Emoji',sans-serif !important}"; document.head.appendChild(st);
+    window._sinEmojis = true;
+  }catch(_){}
+})();
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function toast(msg, type='info') {
@@ -3189,6 +3204,9 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'31/12/2026',
+      titulo:'🎫 v2.499.93 — Carga de ticket: los canjes ahora muestran los kilos que retira el cliente',
+      desc:'En la lista de <b>Carga de ticket</b>, un canje donde el cliente <b>solo retiraba</b> producto figuraba con <b>0 kg</b> (el dato estaba bien guardado y en la cuenta del cliente se veía). Ahora cada canje muestra lo que <b>Entra</b> (grano) y lo que <b>Retira</b> (producto), y arriba el total está separado en <b>kilos que entraron</b> y <b>kilos que salieron</b>. Además, en computadoras con <b>Windows viejo</b> donde los íconos se veían como cuadraditos, el sistema ahora intenta cargarlos desde internet.' },
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'31/12/2026',
       titulo:'🏦 v2.499.92 — Bancos: el resumen ahora te dice si el saldo cierra, y por qué no',
       desc:'<b>Arreglo</b>: si el resumen traía <b>dos renglones iguales</b> el mismo día (dos comisiones, dos cheques rechazados por el mismo importe), el segundo se perdía y el saldo no cerraba. Ahora se cargan los dos.<br>• <b>Antes de importar</b> ves cuánto va a quedar en el sistema y cuánto dice el banco. En el <b>Excel del Francés (BBVA)</b> ahora se lee el saldo que trae arriba.<br>• <b>Días sin importar</b>: si entre el último resumen y este quedó un día hábil en el medio, te avisa cuál.<br>• <b>🔎 Controlar con el banco</b> (dentro de cada cuenta): muestra los movimientos que están <b>dos veces</b>, por ejemplo un cobro cargado a mano que también vino en el resumen. Con <b>🔗 Unir</b> queda uno solo, con el cliente y el recibo.' },
@@ -36388,7 +36406,14 @@ function _ticketRender(){
   const badge = (m)=>{ const x=TK_MODOS[m]||{}; return `<span class="badge" style="background:${x.col}1a;color:${x.col}">${x.ico||''} ${x.lbl? x.lbl.split(' ')[0] : m}</span>`; };
   const condTxt = { a_cuenta_kg:'A cuenta (kg)', cta_cte:'Cta. cte. $', contado:'Contado', '15':'15 días', '30':'30 días' };
   const hayFiltro = !!(f.desde||f.hasta||f.modo||f.cond||f.texto);
-  const totalKg = rows.reduce((a,r)=>a+(Number(r.kgNetoFinal)||0),0);
+  // Entra: ingresos y el grano del canje. Sale: egresos y el producto que se retira en el canje.
+  const kgEntra = rows.reduce((a,r)=>a+(r.modo!=='egreso'?(Number(r.kgNetoFinal)||0):0),0);
+  const kgSale = rows.reduce((a,r)=>a+(r.modo==='egreso'?(Number(r.kgNetoFinal)||0):(r.modo==='canje'?(Number(r.canjeKg)||0):0)),0);
+  const kgCelda = r => {
+    const n=Number(r.kgNetoFinal)||0, ret=Number(r.canjeKg)||0;
+    if(r.modo!=='canje') return n.toLocaleString('es-AR');
+    return [n?`<div><span class="text-[10px] text-slate-500">Entra</span> ${n.toLocaleString('es-AR')}</div>`:'', ret?`<div><span class="text-[10px] text-slate-500">Retira</span> ${ret.toLocaleString('es-AR')}</div>`:''].join('') || '—';
+  };
   const totalMonto = rows.reduce((a,r)=>a+(Number(r.montoPesos)||0),0);
   const filtroBar = `
     <div class="kpi mb-4" style="border-left:4px solid #7c3aed">
@@ -36417,7 +36442,7 @@ function _ticketRender(){
       </div>
       <div class="flex items-center justify-between flex-wrap gap-2 mt-2">
         <div class="text-xs text-slate-500">${hayFiltro?'<button class="btn btn-ghost text-xs" onclick="_ticketLimpiarFiltro()">✕ Limpiar filtros</button>':''}</div>
-        <div class="text-xs text-slate-600">Mostrando <b>${rows.length}</b> de ${all.length} · <b>${totalKg.toLocaleString('es-AR')}</b> kg · <b>${fmt$(totalMonto)}</b></div>
+        <div class="text-xs text-slate-600">Mostrando <b>${rows.length}</b> de ${all.length} · Entraron <b>${kgEntra.toLocaleString('es-AR')}</b> kg · Salieron <b>${kgSale.toLocaleString('es-AR')}</b> kg · <b>${fmt$(totalMonto)}</b></div>
       </div>
     </div>`;
   $('#page-body').innerHTML = `
@@ -36442,7 +36467,7 @@ function _ticketRender(){
             <td class="px-3 py-2">${esc(r.nroTicket||'—')}${r.nroTicketRetiro?` / ${esc(r.nroTicketRetiro)}`:''}</td>
             <td class="px-3 py-2">${esc(r.contactoNombre||'—')}</td>
             <td class="px-3 py-2">${esc(r.productoNombre||'—')}${r.modo==='canje'&&r.canjeProductoNombre?` → ${esc(r.canjeProductoNombre)}`:''}</td>
-            <td class="px-3 py-2 text-right whitespace-nowrap">${(Number(r.kgNetoFinal||0)).toLocaleString('es-AR')}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">${kgCelda(r)}</td>
             <td class="px-3 py-2">${condTxt[r.condicionPago]||r.condicionPago||'—'}${r.facturaNro?`<div class="text-[10px] text-emerald-700 whitespace-nowrap" title="Factura asociada">🧾 ${esc(r.facturaNro)}</div>`:''}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">${r.montoPesos?fmt$(r.montoPesos):'—'}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap">
