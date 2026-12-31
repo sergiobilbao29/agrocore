@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.91';
+const AGROCORE_VERSION = '2.499.92';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -9311,7 +9311,9 @@ app.post('/api/ctas-ctes/:id/deshacer-cobro-suelto', requireCompany, requirePerm
     });
     const respaldado = docs.some(d => {
       const comps = (d.datos && Array.isArray(d.datos.comprobantes)) ? d.datos.comprobantes : [];
-      return comps.some(c => c && (c.ctaCteId === row.id || c.referencia === row.referencia));
+      return comps.some(c => c && (c.ctaCteId === row.id || (c.referencia && c.referencia === row.referencia)
+        // Los recibos guardan solo el detalle: "Factura A 0003-..." + importe aplicado.
+        || (c.detalle && c.detalle === String(row.detalle || '').replace(/^(cobro|pago) de /i, '') && Math.abs(Number(c.importe || 0) - Number(row.haber || 0)) < 0.01)));
     });
     if (respaldado) return res.status(400).json({ ok: false, error: 'Este cobro tiene un Recibo/OP asociado. Deshacelo con el botón ↩️ en la fila del Recibo/Orden de pago (Movimientos de ventas/compras).' });
     const warns = [];
@@ -20587,6 +20589,8 @@ const _AYUDA_KB = [
   { id:'import_resumen_banco', terms:['importar resumen','resumen bancario','resumen del banco','extracto bancario','importar movimientos del banco','subir resumen','cargar movimientos del banco','pdf del banco','homebanking','importar banco','movimientos automaticos banco','excel del banco','csv del banco','importar excel banco'],
     titulo:'Importar el resumen bancario (PDF, Excel, CSV o foto)',
     pasos:[
+      'SI EL SALDO NO COINCIDE CON EL BANCO: entrá a la cuenta → "🔎 Controlar con el banco". Muestra lo que está DOS veces (un cobro o pago cargado a mano que también vino en el resumen): con "🔗 Unir" queda uno solo. Las otras causas comunes: 1) faltó importar un día (al importar, el sistema avisa qué días hábiles quedaron en el medio); 2) quedaron renglones destildados. Recién cuando eso esté limpio y siga habiendo diferencia conviene "⚖️ Ajustar saldo", porque ajustar antes tapa el error y vuelve a aparecer.',
+      'Antes de importar, abajo de la lista ves cuánto va a quedar en el sistema y cuánto dice el banco: si no coincide, revisá antes de confirmar.',
       'Descargá el resumen de la cuenta desde el homebanking: sirve PDF, Excel (.xlsx/.xls) o CSV. Si recibís el resumen en papel, sacale una FOTO (se lee con IA).',
       'Entrá a Bancos → abrí la cuenta → tocá "📄 Importar resumen" y subí el archivo o la foto.',
       'El sistema VERIFICA que el resumen sea de esa cuenta (por el número de cuenta) y te avisa si no coincide, para que no cargues en la cuenta equivocada.',
@@ -24439,6 +24443,14 @@ app.get('/api/flujo-proyectado/export', requireCompany, async (req, res, next) =
 const BANCO_TIPOS_INGRESO = ['deposito', 'transferencia_in', 'cheque_cobrado', 'credito_acreditado', 'interes', 'cambio_in'];
 const BANCO_TIPOS_EGRESO  = ['extraccion', 'transferencia_out', 'cheque_pagado', 'cuota_credito', 'comision', 'impuesto', 'debito', 'cambio_out'];
 const BANCO_TIPOS_TODOS   = [...BANCO_TIPOS_INGRESO, ...BANCO_TIPOS_EGRESO, 'otro', 'ajuste_in', 'ajuste_out'];
+const _bcoSigno = (tipo) => BANCO_TIPOS_INGRESO.includes(tipo) ? 1 : (BANCO_TIPOS_EGRESO.includes(tipo) ? -1 : 0);
+const _bcoDia = (f) => (f instanceof Date ? f.toISOString() : String(f || '')).slice(0, 10);
+const _bcoEsImportado = (m) => !!m.importLote || /^Importado del resumen/.test(m.observaciones || '');
+// Saldo de la cuenta según el sistema. hasta = 'AAAA-MM-DD' (incluido) o null = todo.
+async function _bcoSaldoSistema(cuenta, hasta) {
+  const movs = await prisma.bancoMovimiento.findMany({ where: { companyId: cuenta.companyId, cuentaId: cuenta.id }, select: { tipo: true, monto: true, fecha: true } });
+  return _round2(movs.reduce((a, m) => (hasta && _bcoDia(m.fecha) > hasta) ? a : a + _bcoSigno(m.tipo) * Number(m.monto || 0), Number(cuenta.saldoInicial || 0)));
+}
 
 const bancoCuentaSchema = z.object({
   nombre: z.string().nullable().optional(),
@@ -25929,6 +25941,21 @@ function _excelTodasLasHojas(buffer) {
   });
 }
 
+// Datos del ENCABEZADO de un Excel/CSV de banco (lo que viene antes de la tabla). BBVA trae
+// "Cuenta:", "Saldo:" (saldo actual al bajar el archivo) y "Movimientos de: AAAA-MM-DD a AAAA-MM-DD".
+function _matrixEncabezado(matrix) {
+  const out = { cuenta: '', saldo: null, desde: null, hasta: null };
+  for (const row of (matrix || []).slice(0, 15)) {
+    const c = (row || []).map(x => String(x ?? '').trim());
+    const h = c.map(_normHdr);
+    if (h.some(x => /^fecha/.test(x)) && h.some(x => /(importe|monto|debito|credito|debe|haber)/.test(x))) break; // empieza la tabla
+    const k = h[0].replace(/:$/, '').trim(), v = c.slice(1).find(x => x) || '';
+    if (/^saldo( actual| disponible| al dia)?$/.test(k) && out.saldo == null) { const n = _numFlex(v); if (isFinite(n)) out.saldo = n; }
+    else if (/^(cuenta|numero de cuenta|nro de cuenta)$/.test(k) && !out.cuenta) out.cuenta = v;
+    else if (/^(movimientos de|periodo)$/.test(k)) { const m = v.match(/(\d{4}-\d{2}-\d{2}).*?(\d{4}-\d{2}-\d{2})/); if (m) { out.desde = m[1]; out.hasta = m[2]; } }
+  }
+  return out;
+}
 function _matrixToMovs(matrix) {
   if (!Array.isArray(matrix) || !matrix.length) return [];
   const has = (cells, ...names) => cells.some(c => names.includes(c));
@@ -25947,6 +25974,7 @@ function _matrixToMovs(matrix) {
   const iDebito = col('debito', 'debitos', 'debe', 'debito ars', 'debito $');
   const iCredito = col('credito', 'creditos', 'haber', 'credito ars', 'credito $');
   const iRef = col('comprobante', 'referencia', 'nro referencia', 'nro operacion', 'operacion', 'nro comprobante', 'nro');
+  const iSaldo = col('saldo', 'saldos', 'saldo $', 'saldo ars', 'saldo pesos', 'saldo parcial', 'saldo disponible');
   const movs = [];
   for (let r = hdr + 1; r < matrix.length; r++) {
     const row = matrix[r]; if (!row || !row.length) continue;
@@ -25959,7 +25987,10 @@ function _matrixToMovs(matrix) {
     if (!isFinite(importe) || importe === 0) continue;
     const concepto = (iConcepto >= 0 ? String(row[iConcepto] || '') : '').replace(/\s{2,}/g, ' ').trim() || 'Movimiento';
     const referencia = iRef >= 0 ? String(row[iRef] || '').trim() : '';
-    movs.push({ fecha, concepto, referencia, importe });
+    const mov = { fecha, concepto, referencia, importe };
+    const saldo = iSaldo >= 0 ? _numFlex(row[iSaldo]) : NaN;
+    if (isFinite(saldo)) mov.saldo = saldo;
+    movs.push(mov);
   }
   return movs;
 }
@@ -26366,7 +26397,7 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
     const esPdf = /\.pdf$/.test(filename) || /application\/pdf/.test(mime) || (buffer.slice(0, 4).toString('latin1') === '%PDF');
     const esImagen = /\.(jpe?g|png|webp|heic|heif)$/.test(filename) || /^image\//.test(mime) || (buffer[0] === 0xFF && buffer[1] === 0xD8) || (buffer[0] === 0x89 && buffer[1] === 0x50);
     const ia = await _iaConfig();
-    let movs = null, fuente = 'texto', detectado = null;
+    let movs = null, fuente = 'texto', detectado = null, encab = null;
 
     if (esImagen && !esPdf && !esXlsx) {
       // FOTO del resumen (papel) → sólo con IA de visión.
@@ -26399,6 +26430,8 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
       }
       hojas = (hojas || []).filter(m => Array.isArray(m) && m.length);
       if (!hojas.length) return res.status(422).json({ ok: false, error: 'El archivo no tiene datos legibles.' });
+      for (const h of hojas) { const e = _matrixEncabezado(h); if (!encab) encab = e; else for (const k in e) if (encab[k] == null || encab[k] === '') encab[k] = e[k]; }
+      if (encab?.cuenta) detectado = { numero: encab.cuenta, cuit: '', empresa: '', tipo: '', moneda: '' };
       // Combinar hojas deduplicando SOLO entre hojas (una hoja "Históricos" suele
       // repetir lo que está en "Día"). Dentro de una misma hoja se respetan los
       // movimientos idénticos (ej. dos comisiones iguales el mismo día): por eso nos
@@ -26406,13 +26439,13 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
       const globalByKey = {}; movs = [];
       const _k = (m) => `${m.fecha}|${m.importe}|${(m.concepto || '').slice(0, 40)}`;
       for (const matrix of hojas) {
-        const byKey = {};
-        for (const m of (_matrixToMovs(matrix) || [])) { (byKey[_k(m)] = byKey[_k(m)] || []).push(m); }
-        for (const k in byKey) {
-          const have = globalByKey[k] || 0, need = byKey[k].length;
-          for (let i = have; i < need; i++) movs.push(byKey[k][i]);
-          globalByKey[k] = Math.max(have, need);
+        // Se recorre en el ORDEN del archivo (no agrupado): de ese orden sale la verificación del saldo.
+        const enHoja = {};
+        for (const m of (_matrixToMovs(matrix) || [])) {
+          const k = _k(m); enHoja[k] = (enHoja[k] || 0) + 1;
+          if (enHoja[k] > (globalByKey[k] || 0)) movs.push(m);
         }
+        for (const k in enHoja) globalByKey[k] = Math.max(globalByKey[k] || 0, enHoja[k]);
       }
       fuente = 'tabla';
       if ((!movs || !movs.length) && ia.enabled) {
@@ -26472,43 +26505,53 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
         saldoBancoConfiable = (ganador.v >= Math.ceil(pares * 0.6)) && (ganador.v > segundo.v);
       }
     }
+    // Hasta qué día vale ese saldo: el de la columna, hasta el último día del archivo. El del
+    // encabezado ("Saldo: ...") es el saldo ACTUAL al bajar el archivo: se compara contra todo.
+    let cierreHasta = movs.reduce((a, m) => (m.fecha > a ? m.fecha : a), '') || null;
+    if (!saldoBancoConfiable && encab && encab.saldo != null) { saldoBanco = _round2(encab.saldo); saldoBancoConfiable = true; cierreHasta = null; }
 
     // Ordenar por fecha ascendente y agregar tipo sugerido.
     movs = movs
       .sort((a, b) => a.fecha.localeCompare(b.fecha))
       .map(m => ({ ...m, tipo: _bancoTipoDesdeConcepto(m.concepto, m.importe) }));
 
-    // Marcar POSIBLES DUPLICADOS contra lo ya cargado en la cuenta. Un movimiento
-    // cargado a mano suele tener otro concepto/sin referencia que el del banco, así
-    // que además del match exacto avisamos por fecha + importe (aunque difiera el texto).
+    // Marcar POSIBLES DUPLICADOS contra lo ya cargado en la cuenta. Un movimiento cargado a
+    // mano suele tener otro concepto que el del banco, así que además del match exacto avisamos
+    // por fecha + importe CON SIGNO (un cheque pagado y su rechazo no son el mismo movimiento).
+    // Se cuenta UNO A UNO: si el resumen trae dos renglones iguales y hay uno solo cargado, solo
+    // el primero es duplicado; antes el segundo se perdía y el saldo no cerraba.
+    let saldoSistema = null, ultimoCargado = null;
     try {
       const yaCargados = await prisma.bancoMovimiento.findMany({
         where: { companyId: cuenta.companyId, cuentaId: cuenta.id },
-        select: { fecha: true, monto: true, referencia: true, concepto: true },
+        select: { fecha: true, monto: true, tipo: true, referencia: true, concepto: true, importLote: true, observaciones: true, saldoBanco: true },
       });
       const centavos = (n) => Math.round(Math.abs(Number(n) || 0) * 100);
-      const normC = (s) => String(s || '').toUpperCase().replace(/\s+/g, ' ').trim();
-      const porFechaMonto = new Map();  // "fechaISO|centavos" -> [{ref,con}]
-      const exactas = new Set();        // "fechaISO|centavos|ref|con"
-      for (const e of yaCargados) {
-        const f = (e.fecha instanceof Date ? e.fecha.toISOString() : String(e.fecha)).slice(0, 10);
-        const c = centavos(e.monto);
-        const k = `${f}|${c}`;
-        if (!porFechaMonto.has(k)) porFechaMonto.set(k, []);
-        porFechaMonto.get(k).push({ ref: (e.referencia || '').trim(), con: normC(e.concepto) });
-        exactas.add(`${f}|${c}|${(e.referencia || '').trim()}|${normC(e.concepto)}`);
-      }
-      movs = movs.map(m => {
-        const f = String(m.fecha).slice(0, 10);
-        const c = centavos(m.importe);
-        const ref = (m.referencia || '').trim();
-        const con = normC(m.concepto);
-        const exacto = exactas.has(`${f}|${c}|${ref}|${con}`);
-        const mismos = porFechaMonto.get(`${f}|${c}`) || [];
-        const dup = exacto || mismos.length > 0;   // hay uno igual (por texto o por fecha+importe)
-        return { ...m, dup, dupExacto: exacto };
+      const libres = yaCargados.map(e => ({ f: _bcoDia(e.fecha), c: centavos(e.monto), s: _bcoSigno(e.tipo), k: _bcoClave(_bcoDia(e.fecha), Number(e.monto || 0), e.referencia, e.concepto), manual: !_bcoEsImportado(e) && e.saldoBanco == null, con: e.concepto, usado: false }));
+      const tomar = (fn) => { const e = libres.find(x => !x.usado && fn(x)); if (e) e.usado = true; return e; };
+      const veces = {};
+      movs = movs.map(m => { const k = _bcoClave(m.fecha, m.importe, m.referencia, m.concepto); veces[k] = (veces[k] || 0) + 1; return { ...m, rep: veces[k], _k: k }; });
+      movs.forEach(m => { if (tomar(x => x.k === m._k)) { m.dup = true; m.dupExacto = true; } });
+      movs.forEach(m => { if (!m.dup && tomar(x => x.f === m.fecha && x.c === centavos(m.importe) && (x.s === 0 || x.s === Math.sign(m.importe)))) m.dup = true; });
+      // Parecidos cargados A MANO en días cercanos (ej. el cobro se registró con otra fecha):
+      // no se destildan, solo se avisa.
+      movs.forEach(m => {
+        if (m.dup) return;
+        const e = tomar(x => x.manual && x.c === centavos(m.importe) && x.s === Math.sign(m.importe) && Math.abs(new Date(x.f) - new Date(m.fecha)) <= 5 * 86400000);
+        if (e) m.parecido = { fecha: e.f, concepto: e.con || '' };
       });
-    } catch {}
+      movs = movs.map(({ _k, ...m }) => m);
+      saldoSistema = await _bcoSaldoSistema(cuenta, cierreHasta);
+      ultimoCargado = yaCargados.filter(_bcoEsImportado).reduce((a, e) => (_bcoDia(e.fecha) > a ? _bcoDia(e.fecha) : a), '') || null;
+    } catch (e) { console.warn('parse-resumen duplicados:', e.message); }
+    // Días hábiles que quedaron entre lo último importado y el comienzo de este archivo.
+    const diasFaltantes = [];
+    const arranca = encab?.desde || (movs[0] && movs[0].fecha) || null;
+    if (ultimoCargado && arranca && arranca > ultimoCargado) {
+      for (let t = Date.parse(ultimoCargado) + 86400000; t < Date.parse(arranca) && diasFaltantes.length < 40; t += 86400000) {
+        const d = new Date(t); if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) diasFaltantes.push(d.toISOString().slice(0, 10));
+      }
+    }
 
     // Verificar que el resumen sea de la cuenta elegida (por número de cuenta).
     const soloDig = (s) => String(s || '').replace(/\D/g, '');
@@ -26531,6 +26574,8 @@ app.post('/api/banco-cuentas/:id/parse-resumen', requireCompany, requirePermissi
       alerta,
       saldoBanco,   // saldo de cierre REAL del banco (contempla la convención de la columna)
       saldoBancoConfiable,  // true = pudimos verificar el encadenamiento de saldos; false = no sugerir ajuste
+      cierreHasta, saldoSistema, // saldo del sistema ANTES de importar, hasta ese día (null = todo)
+      ultimoCargado, arranca, diasFaltantes,
       movimientos: movs,
     });
   } catch (e) { next(e); }
@@ -26574,6 +26619,11 @@ async function _matchChequesDesdeBanco(companyId, movs) {
   return n;
 }
 
+// Clave de deduplicado: fecha + importe + referencia + concepto (todo junto, para no
+// descartar por error dos movimientos legítimos del mismo día e importe).
+function _bcoClave(fechaISO, monto, ref, con) {
+  return `${fechaISO}|${Math.round(Math.abs(Number(monto) || 0) * 100)}|${String(ref || '').trim()}|${String(con || '').toUpperCase().replace(/\s+/g, ' ').trim()}`;
+}
 // Paso 2: crear los movimientos revisados. Deduplica contra los ya cargados
 // (misma fecha + importe + referencia/concepto) y respeta la conciliación.
 app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePermission('finanzas:create'), async (req, res, next) => {
@@ -26585,11 +26635,11 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
     if (!items.length) return res.status(400).json({ ok: false, error: 'No hay movimientos para importar.' });
     // Movimientos ya existentes de la cuenta (para deduplicar).
     const existentes = await prisma.bancoMovimiento.findMany({ where: { companyId: cuenta.companyId, cuentaId: cuenta.id }, select: { fecha: true, monto: true, referencia: true, concepto: true } });
-    const norm = (s) => String(s || '').toUpperCase().replace(/\s+/g, ' ').trim();
-    // Clave de deduplicado: fecha + importe + referencia + concepto (todo junto, para
-    // no descartar por error dos movimientos legítimos del mismo día e importe).
-    const keyOf = (fechaISO, monto, ref, con) => `${fechaISO}|${Math.round(monto*100)}|${(ref||'').trim()}|${norm(con)}`;
-    const vistos = new Set(existentes.map(e => keyOf((e.fecha instanceof Date ? e.fecha.toISOString() : String(e.fecha)).slice(0,10), Number(e.monto||0), e.referencia, e.concepto)));
+    // Cuántos iguales hay ya cargados. Si el banco trae el MISMO renglón dos veces (dos comisiones
+    // iguales, dos cheques rechazados por el mismo importe) se cargan los dos: solo se saltean
+    // tantos como ya existan. "rep" = qué repetición era en el archivo completo.
+    const yaHay = {}, enviados = {};
+    for (const e of existentes) { const k = _bcoClave(_bcoDia(e.fecha), Number(e.monto || 0), e.referencia, e.concepto); yaHay[k] = (yaHay[k] || 0) + 1; }
     const importLote = 'imp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     const resumen = { creados: 0, duplicados: 0, omitidos: 0, bloqueados: 0 };
     const crear = [];
@@ -26619,12 +26669,12 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
       const monto = Math.abs(imp);
       const con = String(it.concepto || 'Movimiento').trim();
       const ref = String(it.referencia || '').trim();
-      const k = keyOf(fechaISO, monto, ref, con);
-      if (vistos.has(k)) { resumen.duplicados++; continue; }
+      const k = _bcoClave(fechaISO, monto, ref, con);
+      enviados[k] = (enviados[k] || 0) + 1;
+      if (Math.max(Number(it.rep) || 0, enviados[k]) <= (yaHay[k] || 0)) { resumen.duplicados++; continue; }
       const fechaD = new Date(fechaISO + 'T00:00:00');
       const bloq = await _conciliacionBloqueo(cuenta.companyId, cuenta.id, fechaD);
       if (bloq) { resumen.bloqueados++; continue; }
-      vistos.add(k);
       // saldoBanco: el saldo de la cuenta segun el banco DESPUES de este movimiento (columna
       // Saldo del resumen). Es la fuente de verdad exacta: lo mostramos tal cual, sin recalcular,
       // asi el saldo por fila SIEMPRE coincide con el banco (evita el desfase por orden intradia).
@@ -26656,11 +26706,87 @@ app.post('/api/banco-cuentas/:id/import-movimientos', requireCompany, requirePer
     // (propios entregados) o acreditó (terceros depositados), de forma conservadora.
     try { resumen.chequesActualizados = await _matchChequesDesdeBanco(cuenta.companyId, crear); } catch { resumen.chequesActualizados = 0; }
     // Sólo devolvemos el lote si realmente creó algo (para poder deshacer).
-    res.json({ ok: true, resumen, importLote: crear.length ? importLote : null });
+    const saldoSistema = await _bcoSaldoSistema(cuenta, req.body?.cierreHasta ? String(req.body.cierreHasta).slice(0, 10) : null);
+    res.json({ ok: true, resumen, importLote: crear.length ? importLote : null, saldoSistema });
   } catch (e) { next(e); }
 });
 
 // Listar las últimas importaciones de una cuenta (para poder deshacerlas).
+// 🔎 CONTROL: busca por qué el saldo no coincide con el banco. Junta lo importado del resumen
+// con lo cargado a mano (cobros, pagos, cheques) y muestra lo que parece estar DOS veces.
+app.get('/api/banco-cuentas/:id/control', requireCompany, requirePermission('finanzas:read'), async (req, res, next) => {
+  try {
+    const cids = await _cidsGrupo(req);
+    const cuenta = await prisma.bancoCuenta.findFirst({ where: { id: req.params.id, companyId: { in: cids } } });
+    if (!cuenta) return res.status(404).json({ ok: false, error: 'Cuenta no encontrada' });
+    const desde = new Date(Date.now() - (Math.min(Number(req.query.dias) || 90, 400)) * 86400000);
+    const movs = await prisma.bancoMovimiento.findMany({
+      where: { companyId: cuenta.companyId, cuentaId: cuenta.id, fecha: { gte: desde } },
+      select: { id: true, fecha: true, tipo: true, concepto: true, monto: true, contraparte: true, importLote: true, observaciones: true, saldoBanco: true, createdAt: true, referencia: true, chequeId: true },
+      orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }],
+    });
+    const it = movs.map(m => ({ ...m, _s: _bcoSigno(m.tipo), _c: Math.round(Number(m.monto || 0) * 100), _t: Date.parse(_bcoDia(m.fecha)) })).filter(m => m._s && m._c);
+    const banco = it.filter(_bcoEsImportado);
+    const noImportados = it.filter(m => !_bcoEsImportado(m));
+    const manual = noImportados.filter(m => m.saldoBanco == null && !/\[unido al resumen\]/.test(m.observaciones || ''));
+    const dias = (a, b) => Math.round(Math.abs(a._t - b._t) / 86400000);
+    const usados = new Set();
+    const ver = (m) => ({ id: m.id, fecha: m.fecha, concepto: m.concepto, contraparte: m.contraparte, monto: Number(m.monto), signo: m._s, createdAt: m.createdAt });
+    // 1) El mismo movimiento, una vez a mano y otra del resumen (hasta 5 días de diferencia).
+    const cand = [];
+    for (const m of manual) for (const b of banco) if (m._c === b._c && m._s === b._s && dias(m, b) <= 5) cand.push({ m, b, d: dias(m, b) });
+    cand.sort((x, y) => x.d - y.d || y.b._t - x.b._t || new Date(y.m.createdAt) - new Date(x.m.createdAt));
+    const parejas = [];
+    for (const c of cand) { if (usados.has(c.m.id) || usados.has(c.b.id)) continue; usados.add(c.m.id); usados.add(c.b.id); parejas.push({ manual: ver(c.m), banco: ver(c.b), dias: c.d }); }
+    // 2) Lo mismo cargado a mano dos veces (mismo contacto/concepto, importe y día). Si tienen distinta
+    //    referencia o cheque son operaciones distintas (ej. cuatro cheques iguales vendidos por separado).
+    const dobles = [];
+    for (const m of manual) {
+      if (usados.has(m.id)) continue;
+      // (también contra los que ya se unieron al resumen: el que quedó suelto es el que sobra)
+      const o = noImportados.find(x => x.id !== m.id && !dobles.some(d => d.sobra.id === x.id) && x._c === m._c && x._s === m._s && x._t === m._t && (x.contraparte || x.concepto) === (m.contraparte || m.concepto) && (x.referencia || '') === (m.referencia || '') && (x.chequeId || '') === (m.chequeId || ''));
+      if (o) { usados.add(m.id); dobles.push({ sobra: ver(m), otro: ver(o) }); }
+    }
+    // 3) El banco acreditó junto lo que a mano se cargó en dos (ej. dos cheques en un depósito).
+    const sumas = [];
+    for (const b of banco) {
+      if (usados.has(b.id)) continue;
+      const libres = manual.filter(m => !usados.has(m.id) && m._s === b._s && m._c < b._c && dias(m, b) <= 4);
+      let par = null;
+      for (let i = 0; i < libres.length && !par; i++) for (let j = i + 1; j < libres.length; j++) if (libres[i]._c + libres[j]._c === b._c) { par = [libres[i], libres[j]]; break; }
+      if (par) { par.forEach(x => usados.add(x.id)); usados.add(b.id); sumas.push({ manuales: par.map(ver), banco: ver(b) }); }
+    }
+    const ultimo = banco.reduce((a, m) => (_bcoDia(m.fecha) > a ? _bcoDia(m.fecha) : a), '') || null;
+    res.json({ ok: true, data: { saldo: await _bcoSaldoSistema(cuenta, null), moneda: cuenta.moneda, ultimoImportado: ultimo, parejas, dobles, sumas } });
+  } catch (e) { next(e); }
+});
+// Unir un movimiento cargado a mano con su gemelo del resumen: queda UNO solo, el cargado a mano
+// (que tiene el contacto y el recibo), con el dato del banco. Se borra el renglón importado.
+app.post('/api/banco-cuentas/:id/unir', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
+  try {
+    const cids = await _cidsGrupo(req);
+    const cuenta = await prisma.bancoCuenta.findFirst({ where: { id: req.params.id, companyId: { in: cids } } });
+    if (!cuenta) return res.status(404).json({ ok: false, error: 'Cuenta no encontrada' });
+    const ids = Array.isArray(req.body?.manualIds) ? [...new Set(req.body.manualIds.map(String))] : [];
+    const w = { companyId: cuenta.companyId, cuentaId: cuenta.id };
+    const b = await prisma.bancoMovimiento.findFirst({ where: { ...w, id: String(req.body?.bancoId || '') } });
+    const ms = ids.length ? await prisma.bancoMovimiento.findMany({ where: { ...w, id: { in: ids } } }) : [];
+    if (!b || !ms.length || ms.length !== ids.length) return res.status(404).json({ ok: false, error: 'Alguno de los movimientos ya no existe. Volvé a abrir el control.' });
+    const c = (m) => Math.round(Number(m.monto || 0) * 100) * _bcoSigno(m.tipo);
+    if (!_bcoEsImportado(b) || ms.some(_bcoEsImportado) || ms.reduce((a, m) => a + c(m), 0) !== c(b)) return res.status(400).json({ ok: false, error: 'Los importes no coinciden: no se pueden unir.' });
+    if (b.cuentaContraId) return res.status(400).json({ ok: false, error: 'El renglón del resumen es una transferencia entre cuentas propias: revisala a mano.' });
+    for (const m of [b, ...ms]) { const bloq = await _conciliacionBloqueo(cuenta.companyId, cuenta.id, m.fecha); if (bloq) return res.status(400).json({ ok: false, error: `El mes ${bloq.periodo} está conciliado. Reabrí la conciliación para unirlos.` }); }
+    await prisma.$transaction(async (tx) => {
+      for (const m of ms) await tx.bancoMovimiento.update({ where: { id: m.id }, data: {
+        fecha: b.fecha, ...(ms.length === 1 ? { saldoBanco: b.saldoBanco } : {}),
+        categoriaGastoId: m.categoriaGastoId || b.categoriaGastoId || null, clasificacion: m.clasificacion || b.clasificacion || null,
+        observaciones: [m.observaciones, `[unido al resumen] ${b.concepto || ''}`.trim()].filter(Boolean).join(' · '),
+      } });
+      await tx.bancoMovimiento.delete({ where: { id: b.id } });
+    });
+    res.json({ ok: true, saldo: await _bcoSaldoSistema(cuenta, null) });
+  } catch (e) { next(e); }
+});
 app.get('/api/banco-cuentas/:id/importaciones', requireCompany, requirePermission('finanzas:read'), async (req, res, next) => {
   try {
     const cids = await _cidsGrupo(req);
