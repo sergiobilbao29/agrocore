@@ -1674,6 +1674,19 @@ function tarjetaPicker(id) {
        <input id="${id}" class="input" placeholder="Ej: Visa Santander"/>
        <div class="text-[11px] text-amber-700 mt-1">⚠️ Para tener una lista fija, cargá tus tarjetas en Tesorería → Bancos → 💳 Tarjetas.</div>`;
 }
+// Igual que tarjetaPicker, con vencimiento e intereses. Se usa al PAGAR a un proveedor.
+function tarjetaPickerPago(id) {
+  return tarjetaPicker(id) + `<div class="grid grid-cols-2 gap-2 mt-2">
+      <div><label class="label">Vencimiento del pago</label><input id="${id}-venc" type="date" class="input"/></div>
+      <div><label class="label">Intereses $</label><input id="${id}-int" type="number" step="0.01" min="0" class="input" placeholder="0,00"/></div>
+    </div>
+    <div class="text-[11px] text-slate-500 mt-1">⏰ El vencimiento aparece en la Agenda. Los intereses <b>no</b> cambian lo que le pagás al proveedor: se suman a lo que le debés a la tarjeta.</div>`;
+}
+function tarjetaPagoDatos(id) {
+  const v = document.getElementById(id+'-venc')?.value || '';
+  const i = Number(document.getElementById(id+'-int')?.value || 0);
+  return { tarjetaVencimiento: v ? new Date(v+'T12:00:00').toISOString() : null, tarjetaInteres: i > 0 ? i : null };
+}
 // Marcas emisoras sugeridas para las tarjetas de crédito.
 const TARJETA_MARCAS = ['Visa','Mastercard','American Express','Cabal','Naranja X','Maestro','Tuya','Otra'];
 // Los datos extra de la tarjeta (número, titular, vencimiento, marca) se guardan
@@ -3204,6 +3217,15 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'2/1/2027',
+      titulo:'🐄 v2.499.94 — Compras: ahora podés cargar Liquidaciones de hacienda',
+      desc:'En <b>Compras → + Nueva factura de compra</b>, en <b>Comprobante</b>, aparecen las <b>Liquidaciones</b>: <b>de Compra</b> (la emite el consignatario), <b>de Compra Directa</b> (la emitís vos) y <b>de Venta Directa</b> (la emite el vendedor). Suman la deuda y el stock como una factura, y salen en el <b>Libro IVA</b> y en el archivo para ARCA con su código. <b>📥 Importar de ARCA</b> también las reconoce: antes las salteaba.' },
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'2/1/2027',
+      titulo:'📘 v2.499.94 — Exportar el Libro IVA Digital para ARCA vuelve a funcionar',
+      desc:'El botón que genera los <b>archivos para subir a ARCA</b> (ventas y compras) daba error en algunas instalaciones. Ya los genera en todas, con las liquidaciones de hacienda incluidas.' },
+    { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'2/1/2027',
+      titulo:'💳 v2.499.94 — Pago a proveedor con tarjeta: vencimiento e intereses',
+      desc:'Al pagarle a un proveedor con <b>tarjeta de crédito</b> (también si pagás con varios medios, en una compra de contado o en un flete) podés cargar el <b>vencimiento</b> y los <b>intereses</b>. El vencimiento va a la <b>Agenda</b>; los intereses se suman a lo que le debés a la tarjeta y no tocan la cuenta del proveedor. En los pagos que ya estaban cargados, abrí la tarjeta y tocá <b>✏️</b>.' },
     { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'31/12/2026',
       titulo:'🎫 v2.499.93 — Carga de ticket: los canjes ahora muestran los kilos que retira el cliente',
       desc:'En la lista de <b>Carga de ticket</b>, un canje donde el cliente <b>solo retiraba</b> producto figuraba con <b>0 kg</b> (el dato estaba bien guardado y en la cuenta del cliente se veía). Ahora cada canje muestra lo que <b>Entra</b> (grano) y lo que <b>Retira</b> (producto), y arriba el total está separado en <b>kilos que entraron</b> y <b>kilos que salieron</b>. Además, en computadoras con <b>Windows viejo</b> donde los íconos se veían como cuadraditos, el sistema ahora intenta cargarlos desde internet.' },
@@ -20436,6 +20458,24 @@ async function rcReporteNoFacturado(){
     footer:`<button class="btn btn-secondary" onclick="closeModal2()">Cerrar</button>` });
 }
 
+// Clases de comprobante de compra (las liquidaciones funcionan como una factura).
+const COMPRA_LIQ = {
+  liq_compra:        { t:'Liquidación de Compra',         l:['A','B'],     h:'la emite el <b>consignatario</b>' },
+  liq_directa:       { t:'Liquidación de Compra Directa', l:['A','B','C'], h:'la emitís <b>vos</b>, sin consignatario' },
+  liq_venta_directa: { t:'Liquidación de Venta Directa',  l:['A','B'],     h:'la emite el <b>vendedor</b>' },
+  liquidacion:       { t:'Liquidación (otra)',            l:['A','B'],     h:'código genérico de ARCA' },
+};
+function compClaseTxt(c){ return COMPRA_LIQ[c]?.t || ({nota_credito:'Nota de Crédito',nota_debito:'Nota de Débito'})[c] || 'Factura'; }
+function compClaseOk(c){ return (c==='nota_credito'||c==='nota_debito'||COMPRA_LIQ[c]) ? c : 'factura'; }
+function compClaseUI(){
+  const c = $('#f-clase')?.value, q = COMPRA_LIQ[c], el = $('#comp-clase-hint');
+  if (el) el.innerHTML = q ? `🐄 <b>${q.t}</b>: ${q.h}. Suma la deuda y el stock igual que una factura, y va al Libro IVA con su código de ARCA. La hacienda lleva <b>10,5%</b> de IVA.` : '';
+  // La hacienda va al 10,5%: lo proponemos en los renglones que todavía están vacíos.
+  if (q) { $$('#fi-tbody tr[data-fi]').forEach(tr => {
+    const a = tr.querySelector('[data-f="alicuotaIva"]');
+    if (a && a.value==='21' && !Number(tr.querySelector('[data-f="precioUnit"]')?.value||0)) a.value = '10.5';
+  }); if (typeof factRecalc==='function') factRecalc(); }
+}
 pages.compras = async function() {
   setHeader('Movimientos de compras', 'Facturas de compra y pagos (órdenes de pago)');
   if (!can('finanzas:read') && !can('compras:read')) { $('#page-body').innerHTML = stubPage('compras','Compras'); return; }
@@ -20476,7 +20516,7 @@ pages.compras = async function() {
       kind:'factura', id:r.id, fecha:r.fecha, proveedorId:r.proveedorId, pagada:r.pagada,
       proveedorNombre:r.proveedor?.razonSocial||'—',
       concepto: _conceptoFac(r),
-      tipoKey: r.clase==='nota_credito'?'nc':(r.clase==='nota_debito'?'nd':'factura'),
+      tipoKey: r.clase==='nota_credito'?'nc':(r.clase==='nota_debito'?'nd':(COMPRA_LIQ[r.clase]?'liq':'factura')), clase:r.clase,
       moneda:r.moneda, total:r.total, cotizacion:r.cotizacion,
       esInterno:!!r.esInterno, numeroInterno:r.numeroInterno||null,
       comp: r.esInterno
@@ -20504,7 +20544,7 @@ pages.compras = async function() {
     // Snapshot normalizado para exportar / imprimir lo que está filtrado en pantalla.
     state._compraMovsExport = movs.map(m=>({
       fecha:m.fecha,
-      tipo: m.tipoKey==='nc'?'Nota de crédito':m.tipoKey==='nd'?'Nota de débito':m.tipoKey==='pago'?'Pago (OP)':'Factura',
+      tipo: m.tipoKey==='nc'?'Nota de crédito':m.tipoKey==='nd'?'Nota de débito':m.tipoKey==='pago'?'Pago (OP)':m.tipoKey==='liq'?compClaseTxt(m.clase):'Factura',
       comp: m.comp || '—',
       proveedor: m.proveedorNombre || '—',
       moneda: m.moneda || 'ARS',
@@ -20513,7 +20553,7 @@ pages.compras = async function() {
       // Signo para el saldo: facturas y ND suman; NC y pagos restan.
       signo: (m.tipoKey==='nc'||m.tipoKey==='pago') ? -1 : 1,
     }));
-    const badge = m => m.tipoKey==='nc'?'<span class="badge badge-yellow">NC</span>':m.tipoKey==='nd'?'<span class="badge badge-red">ND</span>':m.tipoKey==='pago'?'<span class="badge badge-blue">Pago OP</span>':'<span class="badge badge-green">Factura</span>';
+    const badge = m => m.tipoKey==='nc'?'<span class="badge badge-yellow">NC</span>':m.tipoKey==='nd'?'<span class="badge badge-red">ND</span>':m.tipoKey==='pago'?'<span class="badge badge-blue">Pago OP</span>':m.tipoKey==='liq'?`<span class="badge badge-yellow" title="${compClaseTxt(m.clase)}">🐄 Liquidación</span>`:'<span class="badge badge-green">Factura</span>';
     $('#comp-table').innerHTML = `
       <table class="data">
         <thead><tr><th>Fecha</th><th>Tipo</th><th>Comprobante</th><th>Proveedor</th><th>Concepto</th><th class="text-right">Total</th><th></th></tr></thead>
@@ -20568,7 +20608,7 @@ pages.compras = async function() {
         </div>
         <div><label class="label">Tipo</label>
           <select id="cm-tipo" class="input">
-            ${[['','Todos'],['factura','Factura'],['nc','Nota de crédito'],['nd','Nota de débito'],['pago','Pago (OP)']].map(([v,l])=>`<option value="${v}" ${v===state.compraFilter.tipo?'selected':''}>${l}</option>`).join('')}
+            ${[['','Todos'],['factura','Factura'],['liq','Liquidación'],['nc','Nota de crédito'],['nd','Nota de débito'],['pago','Pago (OP)']].map(([v,l])=>`<option value="${v}" ${v===state.compraFilter.tipo?'selected':''}>${l}</option>`).join('')}
           </select>
         </div>
         <div><label class="label">Estado de pago</label>
@@ -20835,12 +20875,14 @@ async function compForm(pre) {
           <div class="text-[11px] text-slate-500 pb-2">Automático y editable. Después lo podés buscar por este número.</div>
         </div>
       </div>`:''}
+      <div id="comp-clase-hint" class="text-xs text-amber-800 mb-2"></div>
       <div id="fc-fiscal-grid" class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-3">
         <div><label class="label">Comprobante *</label>
-          <select id="f-clase" class="input">
+          <select id="f-clase" class="input" onchange="compClaseUI()">
             <option value="factura">🧾 Factura</option>
             <option value="nota_credito">↩️ Nota de Crédito</option>
             <option value="nota_debito">↪️ Nota de Débito</option>
+            <optgroup label="Liquidación (hacienda)">${Object.entries(COMPRA_LIQ).map(([v,q])=>`<option value="${v}">🐄 ${q.t}</option>`).join('')}</optgroup>
           </select>
         </div>
         <div><label class="label">Tipo *</label>
@@ -20961,7 +21003,7 @@ async function compForm(pre) {
   setTimeout(async () => {
     if (pre) {
       const sv=(id,v)=>{ const el=document.getElementById(id); if(el&&v!=null&&v!=='') el.value=v; };
-      sv('f-clase', pre.clase||'factura'); sv('f-tipo', pre.tipo); sv('f-pv', pre.puntoVenta); sv('f-nro', pre.numero);
+      sv('f-clase', compClaseOk(pre.clase)); setTimeout(compClaseUI,0); sv('f-tipo', pre.tipo); sv('f-pv', pre.puntoVenta); sv('f-nro', pre.numero);
       if(pre.fecha) sv('f-fec', String(pre.fecha).slice(0,10));
       sv('f-prov', pre.proveedorId||''); sv('f-obs', pre.observaciones||'');
       // Condición de pago real de la factura (antes quedaba en el default "Contado" al editar).
@@ -21212,7 +21254,7 @@ function compMetodoCambio() {
          <input id="comp-medio" class="input" placeholder="Ej: Mercado Pago, Billetera XX"/>
          <div class="text-[11px] text-amber-700 mt-1">⚠️ Para tener una lista fija, cargala en Configuración → Catálogos → Medios externos.</div>`;
   } else if (met === 'tarjeta') {
-    det.innerHTML = tarjetaPicker('comp-tarjeta');
+    det.innerHTML = tarjetaPickerPago('comp-tarjeta');
   }
 }
 // Etiqueta legible del ORIGEN de los datos importados (para que quede claro si salió del
@@ -21267,7 +21309,7 @@ async function compCargarDesdePDF(input) {
 
     // Autopoblar campos
     const setVal = (id, valor) => { const el = document.getElementById(id); if (el && valor != null && valor !== '') el.value = valor; };
-    setVal('f-clase', d.clase && ['factura','nota_credito','nota_debito'].includes(d.clase) ? d.clase : 'factura');
+    setVal('f-clase', compClaseOk(d.clase)); setTimeout(compClaseUI, 0);
     setVal('f-tipo', d.tipoCmpLetra || 'A');
     setVal('f-pv', d.puntoVenta || 1);
     setVal('f-nro', d.numero || 1);
@@ -21352,7 +21394,7 @@ async function compCargarDesdePDF(input) {
 
     // Mensaje y, si no hay proveedor matcheado pero hay CUIT + razón social, ofrecer crearlo
     if (msg) {
-      const _claseLbl = d.clase === 'nota_credito' ? 'Nota de Crédito' : d.clase === 'nota_debito' ? 'Nota de Débito' : d.clase === 'recibo' ? 'Recibo' : 'Factura';
+      const _claseLbl = d.clase === 'recibo' ? 'Recibo' : compClaseTxt(d.clase);
       const tipoStr = `${_claseLbl}${d.tipoCmpLetra ? ' ' + d.tipoCmpLetra : ''}`;
       const avisoNC = (d.clase === 'nota_credito' || d.clase === 'nota_debito')
         ? `<div class="mt-2 p-2 bg-amber-50 border border-amber-300 rounded text-amber-900 text-xs">⚠️ El PDF es una <b>${_claseLbl}</b>, no una factura. Se cargaron los datos, pero tené en cuenta que una Nota de Crédito <b>resta</b> deuda y una de Débito la <b>suma</b>. Ajustá el importe/registro según corresponda.</div>`
@@ -21557,7 +21599,7 @@ async function compMultiRegistrar(){
     const d = it.data;
     const provId = mp.provFijo || it.provId || null;
     const letra = ['A','B','C','E'].includes(d.tipoCmpLetra) ? d.tipoCmpLetra : 'A';
-    const clase = ['factura','nota_credito','nota_debito'].includes(d.clase) ? d.clase : 'factura';
+    const clase = compClaseOk(d.clase);
     const neto = d.netoGravado || (d.total ? d.total/1.21 : 0);
     const alic = d.iva21 ? 21 : d.iva105 ? 10.5 : d.iva27 ? 27 : 21;
     const _monMap = { PES:'ARS', DOL:'USD', '060':'EUR', EUR:'EUR', USD:'USD', ARS:'ARS' };
@@ -21713,7 +21755,7 @@ async function _compRegistrarPagoContado(facturaId, data, proveedorId) {
   if (metodo === 'cheque')   { const v = document.getElementById('comp-cheque')?.value || null; if (!v) throw new Error('Elegí el cheque a entregar. Si no aparece, cargalo en Tesorería → Cheques (queda en cartera).'); pagoBody.chequeId = v; }
   if (metodo === 'transferencia') { const v = document.getElementById('comp-banco')?.value || null; if (!v) throw new Error('Elegí la cuenta bancaria de donde sale la transferencia.'); pagoBody.bancoCuentaId = v; }
   if (metodo === 'externo')  { const v = document.getElementById('comp-medio')?.value || null; if (!v) throw new Error('Elegí (o escribí) el medio externo.'); pagoBody.cajaOrigen = v; }
-  if (metodo === 'tarjeta')  { const v = document.getElementById('comp-tarjeta')?.value || null; if (!v) throw new Error('Elegí la tarjeta.'); pagoBody.cajaOrigen = v; }
+  if (metodo === 'tarjeta')  { const v = document.getElementById('comp-tarjeta')?.value || null; if (!v) throw new Error('Elegí la tarjeta.'); pagoBody.cajaOrigen = v; Object.assign(pagoBody, tarjetaPagoDatos('comp-tarjeta')); }
   await api('/api/pagos-proveedores', { method:'POST', body: JSON.stringify(pagoBody) });
   return true;
 }
@@ -21752,6 +21794,8 @@ async function compSave() {
   // Vencimientos cargados a mano o desde el PDF. El 1ro manda sobre la condición de pago.
   const vtos = (typeof compVtosGet === 'function') ? compVtosGet() : [];
   const vencimientoFecha = (vtos[0] && vtos[0].fecha) ? vtos[0].fecha : (ccFechaRaw || null);
+  const _liqC = COMPRA_LIQ[$('#f-clase')?.value];
+  if (_liqC && !document.getElementById('fc-interno')?.checked && !_liqC.l.includes($('#f-tipo').value)) return toast(`La ${_liqC.t} tiene que ser ${_liqC.l.join(' o ')}`,'warn');
   const data = {
     tipo: $('#f-tipo').value,
     clase: $('#f-clase')?.value || 'factura',
@@ -21891,7 +21935,7 @@ async function compVer(id) {
     const r = await api('/api/facturas-compra/'+id);
     const f = r.data;
     openModal({
-      title: `Compra ${f.tipo} ${String(f.puntoVenta).padStart(4,'0')}-${String(f.numero).padStart(8,'0')}`,
+      title: `${COMPRA_LIQ[f.clase]?COMPRA_LIQ[f.clase].t:'Compra'} ${f.tipo} ${String(f.puntoVenta).padStart(4,'0')}-${String(f.numero).padStart(8,'0')}`,
       size:'max-w-2xl',
       body: `
         <div class="grid grid-cols-2 gap-3 text-sm mb-3">
@@ -22018,7 +22062,7 @@ async function renderLibroIVA() {
               const parte = tab==='ventas' ? f.cliente : f.proveedor;
               return `<tr class="table-row">
                 <td>${fmtDate(f.fecha)}</td>
-                <td><span class="badge badge-blue">${esc(f.tipo)}</span></td>
+                <td><span class="badge badge-blue" ${COMPRA_LIQ[f.clase]?`title="${compClaseTxt(f.clase)}"`:''}>${COMPRA_LIQ[f.clase]?'Liq. ':''}${esc(f.tipo)}</span></td>
                 <td class="font-mono text-xs">${String(f.puntoVenta).padStart(4,'0')}-${String(f.numero).padStart(8,'0')}</td>
                 <td>${esc(parte?.razonSocial||'Consumidor final')}</td>
                 <td class="font-mono text-xs">${esc(parte?.cuit||'—')}</td>
@@ -22065,7 +22109,7 @@ function _libroIVAArmar() {
     });
     return {
       fecha: fmtDate(f.fecha),
-      tipo: f.tipo,
+      tipo: (COMPRA_LIQ[f.clase]?'Liq. ':'')+f.tipo,
       nro: `${String(f.puntoVenta).padStart(4,'0')}-${String(f.numero).padStart(8,'0')}`,
       contraparte: parte?.razonSocial || (tab==='ventas'?'Consumidor final':'—'),
       cuit: parte?.cuit || '',
@@ -26318,7 +26362,11 @@ function pagoLegRecursoHTML(metodo){
   }
   if (metodo==='tarjeta') {
     const tj=catByTipo(TARJETA_CAT_TIPO);
-    return `<select class="input text-sm" data-leg-caja><option value="">— Tarjeta —</option>${tj.map(t=>`<option value="${esc(t.nombre)}">💳 ${esc(t.nombre)}</option>`).join('')}</select>`;
+    return `<select class="input text-sm" data-leg-caja><option value="">— Tarjeta —</option>${tj.map(t=>`<option value="${esc(t.nombre)}">💳 ${esc(t.nombre)}</option>`).join('')}</select>${esPago?`
+      <div class="grid grid-cols-2 gap-1 mt-1">
+        <div><div class="text-[10px] text-slate-500">Vencimiento</div><input class="input text-sm" type="date" data-leg-tj-venc/></div>
+        <div><div class="text-[10px] text-slate-500">Intereses $</div><input class="input text-sm text-right" type="number" step="0.01" min="0" data-leg-tj-int placeholder="0,00"/></div>
+      </div>`:''}`;
   }
   if (metodo==='producto') {   // pago en especie como medio (maíz, soja, lechón faenado…)
     const prods=(state.cache.productos||[]).slice().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
@@ -26534,7 +26582,7 @@ function pagoCobroMetodoCambio(modo) {
       </select>
       ${!cuentas.length ? '<div class="text-xs text-amber-700 mt-1">No hay cuentas cargadas — cargá una en Tesorería → Bancos primero.</div>' : ''}`;
   } else if (metodo === 'tarjeta') {
-    cont.innerHTML = tarjetaPicker('pc-tarjeta');
+    cont.innerHTML = esPago ? tarjetaPickerPago('pc-tarjeta') : tarjetaPicker('pc-tarjeta');
   } else if (metodo === 'intercompany') {
     if (esPago) {
       // Pago cubierto por otra firma: sub-form con recurso (mueve la caja/cheque/banco de esa firma).
@@ -27289,7 +27337,15 @@ async function pagoCobroConfirmar(modo) {
       const mnt = Number(r.querySelector('[data-leg-monto]')?.value || 0);
       if (!mnt || mnt <= 0) continue;
       const leg = { metodo: m, monto: mnt };
-      if (m === 'efectivo' || m === 'externo' || m === 'tarjeta') leg[cajaKey] = r.querySelector('[data-leg-caja]')?.value || null;
+      if (m === 'efectivo' || m === 'externo' || m === 'tarjeta') {
+        leg[cajaKey] = r.querySelector('[data-leg-caja]')?.value || null;
+        if (m === 'tarjeta' && esPago) {
+          if (!leg[cajaKey]) return toast('Elegí la tarjeta en la fila de tarjeta de crédito', 'warn');
+          const _v = r.querySelector('[data-leg-tj-venc]')?.value || '', _i = Number(r.querySelector('[data-leg-tj-int]')?.value || 0);
+          leg.tarjetaVencimiento = _v ? new Date(_v+'T12:00:00').toISOString() : null;
+          leg.tarjetaInteres = _i > 0 ? _i : null;
+        }
+      }
       else if (m === 'producto') {
         leg.productoPagoId = r.querySelector('[data-leg-prod]')?.value || null;
         leg.cantidadProducto = Number(r.querySelector('[data-leg-prod-cant]')?.value || 0) || null;
@@ -27364,6 +27420,7 @@ async function pagoCobroConfirmar(modo) {
     const _tj = document.getElementById('pc-tarjeta')?.value || null;
     if (!_tj) return toast('Elegí la tarjeta de crédito', 'warn');
     body[esPago ? 'cajaOrigen' : 'cajaDestino'] = _tj;
+    if (esPago) Object.assign(body, tarjetaPagoDatos('pc-tarjeta'));
   }
   if (metodo === 'transferencia') body.bancoCuentaId = document.getElementById('pc-banco')?.value || null;
   if (metodo === 'cheque') {
@@ -29160,7 +29217,7 @@ function viajeMarcarPagadoMetodo() {
       <select id="vmp-banco" class="input"><option value="">— Seleccionar —</option>${cuentas.map(x=>`<option value="${esc(x.id)}">${esc(x.banco)}${x.numero?' · '+esc(x.numero):''}</option>`).join('')}</select>
       ${!cuentas.length?'<div class="text-xs text-amber-700 mt-1">No hay cuentas — cargá una en Tesorería → Bancos.</div>':''}`;
   } else if (m === 'tarjeta') {
-    c.innerHTML = tarjetaPicker('vmp-tarjeta');
+    c.innerHTML = tarjetaPickerPago('vmp-tarjeta');
   } else if (m === 'cheque') {
     const enCartera = (state.cache.cheques||[]).filter(x=>/en[_ ]?cartera|emitido|depositado/i.test(x.estado||''));
     const defEx = enCartera.length>0;
@@ -29221,7 +29278,7 @@ async function viajeMarcarPagadoConfirmar(id) {
     const body = { proveedorId: prov.id, comprobantes, creditos: [], metodo, monto,
       fecha: new Date(fecha).toISOString(), observaciones: 'Pago flete viaje ' + id + (obs?' · '+obs:'') };
     if (metodo==='efectivo') body.cajaOrigen = document.getElementById('vmp-caja')?.value || null;
-    if (metodo==='tarjeta') { body.cajaOrigen = document.getElementById('vmp-tarjeta')?.value?.trim() || null; if(!body.cajaOrigen) return toast('Elegí la tarjeta de crédito','warn'); }
+    if (metodo==='tarjeta') { body.cajaOrigen = document.getElementById('vmp-tarjeta')?.value?.trim() || null; if(!body.cajaOrigen) return toast('Elegí la tarjeta de crédito','warn'); Object.assign(body, tarjetaPagoDatos('vmp-tarjeta')); }
     if (metodo==='transferencia') { body.bancoCuentaId = document.getElementById('vmp-banco')?.value || null; if(!body.bancoCuentaId) return toast('Elegí la cuenta bancaria','warn'); }
     if (metodo==='cheque') {
       const nuevoVis = document.getElementById('vmp-ch-nu') && !document.getElementById('vmp-ch-nu').classList.contains('hidden');
@@ -29723,7 +29780,7 @@ function viajeFacPagarMetodoCambio() {
       </select>
       ${!cuentas.length ? '<div class="text-xs text-amber-700 mt-1">No hay cuentas cargadas — cargá una en Tesorería → Bancos primero.</div>' : ''}`;
   } else if (metodo === 'tarjeta') {
-    cont.innerHTML = tarjetaPicker('vfp-tarjeta');
+    cont.innerHTML = tarjetaPickerPago('vfp-tarjeta');
   }
 }
 async function viajeFacturarYPagarConfirmar() {
@@ -29779,7 +29836,7 @@ async function viajeFacturarYPagarConfirmar() {
         observaciones: 'Pago flete viaje ' + viajeId + (obs ? ' · ' + obs : ''),
       };
       if (metodo === 'efectivo')      pagoBody.cajaOrigen    = document.getElementById('vfp-caja')?.value || null;
-      if (metodo === 'tarjeta')       pagoBody.cajaOrigen    = document.getElementById('vfp-tarjeta')?.value?.trim() || null;
+      if (metodo === 'tarjeta')       { pagoBody.cajaOrigen = document.getElementById('vfp-tarjeta')?.value?.trim() || null; Object.assign(pagoBody, tarjetaPagoDatos('vfp-tarjeta')); }
       if (metodo === 'cheque')        pagoBody.chequeId      = document.getElementById('vfp-cheque')?.value || null;
       if (metodo === 'transferencia') pagoBody.bancoCuentaId = document.getElementById('vfp-banco')?.value || null;
       if (metodo === 'efectivo'      && !pagoBody.cajaOrigen)    throw new Error('Elegí la caja de efectivo');
@@ -50129,7 +50186,8 @@ function tarjetaMovRender() {
         <tbody>
           ${movs.map(m => {
             const esPago = m.tipo === 'ingreso';
-            const esGastoTj = !esPago && (m.articuloTipo || m.vencimiento || m.interes);
+            const esPagoProv = !esPago && !m.articuloTipo && /^Pago a /.test(m.concepto||'');
+            const esGastoTj = !esPago && !esPagoProv && (m.articuloTipo || m.vencimiento || m.interes);
             const obs = (m.observaciones||'').split(' · ').filter(p=>!/^Categor[ií]a:/i.test(p.trim())&&!/^Tarjeta:/i.test(p.trim())).join(' · ');
             const hoy0 = new Date(); hoy0.setHours(0,0,0,0);
             const vencido = m.vencimiento && new Date(m.vencimiento) < hoy0;
@@ -50146,6 +50204,7 @@ function tarjetaMovRender() {
                 ${(can('finanzas:create')&&!esPago&&m.vencimiento&&!m.vencimientoPagadoEn)?`<button class="btn btn-ghost text-xs text-emerald-700" title="Pagar este vencimiento: sale la plata de la cuenta/caja que elijas y baja el saldo de la tarjeta" onclick='tarjetaGastoPagar(${JSON.stringify(m.id)},${JSON.stringify(state._tjCardId)})'>💵 Pagar</button>`:''}
                 ${(can('finanzas:update')&&m.vencimientoPagadoEn)?`<button class="btn btn-ghost text-xs" title="Deshacer el pago de este vencimiento" onclick='tarjetaGastoDeshacerPago(${JSON.stringify(m.id)},${JSON.stringify(state._tjCardId)})'>↩️</button>`:''}
                 ${(can('finanzas:update')&&esGastoTj)?`<button class="btn btn-ghost text-xs" title="Editar gasto" onclick='tarjetaGastoForm(${JSON.stringify(state._tjCardId)},${JSON.stringify(m.id)})'>✏️</button>`:''}
+                ${(can('finanzas:update')&&esPagoProv&&!m.vencimientoPagadoEn)?`<button class="btn btn-ghost text-xs" title="Cargar o corregir vencimiento e intereses" onclick='tarjetaVencForm(${JSON.stringify(m.id)})'>✏️</button>`:''}
                 ${can('finanzas:delete')?`<button class="btn btn-ghost text-xs text-red-600" title="Eliminar movimiento" onclick='tarjetaMovDel(${JSON.stringify(m.id)})'>🗑️</button>`:''}
               </td>
             </tr>`;
@@ -50667,6 +50726,28 @@ async function tarjetaResumenDel(resumenId, cardId) {
   if (!confirm('¿Eliminar este resumen? Si estaba pagado, también se borran los movimientos generados.')) return;
   try { await api('/api/resumenes-tarjeta/'+resumenId, { method:'DELETE' }); toast('Resumen eliminado','success'); tarjetaResumenes(cardId); }
   catch (e) { toast(e.message,'error'); }
+}
+// Vencimiento e intereses de un PAGO A PROVEEDOR hecho con tarjeta. El importe y el detalle
+// no se tocan desde acá: salen de la orden de pago.
+function tarjetaVencForm(id) {
+  const m = (state._tjMovsAll||[]).find(x => x.id === id);
+  if (!m) return toast('Movimiento no encontrado','error');
+  openModal({ title:'✏️ Vencimiento e intereses', size:'max-w-md',
+    body:`<div class="text-sm bg-slate-50 border border-slate-200 rounded p-2 mb-3"><b>${esc(m.concepto||'')}</b> · ${fmtDate(m.fecha)} · ${fmtMon(m.moneda||'ARS', m.monto)}</div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="label">Vencimiento del pago</label><input id="tjv-venc" type="date" class="input" value="${m.vencimiento?String(m.vencimiento).slice(0,10):''}"/></div>
+        <div><label class="label">Intereses $</label><input id="tjv-int" type="number" step="0.01" min="0" class="input" value="${m.interes||''}" placeholder="0,00"/></div>
+      </div>
+      <div class="text-[11px] text-slate-500 mt-2">El vencimiento va a la Agenda y los intereses se suman a lo que le debés a la tarjeta. La cuenta del proveedor no cambia.</div>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='tarjetaVencSave(${JSON.stringify(id)})'>💾 Guardar</button>` });
+}
+async function tarjetaVencSave(id) {
+  const v = document.getElementById('tjv-venc')?.value || '', i = Number(document.getElementById('tjv-int')?.value||0);
+  if (i < 0) return toast('El interés no puede ser negativo','warn');
+  try {
+    await api('/api/efectivo/'+id, { method:'PUT', body: JSON.stringify({ vencimiento: v ? new Date(v+'T12:00:00').toISOString() : null, interes: i || null }) });
+    toast('Guardado','success'); closeModal(); tarjetaVerMovs(state._tjCardId);
+  } catch (e) { toast(e.message,'error'); }
 }
 async function tarjetaMovDel(id) {
   if (!confirm('¿Eliminar este movimiento de la tarjeta?')) return;

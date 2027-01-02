@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.93';
+const AGROCORE_VERSION = '2.499.94';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -1733,7 +1733,7 @@ async function _matchRecursoPago(companyId, metodo, prov, monto, fecha) {
   const near = { gte: d0, lt: d1 }; const aprox = { gte: monto - 1, lte: monto + 1 };
   const nom = prov.razonSocial || '';
   try {
-    if (metodo === 'efectivo') { const r = await prisma.efectivo.findMany({ where: { companyId, tipo:'egreso', concepto: 'Pago a ' + nom, monto: aprox, fecha: near } }); if (r.length === 1) return { tipo:'efectivo', id:r[0].id }; }
+    if (['efectivo', 'tarjeta', 'externo'].includes(metodo)) { const r = await prisma.efectivo.findMany({ where: { companyId, tipo:'egreso', concepto: 'Pago a ' + nom, monto: aprox, fecha: near } }); if (r.length === 1) return { tipo:'efectivo', id:r[0].id }; }
     else if (metodo === 'transferencia') { const r = await prisma.bancoMovimiento.findMany({ where: { companyId, tipo:'transferencia_out', concepto: 'Pago a ' + nom, monto: aprox, fecha: near } }); if (r.length === 1) return { tipo:'banco', id:r[0].id }; }
     else if (metodo === 'cheque') { const r = await prisma.cheque.findMany({ where: { companyId, monto: aprox, estado: { in:['entregado','endosado'] }, OR:[{ enPoderDe: nom }, { beneficiario: nom }] } }); if (r.length === 1) return { tipo:'cheque', id:r[0].id, chTipo:r[0].tipo }; }
   } catch (e) { /* si falla el match, se revisa a mano */ }
@@ -1863,6 +1863,12 @@ app.post('/api/documentos/:id/revertir', requireCompany, requirePermission('fina
     let link = op._link;
     if (!link && op.metodo && Number(doc.total||0) > 0.01) {
       link = await _matchRecursoPago(companyId, op.metodo, { razonSocial: doc.contactoNombre }, Number(doc.total||0), doc.fecha);
+    }
+    // Pago con tarjeta cuyo vencimiento ya se le pago a la tarjeta: primero hay que
+    // deshacer ese pago, si no quedaria plata salida del banco sin el gasto que la origino.
+    if (link && link.tipo === 'efectivo') {
+      const _g = await prisma.efectivo.findFirst({ where: { id: link.id, companyId }, select: { vencimientoPagadoEn: true, caja: true } });
+      if (_g?.vencimientoPagadoEn) return res.status(400).json({ ok: false, error: `Este pago se hizo con la tarjeta ${_g.caja || ''} y su vencimiento ya figura pagado. Primero deshacé ese pago (↩️) en Tesorería → Bancos → Tarjetas → Movimientos.` });
     }
     const warns = [];
     await prisma.$transaction(async (tx) => {
@@ -7829,7 +7835,7 @@ app.post('/api/facturas-compra', requireCompany, requirePermission('compras:crea
     const schema = z.object({
       proveedorId: z.string().nullable().optional(),
       tipo: z.enum(['A', 'B', 'C', 'E']).optional(),      // opcional si es comprobante interno
-      clase: z.enum(['factura', 'nota_credito', 'nota_debito']).optional().default('factura'),
+      clase: z.enum(['factura', 'nota_credito', 'nota_debito', 'liq_compra', 'liq_directa', 'liq_venta_directa', 'liquidacion']).optional().default('factura'),
       puntoVenta: z.number().int().optional(),            // opcional si es comprobante interno
       numero: z.number().int().optional(),                // opcional si es comprobante interno
       esInterno: z.boolean().optional(),                  // true = comprobante interno (sin factura fiscal todavia)
@@ -7876,6 +7882,7 @@ app.post('/api/facturas-compra', requireCompany, requirePermission('compras:crea
     if (!_interno) {
       if (!input.tipo) return res.status(400).json({ ok: false, error: 'Falta el tipo de comprobante (A/B/C/E).' });
       if (input.puntoVenta == null || input.numero == null) return res.status(400).json({ ok: false, error: 'Falta el punto de venta o el número.' });
+      const _eLiq = _liqLetraError(input.clase, input.tipo); if (_eLiq) return res.status(400).json({ ok: false, error: _eLiq });
     }
     const _tipoFinal = _interno ? 'X' : input.tipo;
     const _pvFinal   = _interno ? 0 : input.puntoVenta;
@@ -7928,7 +7935,7 @@ app.post('/api/facturas-compra', requireCompany, requirePermission('compras:crea
         },
         include: { proveedor: true, items: true },
       });
-      if (_clase === 'factura') {
+      if (_claseComoFactura(_clase)) {
         // Factura: si NO está vinculada a un remito, entra stock (flujo directo de siempre).
         // Si SE vincula a remitos, el stock YA entró con el remito → no se vuelve a sumar.
         if (!_vincRemito) {
@@ -8079,12 +8086,39 @@ function _xlsxToMatrix(buf) {
   return rows;
 }
 
+// Clases de comprobante de COMPRA. Las liquidaciones (RG 3964) se comportan como una
+// factura (suman deuda, stock e IVA credito); lo que cambia es el codigo de ARCA:
+//   liq_compra        183/185      la emite el consignatario al comprador
+//   liq_directa       186/188/189  la emite el propio comprador (compra sin consignatario)
+//   liq_venta_directa 190/191      la emite el vendedor
+//   liquidacion       63/64        liquidacion generica
+function _claseLiq(c) { return ['liq_compra', 'liq_directa', 'liq_venta_directa', 'liquidacion'].includes(c); }
+function _claseComoFactura(c) { return !c || c === 'factura' || _claseLiq(c); }
+// Una liquidacion solo existe con ciertas letras: sin codigo de ARCA no puede ir al Libro IVA.
+function _liqLetraError(clase, tipo) {
+  if (!_claseLiq(clase) || _LIBRO_TIPO_COD[`${tipo}|${clase}`]) return null;
+  const ok = ['A', 'B', 'C'].filter(l => _LIBRO_TIPO_COD[`${l}|${clase}`]).join(' o ');
+  return `Ese tipo de liquidación no existe con letra ${tipo}: tiene que ser ${ok}.`;
+}
 const ARCA_TIPO_MAP = {
   1:['A','factura'], 2:['A','nota_debito'], 3:['A','nota_credito'],
   6:['B','factura'], 7:['B','nota_debito'], 8:['B','nota_credito'],
   11:['C','factura'], 12:['C','nota_debito'], 13:['C','nota_credito'],
   51:['M','factura'], 52:['M','nota_debito'], 53:['M','nota_credito'],
   19:['E','factura'], 20:['E','nota_debito'], 21:['E','nota_credito'],
+};
+// En COMPRAS se suman las liquidaciones (en ventas no: ahi tienen sus propios modulos).
+const ARCA_TIPO_MAP_COMPRAS = {
+  ...ARCA_TIPO_MAP,
+  183:['A','liq_compra'], 185:['B','liq_compra'],
+  186:['A','liq_directa'], 188:['B','liq_directa'], 189:['C','liq_directa'],
+  190:['A','liq_venta_directa'], 191:['B','liq_venta_directa'],
+  63:['A','liquidacion'], 64:['B','liquidacion'],
+};
+// Comprobantes que te emiten a vos pero documentan una VENTA tuya.
+const ARCA_COD_VENTA_PROPIA = {
+  60:'hacienda', 61:'hacienda', 62:'hacienda', 180:'hacienda', 182:'hacienda',
+  33:'cereal', 331:'cereal', 332:'cereal',
 };
 function _normHdr(s){ return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\./g,'').replace(/\s+/g,' ').trim(); }
 function _arcaNum(v){ if(v==null) return 0; let s=String(v).trim(); if(!s) return 0;
@@ -8128,13 +8162,13 @@ app.post('/api/facturas-compra/import-arca', requireCompany, requirePermission('
       try {
         const fecha = _arcaFecha(fechaRaw);
         const tipoCod = parseInt(String(get(row,'tipo')||'').match(/\d+/)?.[0] || '0', 10);
-        const map = ARCA_TIPO_MAP[tipoCod];
+        const map = ARCA_TIPO_MAP_COMPRAS[tipoCod];
         const pv = parseInt(String(get(row,'punto de venta')||'0').replace(/\D/g,'')||'0',10);
         const numero = parseInt(String(get(row,'numero desde')||'0').replace(/\D/g,'')||'0',10);
         const cae = String(get(row,'cod autorizacion')||'').trim();
         const cuitEmisor = String(get(row,'nro doc emisor')||'').replace(/\D/g,'');
         const razon = String(get(row,'denominacion emisor')||'').trim();
-        if(!map){ resumen.omitidos++; detalle.push({ fila:r+1, estado:'omitido', motivo:`Tipo ${tipoCod} no soportado`, ref:`${pv}-${numero}` }); continue; }
+        if(!map){ resumen.omitidos++; detalle.push({ fila:r+1, estado:'omitido', motivo: ARCA_COD_VENTA_PROPIA[tipoCod] ? `Es la liquidación de una VENTA tuya de ${ARCA_COD_VENTA_PROPIA[tipoCod]}, no una compra: cargala en Liquidaciones` : `Tipo ${tipoCod} no soportado`, ref:`${pv}-${numero}` }); continue; }
         if(propioCuit && cuitEmisor===propioCuit){ resumen.omitidos++; detalle.push({ fila:r+1, estado:'omitido', motivo:'El emisor sos vos (comprobante emitido)', ref:`${pv}-${numero}` }); continue; }
         // El receptor de un comprobante recibido tiene que ser esta empresa.
         const docRec = String(get(row,'nro doc receptor')||'').replace(/\D/g,'');
@@ -8142,7 +8176,7 @@ app.post('/api/facturas-compra/import-arca', requireCompany, requirePermission('
         if(propioCuit && tipoRec==='CUIT' && docRec.length===11 && docRec!==propioCuit){ resumen.omitidos++; detalle.push({ fila:r+1, estado:'omitido', motivo:'El receptor es otro CUIT (no es esta empresa)', ref:`${pv}-${numero}` }); continue; }
         const [letra, clase] = map;
         // dedupe dentro del archivo
-        const key = `${cuitEmisor}|${letra}|${pv}|${numero}`;
+        const key = `${cuitEmisor}|${letra}|${clase}|${pv}|${numero}`;
         if(vistos.has(key)){ resumen.duplicados++; detalle.push({ fila:r+1, estado:'duplicado', motivo:'Repetido en el archivo', ref:`${letra} ${pv}-${numero}`, proveedor:razon }); continue; }
         vistos.add(key);
         // Moneda
@@ -8170,7 +8204,11 @@ app.post('/api/facturas-compra/import-arca', requireCompany, requirePermission('
           else if(cuitEmisor && !prov.cuit) await tx.proveedor.update({ where:{ id:prov.id }, data:{ cuit:cuitEmisor } });
           // dedupe contra la base (índice único companyId+proveedorId+tipo+pv+numero)
           const dup = await tx.facturaCompra.findFirst({ where:{ companyId:req.companyId, proveedorId:prov.id, tipo:letra, puntoVenta:pv, numero } });
-          if(dup) return { _dup:true, proveedor: prov.razonSocial };
+          if(dup) {
+            // Mismo numero pero de OTRA clase: no es un duplicado, no lo escondemos como tal.
+            if((dup.clase||'factura')!==clase) throw new Error(`${prov.razonSocial} ya tiene cargado otro comprobante con ese mismo número (${letra} ${pv}-${numero}). Revisalo: si son dos distintos, cargá este a mano`);
+            return { _dup:true, proveedor: prov.razonSocial };
+          }
           // Ajuste para que subtotal+iva = Imp. Total exacto
           let calc = calcFactura(items);
           const dif = impTotal - calc.total;
@@ -8182,7 +8220,7 @@ app.post('/api/facturas-compra/import-arca', requireCompany, requirePermission('
             subtotal:calc.subtotal, iva:calc.iva, total:calc.total,
             items:{ create: calc.items },
           }, include:{ items:true } });
-          if(clase==='factura'){
+          if(_claseComoFactura(clase)){
             await crearCtaCteDesdeFactura(tx, { companyId:req.companyId, factura:f, contactoTipo:'proveedor', contactoId:prov.id, refPrefix:'FACC', motivo:'Compra' });
           } else {
             const esNC = clase==='nota_credito';
@@ -8209,7 +8247,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
     const schema = z.object({
       proveedorId: z.string().nullable().optional(),
       tipo: z.enum(['A', 'B', 'C', 'E']).optional(),      // opcional si es comprobante interno
-      clase: z.enum(['factura', 'nota_credito', 'nota_debito']).optional().default('factura'),
+      clase: z.enum(['factura', 'nota_credito', 'nota_debito', 'liq_compra', 'liq_directa', 'liq_venta_directa', 'liquidacion']).optional().default('factura'),
       puntoVenta: z.number().int().optional(),            // opcional si es comprobante interno
       numero: z.number().int().optional(),                // opcional si es comprobante interno
       esInterno: z.boolean().optional(),                  // true = comprobante interno (sin factura fiscal todavia)
@@ -8258,6 +8296,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
     if (!_esInt) {
       if (!input.tipo) return res.status(400).json({ ok: false, error: 'Falta el tipo de comprobante (A/B/C/E).' });
       if (input.puntoVenta == null || input.numero == null) return res.status(400).json({ ok: false, error: 'Falta el punto de venta o el número.' });
+      const _eLiq = _liqLetraError(input.clase, input.tipo); if (_eLiq) return res.status(400).json({ ok: false, error: _eLiq });
     }
     if (!input.proveedorId && (input.emisorCuit || input.emisorRazonSocial)) {
       const ext = [ input.emisorRazonSocial ? `Emisor: ${input.emisorRazonSocial}` : null, input.emisorCuit ? `CUIT ${input.emisorCuit}` : null, input.cae ? `CAE ${input.cae}` : null ].filter(Boolean).join(' · ');
@@ -8284,7 +8323,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
       await borrarCtaCteDeFactura(tx, { companyId: req.companyId, refPrefix: 'FACC', facturaId: req.params.id });
       // Las NC/ND guardan su cta cte con referencia 'FACC' (sin id): la ubicamos por su detalle
       // para no dejar una fila huérfana al editar.
-      if (existing.clase !== 'factura') {
+      if (!_claseComoFactura(existing.clase)) {
         const num = `${existing.tipo} ${String(existing.puntoVenta).padStart(4,'0')}-${String(existing.numero).padStart(8,'0')}`;
         await tx.ctaCte.deleteMany({ where: { companyId: req.companyId, contactoTipo: 'proveedor', contactoId: existing.proveedorId, referencia: 'FACC', detalle: { in: [`Nota de crédito ${num}`, `Nota de débito ${num}`] } } });
       }
@@ -8305,7 +8344,7 @@ app.put('/api/facturas-compra/:id', requireCompany, requirePermission('compras:c
         },
         include: { proveedor: true, items: true },
       });
-      if (_clase === 'factura') {
+      if (_claseComoFactura(_clase)) {
         await crearMovimientosDesdeFactura(tx, { companyId: req.companyId, factura: f, tipo: 'ingreso', motivo: 'compra', contraparteId: input.proveedorId || null, contraparteTipo: 'proveedor', refPrefix: 'CPR', userId: req.user?.id || null, depositoId: input.depositoId || null });
         await crearCtaCteDesdeFactura(tx, { companyId: req.companyId, factura: f, contactoTipo: 'proveedor', contactoId: input.proveedorId || null, refPrefix: 'FACC', motivo: 'Compra', condicion: input.condicionCompra, condicionDias: input.condicionDias, vencimientoFecha: _primerVto, etiquetaDeuda: (input.etiquetaDeuda !== undefined ? input.etiquetaDeuda : _etiqPrevC) });
       } else {
@@ -16040,7 +16079,7 @@ app.get('/api/export-contador', requireCompany, requirePermission('finanzas:read
       const b = { '21': { neto: 0, iva: 0 }, '105': { neto: 0, iva: 0 }, '27': { neto: 0, iva: 0 }, '0': { neto: 0, iva: 0 }, 'otras': { neto: 0, iva: 0 } };
       (items || []).forEach(it => { const k = bucket(it.alicuotaIva); b[k].neto += Number(it.subtotal || 0); b[k].iva += Number(it.ivaImporte || 0); });
       return {
-        fecha: f.fecha, tipo: f.tipo, clase: f.clase,
+        fecha: f.fecha, tipo: f.tipo, clase: ({ liq_compra: 'liquidacion de compra', liq_directa: 'liquidacion de compra directa', liq_venta_directa: 'liquidacion de venta directa' })[f.clase] || f.clase,
         comprobante: `${String(f.puntoVenta).padStart(4, '0')}-${String(f.numero).padStart(8, '0')}`,
         contacto: contactoNombre || '', cuit: cuit || '', condIVA: condIVA || '',
         moneda: f.moneda || 'ARS', cotizacion: f.cotizacion || null,
@@ -16174,6 +16213,11 @@ const _LIBRO_TIPO_COD = {
   'C|factura': 11, 'C|nota_debito': 12, 'C|nota_credito': 13,
   'M|factura': 51, 'M|nota_debito': 52, 'M|nota_credito': 53,
   'E|factura': 19, 'E|nota_debito': 20, 'E|nota_credito': 21,
+  // Liquidaciones de compra de hacienda (sector pecuario) y liquidacion generica.
+  'A|liq_compra': 183, 'B|liq_compra': 185,
+  'A|liq_directa': 186, 'B|liq_directa': 188, 'C|liq_directa': 189,
+  'A|liq_venta_directa': 190, 'B|liq_venta_directa': 191,
+  'A|liquidacion': 63, 'B|liquidacion': 64,
 };
 // Código de alícuota IVA ARCA (4 dígitos).
 function _libroAlicCod(a) {
@@ -16213,6 +16257,36 @@ function _libBuckets(items, factor) {
     else exento += neto;
   });
   return { taxed: Array.from(tax.values()), exento };
+}
+
+// ZIP minimo con lo que trae Node (antes se usaba jszip, que no venia instalado y hacia
+// fallar la exportacion). Recibe [{ nombre, buf }] con nombres ASCII.
+async function _zipArmar(archivos) {
+  const { deflateRawSync } = await import('node:zlib');
+  const tabla = new Int32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); tabla[n] = c; }
+  const crc32 = (b) => { let c = -1; for (let i = 0; i < b.length; i++) c = tabla[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  const f = new Date();
+  const hora = (f.getHours() << 11) | (f.getMinutes() << 5) | (f.getSeconds() >> 1);
+  const dia = ((f.getFullYear() - 1980) << 9) | ((f.getMonth() + 1) << 5) | f.getDate();
+  const cuerpo = [], indice = []; let offset = 0;
+  for (const a of archivos) {
+    const nombre = Buffer.from(a.nombre, 'ascii'), datos = deflateRawSync(a.buf);
+    const com = Buffer.alloc(26);   // campos compartidos por el encabezado local y el central
+    com.writeUInt16LE(20, 0); com.writeUInt16LE(0, 2); com.writeUInt16LE(8, 4);
+    com.writeUInt16LE(hora, 6); com.writeUInt16LE(dia, 8); com.writeUInt32LE(crc32(a.buf), 10);
+    com.writeUInt32LE(datos.length, 14); com.writeUInt32LE(a.buf.length, 18);
+    com.writeUInt16LE(nombre.length, 22); com.writeUInt16LE(0, 24);
+    cuerpo.push(Buffer.from([0x50, 0x4B, 3, 4]), com, nombre, datos);
+    const fin = Buffer.alloc(14); fin.writeUInt32LE(offset, 10);
+    indice.push(Buffer.from([0x50, 0x4B, 1, 2, 20, 0]), com, fin, nombre);
+    offset += 30 + nombre.length + datos.length;
+  }
+  const dir = Buffer.concat(indice), cierre = Buffer.alloc(22);
+  cierre.writeUInt32LE(0x06054B50, 0);
+  cierre.writeUInt16LE(archivos.length, 8); cierre.writeUInt16LE(archivos.length, 10);
+  cierre.writeUInt32LE(dir.length, 12); cierre.writeUInt32LE(offset, 16);
+  return Buffer.concat([...cuerpo, dir, cierre]);
 }
 
 app.get('/api/export-libro-iva', requireCompany, requirePermission('finanzas:read'), async (req, res, next) => {
@@ -16381,15 +16455,15 @@ app.get('/api/export-libro-iva', requireCompany, requirePermission('finanzas:rea
       resumen.compras++;
     }
 
-    // Armar el ZIP (latin-1, líneas CRLF). jszip ya está en node_modules.
-    const JSZip = (await import('jszip')).default;
-    const zip = new JSZip();
+    // Armar el ZIP (latin-1, líneas CRLF), sin dependencias externas.
+    const archivosZip = [];
+    const zip = { file: (nombre, buf) => archivosZip.push({ nombre, buf }) };
     const mk = (rows) => Buffer.from(rows.join('\r\n') + (rows.length ? '\r\n' : ''), 'latin1');
     zip.file(`LIBRO_IVA_DIGITAL_VENTAS_CBTE_${per}.txt`, mk(vCbte));
     zip.file(`LIBRO_IVA_DIGITAL_VENTAS_ALICUOTAS_${per}.txt`, mk(vAlic));
     zip.file(`LIBRO_IVA_DIGITAL_COMPRAS_CBTE_${per}.txt`, mk(cCbte));
     zip.file(`LIBRO_IVA_DIGITAL_COMPRAS_ALICUOTAS_${per}.txt`, mk(cAlic));
-    const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const zipBuf = await _zipArmar(archivosZip);
     res.json({
       ok: true,
       periodo: per,
@@ -20036,14 +20110,14 @@ const _AYUDA_KB = [
       'Completá cuenta bancaria, número, importe y fecha de pago (diferido si corresponde).',
       'Al guardar queda registrado el egreso y el cheque en tu chequera.'],
     atajo:{ page:'cheques', label:'Abrir Cheques' } },
-  { id:'compra', terms:['compra','cargar una compra','factura de compra','comprobante recibido','factura de proveedor','registrar compra','gasto con factura'],
+  { id:'compra', terms:['compra','cargar una compra','factura de compra','comprobante recibido','factura de proveedor','registrar compra','compra de hacienda','liquidacion de compra','liquidacion de hacienda compra','gasto con factura'],
     titulo:'Cargar una compra / factura de proveedor',
     pasos:[
       'Entrá a Comercial → Movimientos de compras → "Nueva compra".',
       'Elegí el proveedor (si no existe, lo creás ahí mismo) y la fecha.',
       'Cargá los renglones (producto/servicio, cantidad, precio) y el IVA; la moneda puede ser $ o US$.',
       'Guardá: genera la cuenta a pagar y, si es un insumo/artículo, suma el stock.',
-      'Tip: si tenés el PDF o el Excel de "Mis Comprobantes" de ARCA, usá Importar y se carga solo.'],
+      'Tip: si tenés el PDF o el Excel de "Mis Comprobantes" de ARCA, usá Importar y se carga solo.','Compra de hacienda: en Comprobante elegí la Liquidación que dice el papel (de Compra si la emite el consignatario, de Compra Directa si la emitís vos, de Venta Directa si la emite el vendedor). Va al Libro IVA con su código de ARCA, y se importa sola con Importar de ARCA.'],
     atajo:{ page:'compras', label:'Abrir Compras' } },
   { id:'importar', terms:['importar','importar comprobantes','mis comprobantes','importar pdf','importar excel','importar factura','subir comprobante','importar de arca','importar archivo'],
     titulo:'Importar comprobantes (PDF / Excel de ARCA)',
@@ -20243,6 +20317,7 @@ const _AYUDA_KB = [
       'Cargá la tarjeta en Tesorería → Bancos → 💳 Tarjetas de crédito → "+ Nueva tarjeta" (nombre, banco emisor, marca, número, titular).',
       'La tarjeta no toca tus cuentas bancarias: funciona como una caja aparte y va sumando lo gastado (su "saldo gastado"). Podés pagar con ella en compras, ventas, sueldos, cuotas y viajes.',
       'Gasto de tarjeta: abrí la tarjeta y tocá "+ Gasto de tarjeta". Poné fecha, detalle, qué se pagó (categoría de gasto / producto / cuota de crédito / texto), monto, intereses y vencimiento. Si le ponés categoría entra al reporte de Gastos por categoría; el vencimiento va a la Agenda.',
+      'Pago a proveedor con tarjeta: al elegir Tarjeta de crédito (en Pagar a proveedor, en una compra de contado o en un flete) podés cargar el vencimiento y los intereses. Al proveedor se le cancela solo lo que le pagás; el interés se suma a lo que le debés a la tarjeta y el vencimiento va a la Agenda. Si el pago ya estaba cargado, abrí la tarjeta y tocá ✏️ en ese movimiento.',
       'Importar el resumen: en 📄 Resúmenes → Importar resumen subí el Excel del homebanking o el PDF. Lee el total, el vencimiento, el cierre y el detalle. Avisa si cargás el mismo resumen dos veces (no se duplica).',
       'Pasar los movimientos: al guardar el resumen, importá sus consumos como gastos de la tarjeta. Si alguno ya estaba cargado a mano (misma fecha y monto), lo vincula en vez de duplicarlo.',
       'Pagar el resumen: 💵 Pagar → la parte en pesos (transferencia/débito/efectivo) y, si hay dólares, valorizarlos a pesos (con el TC) o pagarlos en dólares. Se genera el egreso real y baja el saldo de la tarjeta (en pesos y en dólares). El vencimiento del resumen aparece en la Agenda hasta pagarlo.'],
@@ -27853,6 +27928,14 @@ app.post('/api/admin/parse-factura-pdf', authMiddleware, requireCompany, upload.
       if (sola) resultado.tipoCmpLetra = sola.replace(/[^ABCEMabcem]/g, '').toUpperCase();
     }
     if (!resultado.tipoCmpLetra) resultado.tipoCmpLetra = 'B';
+    // El codigo de ARCA (QR / "COD. NNN" / nombre del archivo) manda sobre lo deducido del texto.
+    const _mapCod = ARCA_TIPO_MAP_COMPRAS[Number(resultado.tipoCmpCodigo || 0)];
+    if (_mapCod) { resultado.tipoCmpLetra = _mapCod[0]; resultado.clase = _mapCod[1]; }
+    else if (resultado.clase === 'factura') {
+      if (/LIQUIDACI[OÓ]N\s+DE\s+COMPRA\s+DIRECTA/i.test(texto)) resultado.clase = 'liq_directa';
+      else if (/LIQUIDACI[OÓ]N\s+DE\s+VENTA\s+DIRECTA/i.test(texto)) resultado.clase = 'liq_venta_directa';
+      else if (/LIQUIDACI[OÓ]N\s+DE\s+COMPRA\b(?!\s*-?\s*VENTA)/i.test(texto)) resultado.clase = 'liq_compra';
+    }
 
     // === Moneda extranjera (dólar) + cotización ===
     // Detecta "U$S", "US$", "DÓLARES"; toma la cotización de "TC: 1.461,50" o "tipo de cambio".
@@ -29231,6 +29314,10 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
       monto: z.number().nonnegative(),   // 0 = solo vinculación (NC cubre todo, sin plata)
       fecha: zFecha,
       cajaOrigen: z.string().nullable().optional(),
+      // Pago con tarjeta: cuando vence y que intereses cobra la tarjeta. No cambian la
+      // deuda que se cancela al proveedor; son lo que despues hay que pagarle a la tarjeta.
+      tarjetaVencimiento: zFecha.nullable().optional(),
+      tarjetaInteres: z.number().nonnegative().nullable().optional(),
       chequeId: z.string().nullable().optional(),
       // Cheque PROPIO nuevo cargado en la misma pantalla del pago (sin darlo de
       // alta antes en Tesorería). Se crea y se entrega al proveedor en un paso.
@@ -29268,6 +29355,8 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
         metodo: z.enum(['efectivo', 'cheque', 'transferencia', 'externo', 'tarjeta', 'producto']),
         monto: z.number().positive(),
         cajaOrigen: z.string().nullable().optional(),
+        tarjetaVencimiento: zFecha.nullable().optional(),
+        tarjetaInteres: z.number().nonnegative().nullable().optional(),
         chequeId: z.string().nullable().optional(),
         bancoCuentaId: z.string().nullable().optional(),
         // Pago en especie como medio dividido (ej: maíz, soja, lechón faenado):
@@ -29539,6 +29628,7 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
           await tx.efectivo.create({ data: {
             companyId: req.companyId, fecha: d.fecha, tipo: 'egreso', concepto: 'Pago a ' + prov.razonSocial,
             monto, caja: leg.cajaOrigen || (esTarjeta ? 'Tarjeta de crédito' : 'Medio externo'), clasificacion: 'empresa',
+            ...(esTarjeta ? { vencimiento: leg.tarjetaVencimiento || null, interes: Number(leg.tarjetaInteres || 0) || null } : {}),
             observaciones: [(leg.cajaOrigen ? (esTarjeta ? 'Tarjeta: ' : 'Medio: ') + leg.cajaOrigen : null), d.observaciones].filter(Boolean).join(' · ') || null,
           }});
         } else if (m === 'producto') {
@@ -29659,7 +29749,7 @@ app.post('/api/pagos-proveedores', requireCompany, requirePermission('finanzas:c
         // Medios comunes (efectivo/cheque/transferencia/externo/tarjeta): uno o VARIOS.
         const legs = (Array.isArray(d.pagos) && d.pagos.length)
           ? d.pagos
-          : [{ metodo: d.metodo, monto: d.monto, cajaOrigen: d.cajaOrigen, chequeId: d.chequeId, nuevoCheque: d.nuevoCheque, bancoCuentaId: d.bancoCuentaId }];
+          : [{ metodo: d.metodo, monto: d.monto, cajaOrigen: d.cajaOrigen, tarjetaVencimiento: d.tarjetaVencimiento, tarjetaInteres: d.tarjetaInteres, chequeId: d.chequeId, nuevoCheque: d.nuevoCheque, bancoCuentaId: d.bancoCuentaId }];
         for (const leg of legs) await movLeg(leg);
       }
       } // fin "if (d.monto > 0.01)"
