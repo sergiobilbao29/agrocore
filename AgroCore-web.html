@@ -3217,6 +3217,12 @@ pages.inicio = async function() {
 
   // Lo guardamos en state asi la funcion verTodasNovedades() (fuera del scope) lo puede leer.
   state._novedades = [
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'2/1/2027',
+      titulo:'🏦 v2.499.95 — Depositar un cheque: ahora se ve en el banco',
+      desc:'Al depositar un cheque el sistema te pregunta <b>en qué cuenta</b> y <b>si el banco ya lo acreditó</b>. Si ya entró, registra el movimiento y suma al saldo; si no, queda <b>en tránsito</b>, a la vista arriba de los movimientos de la cuenta, y con <b>✅ Ya se acreditó</b> pasa al banco. Ahí también aparecen los que ya habías depositado y no figuraban. Si ese ingreso ya estaba cargado en el banco (por el resumen o a mano), te avisa para no sumarlo dos veces.' },
+    { tag:'Arreglo', color:'bg-rose-100 text-rose-800 border-rose-300', fecha:'2/1/2027',
+      titulo:'🧾 v2.499.95 — Cobro con cheque nuevo: ya no lo carga dos veces',
+      desc:'Si al confirmar un <b>cobro</b> con un cheque nuevo cancelabas un aviso o fallaba algo, y volvías a confirmar, el cheque quedaba <b>repetido</b> en cartera. Ahora usa el mismo. Además, al elegir un cheque de la lista se ve su <b>número</b> (antes salía “#?”).' },
     { tag:'Mejora', color:'bg-sky-100 text-sky-800 border-sky-300', fecha:'2/1/2027',
       titulo:'🐄 v2.499.94 — Compras: ahora podés cargar Liquidaciones de hacienda',
       desc:'En <b>Compras → + Nueva factura de compra</b>, en <b>Comprobante</b>, aparecen las <b>Liquidaciones</b>: <b>de Compra</b> (la emite el consignatario), <b>de Compra Directa</b> (la emitís vos) y <b>de Venta Directa</b> (la emite el vendedor). Suman la deuda y el stock como una factura, y salen en el <b>Libro IVA</b> y en el archivo para ARCA con su código. <b>📥 Importar de ARCA</b> también las reconoce: antes las salteaba.' },
@@ -21237,7 +21243,7 @@ function compMetodoCambio() {
   } else if (met === 'cheque') {
     const cheques = (state.cache.cheques || []).filter(c => /en[_ ]?cartera|emitido|depositado/i.test(c.estado || ''));
     det.innerHTML = cheques.length
-      ? `<label class="label">Cheque a entregar</label><select id="comp-cheque" class="input"><option value="">— Elegir —</option>${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)}</option>`).join('')}</select>`
+      ? `<label class="label">Cheque a entregar</label><select id="comp-cheque" class="input"><option value="">— Elegir —</option>${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)}</option>`).join('')}</select>`
       : `<div class="text-xs text-amber-700">⚠️ Sin cheques disponibles.</div>`;
   } else if (met === 'transferencia') {
     const cuentas = (state.cache.bancoCuentas || []).filter(c => c.activo !== false);
@@ -23092,6 +23098,60 @@ function _chqPuedeAcreditar(c) {
   if (finales.includes(c.estado)) return false;
   return c.tipo === 'terceros' || c.tipo === 'propio';
 }
+// Manda el depósito/acreditación. Si en esa cuenta ya hay un ingreso igual (importado o cargado a mano),
+// pregunta si es el mismo para vincularlo y no sumarlo dos veces.
+async function _chqEnviar(url, body) {
+  let x = await api(url, { method:'POST', body: JSON.stringify({ ...body, avisarImportado:true }) });
+  const k = x.data?.necesitaConfirmar ? x.data.candidato : null;
+  if (k) {
+    const mismo = confirm(`En esa cuenta ya hay un ingreso de ${fmt$(k.monto)} del ${fmtDate(k.fecha)}:\n\n${k.concepto}\n\n¿Es este cheque?\n\nAceptar = sí, es el mismo (no se suma de nuevo)\nCancelar = no, es otro (se registra aparte)`);
+    x = await api(url, { method:'POST', body: JSON.stringify(mismo ? { ...body, vincularMovId:k.id } : body) });
+  }
+  return x;
+}
+// Opciones de "¿ya se acreditó?" (sin valor por defecto: hay que elegir).
+const CHQ_ACRED_OPTS = `<option value="">— Elegir —</option>
+  <option value="si">✅ Sí, ya entró en la cuenta (suma al saldo)</option>
+  <option value="no">⏳ Todavía no (queda en tránsito)</option>`;
+// Cheques depositados que el banco todavía no acreditó: los de esta cuenta y los que
+// quedaron depositados sin indicar en qué banco.
+function bcoChequesTransito(cuentaId) {
+  return (state._bcoCheques||[]).filter(x => x.tipo==='terceros' && x.estado==='depositado' && (!x.cuentaBancoId || x.cuentaBancoId===cuentaId));
+}
+function bcoTransitoPanel(c) {
+  if ((c.moneda||'ARS') !== 'ARS') return '';
+  const l = bcoChequesTransito(c.id); if (!l.length) return '';
+  return `<div class="kpi mb-3" style="border-left:4px solid #f59e0b">
+    <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
+      <div class="font-semibold text-slate-800">⏳ Cheques depositados sin acreditar (${l.length})</div>
+      <div class="font-bold text-amber-700">${fmt$(l.reduce((a,x)=>a+Number(x.monto||0),0))}</div>
+    </div>
+    <div class="text-xs text-slate-500 mb-2">Todavía <b>no suman</b> al saldo ni figuran en los movimientos. Cuando el banco los acredite, tocá <b>✅ Ya se acreditó</b>.</div>
+    <div class="overflow-x-auto"><table class="data"><tbody>${l.map(x=>`<tr>
+      <td class="text-xs font-mono">#${esc(x.nroCheque||'')}</td>
+      <td class="text-sm">${esc(x.librador||x.endosante||'—')}<div class="text-[11px] text-slate-500">${esc(x.banco||'')}${x.fechaEndoso?' · depositado '+fmtDate(x.fechaEndoso):''}${x.cuentaBancoId?'':' · <b class="text-amber-700">sin banco indicado</b>'}</div></td>
+      <td class="text-right font-semibold whitespace-nowrap">${fmt$(x.monto)}</td>
+      <td class="text-right">${can('finanzas:update')?`<button class="btn btn-secondary text-xs" onclick='bcoChequeAcreditar(${JSON.stringify(x.id)})'>✅ Ya se acreditó</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+  </div>`;
+}
+function bcoChequeAcreditar(id) {
+  const x = (state._bcoCheques||[]).find(q => q.id === id), c = (state.cache.bancoCuentas||[]).find(q => q.id === state.bancoCuentaId);
+  if (!x || !c) return;
+  openModal({ title:'✅ El banco acreditó el cheque', size:'max-w-md',
+    body:`<div class="text-sm bg-slate-50 border border-slate-200 rounded p-2 mb-3">Cheque <b>#${esc(x.nroCheque||'')}</b>${x.librador?' · '+esc(x.librador):''} · <b>${fmt$(x.monto)}</b><br/>Se acredita en <b>${esc(c.banco)}${c.numero?' · '+esc(c.numero):''}</b></div>
+      <label class="label">Fecha en que entró la plata *</label><input id="bca-fecha" type="date" class="input" value="${String(x.fechaEndoso||new Date().toISOString()).slice(0,10)}"/>`,
+    footer:`<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick='bcoChequeAcreditarSave(${JSON.stringify(id)})'>✅ Acreditar</button>` });
+}
+async function bcoChequeAcreditarSave(id) {
+  const fecha = document.getElementById('bca-fecha')?.value;
+  if (!fecha) return toast('Poné la fecha','warn');
+  try {
+    await _chqEnviar('/api/cheques/'+id+'/cambiar-estado', { estado:'cobrado', cuentaBancoId: state.bancoCuentaId, fecha });
+    toast('Cheque acreditado · ya figura en el banco','success'); closeModal(); delete state.cache.cheques;
+    try { state.cache.bancoCuentas = (await api('/api/banco-cuentas')).data || state.cache.bancoCuentas; } catch {}
+    bcoVerMovs(state.bancoCuentaId);
+  } catch (e) { toast(e.message,'error'); }
+}
 async function chqAcreditarForm(id) {
   const c = (state.cache.cheques||[]).find(x => x.id === id);
   if (!c) return toast('Cheque no encontrado','error');
@@ -23138,7 +23198,7 @@ async function chqAcreditarForm(id) {
         </div>
       </div>`,
     footer: `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
-             <button class="btn btn-primary" onclick='chqAcreditarSave(${JSON.stringify(id)})'>${esPropio?'💸 Marcar pagado':'💰 Acreditar'}</button>`
+             <button class="btn btn-primary" onclick='chqAcreditarSave(${JSON.stringify(id)})'>${esPropio?'💸 Marcar pagado':'💾 Guardar'}</button>`
   });
 }
 async function chqAcreditarSave(id) {
@@ -23148,12 +23208,14 @@ async function chqAcreditarSave(id) {
     fecha: $('#ca-fec').value ? new Date($('#ca-fec').value).toISOString() : undefined,
     referencia: $('#ca-ref').value.trim() || null,
   };
+  if (['depositado','cobrado','pagado'].includes(data.estado) && !data.cuentaBancoId && (state.cache.bancoCuentas||[]).some(x=>x.activo))
+    return toast('Elegí la cuenta bancaria','warn');
   try {
-    const r = await api('/api/cheques/'+id+'/cambiar-estado', { method:'POST', body: JSON.stringify(data) });
-    const msg = data.cuentaBancoId
-      ? 'Cheque actualizado · movimiento bancario registrado'
-      : (r.data?.warning ? 'Cheque actualizado · ' + r.data.warning : 'Cheque actualizado');
-    toast(msg, data.cuentaBancoId ? 'success' : 'info');
+    const r = await _chqEnviar('/api/cheques/'+id+'/cambiar-estado', data);
+    const enBanco = !!r.data?.movimientoBanco;
+    toast(enBanco ? 'Cheque actualizado · ya figura en el banco'
+      : data.estado==='depositado' ? 'Cheque depositado, en tránsito: va a figurar en el banco cuando lo marques como acreditado'
+      : (r.data?.warning ? 'Cheque actualizado · ' + r.data.warning : 'Cheque actualizado'), enBanco ? 'success' : 'info');
     delete state.cache.cheques;
     delete state.cache.bancoCuentas;       // saldos cambiaron
     closeModal(); pages.cheques();
@@ -26512,7 +26574,7 @@ function pagoCobroMetodoCambio(modo) {
           <label class="label">Cheque a entregar</label>
           <select id="pc-cheque" class="input" onchange="pcChequeAutoTotal(this.selectedOptions[0]?.dataset.monto)">
             <option value="">— Seleccionar —</option>
-            ${enCartera.map(c => `<option value="${esc(c.id)}" data-monto="${c.monto||0}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}${c.tipo==='electronico'?' 📱':' 📝'}${/emitido/i.test(c.estado||'')?' (propio)':' (terceros)'}</option>`).join('')}
+            ${enCartera.map(c => `<option value="${esc(c.id)}" data-monto="${c.monto||0}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}${c.tipo==='electronico'?' 📱':' 📝'}${/emitido/i.test(c.estado||'')?' (propio)':' (terceros)'}</option>`).join('')}
           </select>
           ${enCartera.length ? `<div class="text-[11px] text-slate-500 mt-1">${enCartera.length} cheque(s) disponible(s). Los propios son los emitidos por la empresa, los de terceros son endosos.</div>` : `<div class="text-[11px] text-amber-700 mt-1">No hay cheques en cartera — cargá uno propio nuevo con el botón de arriba.</div>`}
         </div>
@@ -26567,7 +26629,7 @@ function pagoCobroMetodoCambio(modo) {
           <label class="label">Cheque ya cargado en cartera</label>
           <select id="pc-cheque" class="input" onchange="pcChequeAutoTotal(this.selectedOptions[0]?.dataset.monto)">
             <option value="">— Seleccionar —</option>
-            ${enCartera.map(c => `<option value="${esc(c.id)}" data-monto="${c.monto||0}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
+            ${enCartera.map(c => `<option value="${esc(c.id)}" data-monto="${c.monto||0}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
           </select>
           <div class="text-[11px] text-blue-700 mt-1">💡 El total a cobrar se ajusta al valor del cheque (queda como cobro parcial si es menor al saldo).</div>
           ${!enCartera.length ? '<div class="text-xs text-amber-700 mt-1">No hay cheques en cartera. Usá la opción "Cargar nuevo" arriba.</div>' : ''}
@@ -27257,6 +27319,15 @@ async function reciboReabrir(id, accion){
   }
 }
 
+// El cheque recibido se crea ANTES de registrar el cobro. Si el cobro no se completa (se cancela
+// un aviso o falla) y se vuelve a confirmar, se reusa el mismo cheque en vez de crear otro igual.
+async function _chequeRecibidoCrear(data) {
+  const d = state._pagoCobroData || (state._pagoCobroData = {});
+  const mapa = d._chqCreados || (d._chqCreados = {});
+  const k = [data.banco, data.nroCheque, data.monto, data.fechaPago, data.librador, data.fechaEmision].join('|');
+  if (!mapa[k]) mapa[k] = await api('/api/cheques', { method:'POST', body: JSON.stringify(data) });
+  return mapa[k];
+}
 async function pagoCobroConfirmar(modo) {
   const esPago = modo === 'pago';
   const d = state._pagoCobroData;
@@ -27369,13 +27440,13 @@ async function pagoCobroConfirmar(modo) {
         } else {
           // Cheque de terceros recibido: lo creamos ahora y usamos su id.
           try {
-            const chRsp = await api('/api/cheques', { method:'POST', body: JSON.stringify({
+            const chRsp = await _chequeRecibidoCrear({
               tipo:'terceros', formato:'fisico', banco, nroCheque:nro, monto:mnt,
               fechaPago:new Date(fpago).toISOString(), fechaEmision:new Date(fecha).toISOString(),
               fechaRecepcion:new Date(fecha).toISOString(),
               librador: contactoNombre || null, estado:'en_cartera',
               observaciones:'Recibido de '+(contactoNombre||'cliente')+' por cobranza',
-            })});
+            });
             leg.metodo = 'cheque'; leg.chequeId = chRsp.data?.id;
             if (!leg.chequeId) throw new Error('No se obtuvo el ID del cheque');
             // Guardamos los datos del cheque en el propio medio: el cheque recién creado
@@ -27454,7 +27525,7 @@ async function pagoCobroConfirmar(modo) {
       if (!fechaPago) return toast('Falta fecha de pago del cheque', 'warn');
       try {
         const cli = (state.cache.clientes || []).find(c => c.id === contactoId);
-        const chRsp = await api('/api/cheques', { method: 'POST', body: JSON.stringify({
+        const chRsp = await _chequeRecibidoCrear({
           tipo: 'terceros',                   // cheque recibido del cliente
           formato: tipoCh,                    // 'fisico' | 'electronico'
           banco, nroCheque: numero,
@@ -27466,7 +27537,7 @@ async function pagoCobroConfirmar(modo) {
           cuitTitular: cuit,
           estado: 'en_cartera',
           observaciones: 'Recibido de ' + (cli?.razonSocial || 'cliente') + ' por cobranza',
-        })});
+        });
         body.chequeId = chRsp.data?.id;
         if (!body.chequeId) throw new Error('No se obtuvo el ID del cheque creado');
         // El cheque recién creado aún no está en la caché: guardamos sus datos para el recibo.
@@ -27886,7 +27957,7 @@ function ccMetodoCambio() {
     const cheques = (state.cache.cheques || []).filter(c => /en[_ ]?cartera|emitido|depositado/i.test(c.estado || ''));
     det.innerHTML = cheques.length
       ? `<label class="label">${esPago ? 'Cheque a entregar' : 'Cheque recibido (ya cargado en Tesorería)'}</label>
-         <select id="f-met-cheque" class="input"><option value="">— Elegir —</option>${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}</select>`
+         <select id="f-met-cheque" class="input"><option value="">— Elegir —</option>${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}</select>`
       : `<div class="text-xs text-amber-700">⚠️ No hay cheques disponibles. Cargá uno en Tesorería → Cheques.</div>`;
   } else if (met === 'transferencia') {
     const cuentas = (state.cache.bancoCuentas || []).filter(c => c.activo !== false);
@@ -29768,7 +29839,7 @@ function viajeFacPagarMetodoCambio() {
       ? `<label class="label">Cheque a entregar al transportista</label>
          <select id="vfp-cheque" class="input">
            <option value="">— Seleccionar —</option>
-           ${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
+           ${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
          </select>`
       : `<div class="bg-amber-50 border border-amber-300 text-amber-900 text-sm rounded p-3">⚠️ No hay cheques disponibles en cartera. Cargá uno en Tesorería → Cheques o usá otro método.</div>`;
   } else if (metodo === 'transferencia') {
@@ -41153,7 +41224,7 @@ async function intercoRecursoCambio(prefix) {
       : `<div class="text-xs text-amber-700">Esa empresa no tiene cajas cargadas.</div>`;
   } else if (rec === 'cheque') {
     det.innerHTML = r.cheques.length
-      ? `<label class="label">Cheque de esa firma *</label><select id="${prefix}-ic-cheque" class="input"><option value="">— Elegir —</option>${r.cheques.map(c=>`<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'s/f'}</option>`).join('')}</select>`
+      ? `<label class="label">Cheque de esa firma *</label><select id="${prefix}-ic-cheque" class="input"><option value="">— Elegir —</option>${r.cheques.map(c=>`<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'s/f'}</option>`).join('')}</select>`
       : `<div class="text-xs text-amber-700">Esa empresa no tiene cheques en cartera.</div>`;
   } else if (rec === 'transferencia') {
     det.innerHTML = r.cuentas.length
@@ -41196,11 +41267,11 @@ async function movDiariosAbrir(pre=null) {
           <label class="label">Tipo *</label>
           <div class="flex gap-2">
             <label class="flex-1 cursor-pointer p-2 rounded border-2 border-red-300 bg-red-50 has-[:checked]:border-red-600 has-[:checked]:bg-red-100">
-              <input type="radio" name="md-tipo" value="egreso" class="hidden" checked/>
+              <input type="radio" name="md-tipo" onchange="if(document.getElementById('md-met')?.value==='cheque')movDiariosMetodoCambio()" value="egreso" class="hidden" checked/>
               <div class="text-center font-semibold text-red-700">⬇️ Egreso (pago/gasto)</div>
             </label>
             <label class="flex-1 cursor-pointer p-2 rounded border-2 border-emerald-300 bg-emerald-50 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-100">
-              <input type="radio" name="md-tipo" value="ingreso" class="hidden"/>
+              <input type="radio" name="md-tipo" onchange="if(document.getElementById('md-met')?.value==='cheque')movDiariosMetodoCambio()" value="ingreso" class="hidden"/>
               <div class="text-center font-semibold text-emerald-700">⬆️ Ingreso (cobro/venta)</div>
             </label>
           </div>
@@ -41366,19 +41437,35 @@ function movDiariosMetodoCambio() {
          <div class="text-[11px] text-amber-700 mt-1">⚠️ Para tener una lista fija, cargala en Configuración → Catálogos → Medios externos.</div>`;
   } else if (met === 'tarjeta') {
     det.innerHTML = tarjetaPicker('md-tarjeta');
+  } else if (met === 'cheque' && document.querySelector('input[name="md-tipo"]:checked')?.value === 'ingreso') {
+    // Ingreso con cheque = depósito en el banco de un cheque de terceros.
+    const cheques = (state.cache.cheques || []).filter(c => c.tipo==='terceros' && ['en_cartera','depositado'].includes(c.estado));
+    const cuentas = (state.cache.bancoCuentas || []).filter(c => c.activo !== false && (c.moneda||'ARS')==='ARS');
+    det.innerHTML = !cheques.length ? `<div class="text-xs text-amber-700">⚠️ No hay cheques de terceros en cartera. Cargá uno en Tesorería → Cheques primero.</div>`
+      : !cuentas.length ? `<div class="text-xs text-amber-700">⚠️ No hay cuentas bancarias en pesos. Cargá una en Tesorería → Bancos.</div>`
+      : `<label class="label">Cheque que se deposita *</label>
+         <select id="md-cheque" class="input" onchange="movDiariosChequeMonto()"><option value="">— Elegir —</option>${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)}${c.librador?' · '+esc(c.librador):''}${c.estado==='depositado'?' · ya depositado':''}</option>`).join('')}</select>
+         <label class="label mt-2">¿En qué cuenta? *</label>
+         <select id="md-banco" class="input"><option value="">— Elegir cuenta —</option>${cuentas.map(c => `<option value="${esc(c.id)}">${esc(c.banco)}${c.numero?' · '+esc(c.numero):''}</option>`).join('')}</select>
+         <label class="label mt-2">¿El banco ya lo acreditó? *</label><select id="md-acred" class="input">${CHQ_ACRED_OPTS}</select>`;
   } else if (met === 'cheque') {
     const cheques = (state.cache.cheques || []).filter(c => /en[_ ]?cartera|emitido|depositado/i.test(c.estado || ''));
     det.innerHTML = cheques.length
       ? `<label class="label">Cheque a usar *</label>
          <select id="md-cheque" class="input">
            <option value="">— Elegir —</option>
-           ${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.numero||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
+           ${cheques.map(c => `<option value="${esc(c.id)}">${esc(c.banco||'Banco')} #${esc(c.nroCheque||'?')} · ${fmt$(c.monto)} · vto ${c.fechaPago?fmtDate(c.fechaPago):'sin fecha'}</option>`).join('')}
          </select>
          <div class="text-[11px] text-slate-500 mt-1">💡 Si todavía no cargaste el cheque, hacelo en Tesorería → Cheques y volvé acá.</div>`
       : `<div class="text-xs text-amber-700">⚠️ No hay cheques en cartera. Cargá uno en Tesorería → Cheques primero.</div>`;
   } else if (met === 'intercompany') {
     det.innerHTML = intercoSubform('md');
   }
+}
+// Al elegir el cheque que se deposita, el monto es el del cheque.
+function movDiariosChequeMonto() {
+  const c = (state.cache.cheques||[]).find(x => x.id === document.getElementById('md-cheque')?.value);
+  const m = document.getElementById('md-monto'); if (c && m) m.value = c.monto;
 }
 async function movDiariosGuardar() {
   const tipo = document.querySelector('input[name="md-tipo"]:checked')?.value || 'egreso';
@@ -41414,6 +41501,13 @@ async function movDiariosGuardar() {
   if (metodo === 'tarjeta'       && !body.caja)          return toast('Elegí la tarjeta de crédito', 'warn');
   if ((metodo === 'transferencia' || metodo === 'debito') && !body.bancoCuentaId) return toast('Elegí la cuenta bancaria', 'warn');
   if (metodo === 'cheque'        && !body.chequeId)      return toast('Elegí el cheque', 'warn');
+  if (metodo === 'cheque' && tipo === 'ingreso') {
+    body.bancoCuentaId = document.getElementById('md-banco')?.value || null;
+    const ac = document.getElementById('md-acred')?.value;
+    if (!body.bancoCuentaId) return toast('Elegí en qué cuenta se depositó', 'warn');
+    if (!ac) return toast('Indicá si el banco ya lo acreditó', 'warn');
+    body.chequeAcreditado = ac === 'si';
+  }
   if (metodo === 'intercompany') {
     if (tipo !== 'egreso') return toast('Intercompany solo aplica a egresos/gastos', 'warn');
     const ic = intercoLeerRecurso('md');
@@ -41455,8 +41549,9 @@ async function movDiariosGuardar() {
     if (_cc) body.imputacionCC = _cc;
   }
   try {
-    await api('/api/movimientos-diarios', { method:'POST', body: JSON.stringify(body) });
-    toast('✅ Movimiento registrado', 'success');
+    if (body.chequeAcreditado !== undefined) await _chqEnviar('/api/movimientos-diarios', body);
+    else await api('/api/movimientos-diarios', { method:'POST', body: JSON.stringify(body) });
+    toast(body.chequeAcreditado === false ? '✅ Cheque depositado, en tránsito. Va a figurar en el banco cuando lo marques como acreditado' : '✅ Movimiento registrado', 'success');
     closeModal();
     pages.movDiarios();
   } catch (e) { toast(e.message || 'Error al registrar', 'error'); }
@@ -49563,6 +49658,8 @@ async function bcoVerMovs(cuentaId) {
   let movs = [];
   try { movs = (await api('/api/banco-cuentas/'+cuentaId+'/movimientos')).data || []; } catch (e) { return toast(e.message,'error'); }
   state.cache.bancoMovs = movs;   // para poder editar un movimiento sin re-pedirlo
+  // Cheques depositados que falta acreditar (se muestran arriba de los movimientos).
+  try { state._bcoCheques = (await api('/api/cheques')).data || []; } catch { state._bcoCheques = []; }
   // Conciliaciones de esta cuenta (meses bloqueados).
   try { state._bcoConcil = (await api('/api/conciliaciones?cuentaId='+cuentaId)).data || []; } catch { state._bcoConcil = []; }
   state._bcoConcilSet = new Set((state._bcoConcil||[]).map(x => x.periodo));
@@ -49966,6 +50063,7 @@ function bcoMovRender() {
         ${can('finanzas:create')?`<button class="btn btn-primary" onclick="bcoMovForm()">+ Nuevo movimiento</button>`:''}
       </div>
     </div>
+    ${bcoTransitoPanel(c)}
     ${bcoConcilPanel()}
     ${movFiltroFechaBar('bmf', f, 'bcoMovAplicarFiltro', 'bcoMovLimpiarFiltro')}
     <div class="kpi p-0 overflow-x-auto">
@@ -50039,13 +50137,14 @@ async function bcoDepositarCheque() {
   openModal({
     title:'🏦 Depositar cheque de terceros', size:'max-w-lg',
     body:`
-      <div class="text-xs text-slate-500 mb-2">Se deposita en <b>${esc(c.banco)}${c.numero?' · '+esc(c.numero):''}</b>. El cheque pasa a <b>depositado (en tránsito)</b> y <b>todavía NO suma al saldo</b> (puede rechazarse). Cuando el banco lo acredite, marcalo como <b>cobrado</b> desde Cheques y ahí suma. La cuenta queda registrada para acreditarlo con un clic.</div>
+      <div class="text-xs text-slate-500 mb-2">Se deposita en <b>${esc(c.banco)}${c.numero?' · '+esc(c.numero):''}</b>. Si todavía no se acreditó, queda <b>en tránsito</b> arriba de los movimientos de la cuenta y no suma al saldo hasta que toques <b>✅ Ya se acreditó</b>.</div>
       <div><label class="label">Cheque en cartera *</label>
         <select id="dep-cheque" class="input">${opts}</select>
       </div>
       <div class="mt-3"><label class="label">Fecha del depósito *</label>
         <input id="dep-fecha" type="date" class="input" value="${hoy}"/>
       </div>
+      <div class="mt-3"><label class="label">¿El banco ya lo acreditó? *</label><select id="dep-acred" class="input">${CHQ_ACRED_OPTS}</select></div>
       <div class="mt-3"><label class="label">Referencia (opcional)</label>
         <input id="dep-ref" class="input" placeholder="Nº de boleta de depósito"/>
       </div>`,
@@ -50058,11 +50157,13 @@ async function bcoDepositarChequeSave() {
   const fecha = $('#dep-fecha')?.value;
   if (!chequeId) return toast('Elegí un cheque','warn');
   if (!fecha) return toast('Poné la fecha del depósito','warn');
+  const acred = $('#dep-acred')?.value;
+  if (!acred) return toast('Indicá si el banco ya lo acreditó','warn');
   try {
-    await api('/api/cheques/'+chequeId+'/cambiar-estado', { method:'POST', body: JSON.stringify({
-      estado:'depositado', cuentaBancoId: state.bancoCuentaId, fecha, referencia: ($('#dep-ref')?.value||'').trim()||null
-    })});
-    toast('Cheque depositado','success'); closeModal();
+    await _chqEnviar('/api/cheques/'+chequeId+'/cambiar-estado', {
+      estado: acred==='si' ? 'cobrado' : 'depositado', cuentaBancoId: state.bancoCuentaId, fecha, referencia: ($('#dep-ref')?.value||'').trim()||null
+    });
+    toast(acred==='si' ? 'Cheque acreditado · ya figura en el banco' : 'Cheque depositado, en tránsito','success'); closeModal();
     try { state.cache.bancoCuentas = (await api('/api/banco-cuentas')).data || state.cache.bancoCuentas; } catch {}
     bcoVerMovs(state.bancoCuentaId);
   } catch (e) { toast(e.message,'error'); }

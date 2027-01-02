@@ -108,7 +108,7 @@ const uploadMedia = multer({ storage: multer.memoryStorage(), limits: { fileSize
 // Versión actual del sistema. Se incrementa con cada release.
 // Endpoint /api/system/version la expone para que el frontend la muestre
 // y para que el script Update-AgroCore.ps1 compare antes de pullear.
-const AGROCORE_VERSION = '2.499.94';
+const AGROCORE_VERSION = '2.499.95';
 const AGROCORE_BUILD = new Date('2026-09-18').toISOString().slice(0, 10);
 
 // ============================================================
@@ -8954,6 +8954,92 @@ app.delete('/api/cheque-estados/:id', requireCompany, requirePermission('finanza
   } catch (e) { next(e); }
 });
 
+// Si el cheque va a quedar acreditado y todavia no tiene movimiento, busca en esa cuenta un
+// ingreso ya cargado (del resumen o a mano), del mismo importe y fecha cercana: puede ser el mismo.
+async function _chequeBuscarImportado(companyId, cheque, d, fechaMov) {
+  if (!d.avisarImportado || d.vincularMovId) return null;
+  if (_chequeMovTipo({ ...cheque, estado: d.estado }) !== 'cheque_cobrado') return null;
+  const cuentaId = d.cuentaBancoId || cheque.cuentaBancoId;
+  if (!cuentaId || await prisma.bancoMovimiento.findFirst({ where: { companyId, chequeId: cheque.id }, select: { id: true } })) return null;
+  const monto = Number(cheque.monto || 0), t = new Date(fechaMov).getTime(), DIA = 86400000;
+  const cands = await prisma.bancoMovimiento.findMany({
+    where: { companyId, cuentaId, chequeId: null, tipo: { in: BANCO_TIPOS_INGRESO },
+      monto: { gte: monto - 0.005, lte: monto + 0.005 }, fecha: { gte: new Date(t - 7 * DIA), lte: new Date(t + 7 * DIA) } },
+    select: { id: true, fecha: true, concepto: true, monto: true },
+  });
+  return cands.sort((a, b) => Math.abs(a.fecha - t) - Math.abs(b.fecha - t))[0] || null;
+}
+// Cambia el estado de un cheque y deja el banco en linea: crea, actualiza o saca su movimiento.
+async function _chequeCambiarEstadoTx(tx, { companyId, cheque, d, fechaMov, userId }) {
+  // 1) Actualizar estado del cheque
+  const actualizado = await tx.cheque.update({
+    where: { id: cheque.id },
+    data: {
+      estado: d.estado,
+      // Al endosar/entregar/depositar sale de cartera: registramos la fecha si no estaba.
+      ...(/endosad|entregad|deposit|pagad/i.test(d.estado) && !cheque.fechaEndoso ? { fechaEndoso: fechaMov } : {}),
+      // Recordamos en qué cuenta se depositó/acreditó (para poder acreditar después).
+      ...(d.cuentaBancoId ? { cuentaBancoId: d.cuentaBancoId } : {}),
+    },
+  });
+  // Cuenta efectiva: la que eligió ahora, o la que quedó guardada al depositar.
+  const cuentaEfectiva = d.cuentaBancoId || cheque.cuentaBancoId || null;
+  // 2) Recalcular si debe haber movimiento bancario para este cheque
+  const tipoMov = _chequeMovTipo(actualizado);
+  // Buscar movimiento bancario existente (puede ser de un cambio anterior)
+  const existente = await tx.bancoMovimiento.findFirst({ where: { chequeId: cheque.id, companyId: companyId } });
+  if (!tipoMov) {
+    // El estado nuevo NO requiere movimiento → eliminar si había
+    // (si vino del resumen del banco solo se desvincula: el renglon es real).
+    if (existente?.importLote) await tx.bancoMovimiento.update({ where: { id: existente.id }, data: { chequeId: null } });
+    else if (existente) await tx.bancoMovimiento.delete({ where: { id: existente.id } });
+    return { cheque: actualizado, movimientoBanco: null };
+  }
+  // El estado nuevo SÍ requiere movimiento
+  if (!cuentaEfectiva) {
+    // Si ya existía un movimiento (de un estado anterior), lo dejamos como está;
+    // si no, el usuario no eligió cuenta → no creamos uno y avisamos.
+    return { cheque: actualizado, movimientoBanco: existente, warning: existente ? null : 'Para acreditar en el banco, elegí una cuenta bancaria' };
+  }
+  const cuenta = await tx.bancoCuenta.findFirst({ where: { id: cuentaEfectiva, companyId: companyId } });
+  if (!cuenta) throw Object.assign(new Error('Cuenta bancaria no encontrada'), { status: 400 });
+  const concepto = (d.concepto ? d.concepto + ' · ' : '') + `Cheque ${cheque.tipo === 'propio' ? 'propio' : 'de terceros'} #${cheque.nroCheque}${cheque.banco ? ' · ' + cheque.banco : ''}`;
+  const contraparte = cheque.tipo === 'propio' ? (cheque.beneficiario || null) : (cheque.librador || null);
+  let movimientoBanco;
+  if (!existente && d.vincularMovId) {
+    // El ingreso ya esta cargado por el resumen del banco: se vincula, no se duplica.
+    const v = await tx.bancoMovimiento.updateMany({ where: { id: d.vincularMovId, companyId, cuentaId: cuentaEfectiva, chequeId: null }, data: { chequeId: cheque.id } });
+    if (!v.count) throw Object.assign(new Error('Ese movimiento del banco ya no está disponible. Volvé a intentar.'), { status: 400 });
+    movimientoBanco = await tx.bancoMovimiento.findFirst({ where: { id: d.vincularMovId } });
+  } else if (existente?.importLote && existente.cuentaId === cuentaEfectiva) {
+    movimientoBanco = existente;   // lo que dice el resumen del banco no se pisa
+  } else if (existente) {
+    // Actualizar el movimiento existente (puede haber cambiado la cuenta, fecha o tipo)
+    movimientoBanco = await tx.bancoMovimiento.update({
+      where: { id: existente.id },
+      data: {
+        cuentaId: cuentaEfectiva, fecha: fechaMov, tipo: tipoMov,
+        concepto, monto: Number(cheque.monto || 0), contraparte,
+        referencia: d.referencia || cheque.nroCheque, observaciones: d.observaciones || null,
+        userId: userId || existente.userId,
+      },
+    });
+  } else {
+    movimientoBanco = await tx.bancoMovimiento.create({
+      data: {
+        companyId: companyId, cuentaId: cuentaEfectiva,
+        fecha: fechaMov, tipo: tipoMov,
+        concepto, monto: Number(cheque.monto || 0), contraparte,
+        referencia: d.referencia || cheque.nroCheque,
+        chequeId: cheque.id, observaciones: d.observaciones || null,
+        ...(d.clasificacion ? { clasificacion: d.clasificacion } : {}),
+        ...(d.categoriaGastoId ? { categoriaGastoId: d.categoriaGastoId } : {}),
+        userId,
+      },
+    });
+  }
+  return { cheque: actualizado, movimientoBanco };
+}
 app.post('/api/cheques/:id/cambiar-estado', requireCompany, requirePermission('finanzas:update'), async (req, res, next) => {
   try {
     const cheque = await prisma.cheque.findFirst({ where: { id: req.params.id, companyId: req.companyId } });
@@ -8964,6 +9050,8 @@ app.post('/api/cheques/:id/cambiar-estado', requireCompany, requirePermission('f
       fecha: zFecha.optional(),
       referencia: z.string().nullable().optional(),
       observaciones: z.string().nullable().optional(),
+      avisarImportado: z.boolean().optional(),          // la pantalla sabe preguntar si ya entro por el resumen
+      vincularMovId: z.string().nullable().optional(),  // usar ese renglon del resumen en vez de crear otro
     });
     const d = schema.parse(req.body || {});
     const fechaMov = d.fecha || cheque.fechaPago || new Date();
@@ -8972,65 +9060,9 @@ app.post('/api/cheques/:id/cambiar-estado', requireCompany, requirePermission('f
       const bloq = await _conciliacionBloqueo(req.companyId, d.cuentaBancoId, fechaMov);
       if (bloq) return res.status(400).json({ ok: false, error: `El mes ${bloq.periodo} de esa cuenta está conciliado. Reabrí la conciliación para depositar/registrar el cheque en ese mes.` });
     }
-    const result = await prisma.$transaction(async (tx) => {
-      // 1) Actualizar estado del cheque
-      const actualizado = await tx.cheque.update({
-        where: { id: cheque.id },
-        data: {
-          estado: d.estado,
-          // Al endosar/entregar/depositar sale de cartera: registramos la fecha si no estaba.
-          ...(/endosad|entregad|deposit|pagad/i.test(d.estado) && !cheque.fechaEndoso ? { fechaEndoso: fechaMov } : {}),
-          // Recordamos en qué cuenta se depositó/acreditó (para poder acreditar después).
-          ...(d.cuentaBancoId ? { cuentaBancoId: d.cuentaBancoId } : {}),
-        },
-      });
-      // Cuenta efectiva: la que eligió ahora, o la que quedó guardada al depositar.
-      const cuentaEfectiva = d.cuentaBancoId || cheque.cuentaBancoId || null;
-      // 2) Recalcular si debe haber movimiento bancario para este cheque
-      const tipoMov = _chequeMovTipo(actualizado);
-      // Buscar movimiento bancario existente (puede ser de un cambio anterior)
-      const existente = await tx.bancoMovimiento.findFirst({ where: { chequeId: cheque.id, companyId: req.companyId } });
-      if (!tipoMov) {
-        // El estado nuevo NO requiere movimiento → eliminar si había
-        if (existente) await tx.bancoMovimiento.delete({ where: { id: existente.id } });
-        return { cheque: actualizado, movimientoBanco: null };
-      }
-      // El estado nuevo SÍ requiere movimiento
-      if (!cuentaEfectiva) {
-        // Si ya existía un movimiento (de un estado anterior), lo dejamos como está;
-        // si no, el usuario no eligió cuenta → no creamos uno y avisamos.
-        return { cheque: actualizado, movimientoBanco: existente, warning: existente ? null : 'Para acreditar en el banco, elegí una cuenta bancaria' };
-      }
-      const cuenta = await tx.bancoCuenta.findFirst({ where: { id: cuentaEfectiva, companyId: req.companyId } });
-      if (!cuenta) throw Object.assign(new Error('Cuenta bancaria no encontrada'), { status: 400 });
-      const concepto = `Cheque ${cheque.tipo === 'propio' ? 'propio' : 'de terceros'} #${cheque.nroCheque}${cheque.banco ? ' · ' + cheque.banco : ''}`;
-      const contraparte = cheque.tipo === 'propio' ? (cheque.beneficiario || null) : (cheque.librador || null);
-      let movimientoBanco;
-      if (existente) {
-        // Actualizar el movimiento existente (puede haber cambiado la cuenta, fecha o tipo)
-        movimientoBanco = await tx.bancoMovimiento.update({
-          where: { id: existente.id },
-          data: {
-            cuentaId: cuentaEfectiva, fecha: fechaMov, tipo: tipoMov,
-            concepto, monto: Number(cheque.monto || 0), contraparte,
-            referencia: d.referencia || cheque.nroCheque, observaciones: d.observaciones || null,
-            userId: req.user?.id || existente.userId,
-          },
-        });
-      } else {
-        movimientoBanco = await tx.bancoMovimiento.create({
-          data: {
-            companyId: req.companyId, cuentaId: cuentaEfectiva,
-            fecha: fechaMov, tipo: tipoMov,
-            concepto, monto: Number(cheque.monto || 0), contraparte,
-            referencia: d.referencia || cheque.nroCheque,
-            chequeId: cheque.id, observaciones: d.observaciones || null,
-            userId: req.user?.id || null,
-          },
-        });
-      }
-      return { cheque: actualizado, movimientoBanco };
-    });
+    const candidato = await _chequeBuscarImportado(req.companyId, cheque, d, fechaMov);
+    if (candidato) return res.json({ ok: true, data: { necesitaConfirmar: true, candidato } });
+    const result = await prisma.$transaction((tx) => _chequeCambiarEstadoTx(tx, { companyId: req.companyId, cheque, d, fechaMov, userId: req.user?.id || null }));
     res.json({ ok: true, data: result });
   } catch (e) { next(e); }
 });
@@ -20092,7 +20124,7 @@ const _AYUDA_KB = [
       'Elegí cómo repartir: 100% a un centro, manual por porcentaje (%), manual por monto ($) o prorratear por hectáreas (de los campos vinculados).',
       'Mirá los totales en Administración → Centros de costo → "Ver reporte": gasto operativo e inversión por centro, con detalle y export a Excel.'],
     atajo:{ page:'centrosCosto', label:'Abrir Centros de costo' } },
-  { id:'cheque_tercero', terms:['cheque de tercero','cheque tercero','cheques de tercero','cheque recibido','me dieron un cheque','cobre un cheque','endosar','endoso','cheque que me','cheque ajeno'],
+  { id:'cheque_tercero', terms:['cheque de tercero','cheque tercero','cheques de tercero','cheque recibido','me dieron un cheque','cobre un cheque','endosar','endoso','cheque que me','cheque ajeno','depositar cheque','deposite un cheque','cheque depositado','acreditar cheque','no figura en el banco'],
     titulo:'Cargar un cheque de tercero',
     pasos:[
       'Entrá a Bancos → Cheques y tocá "Nuevo cheque".',
@@ -20100,7 +20132,9 @@ const _AYUDA_KB = [
       'Completá banco, número, importe, fecha de emisión y fecha de pago (cobro).',
       'Cargá el Librador (quién firmó el cheque) y el CUIT del titular; en "En poder de" queda tu empresa.',
       'Si lo endosás a un proveedor, después usalo como medio de pago en la Orden de Pago.',
-      'Guardá: el cheque queda en cartera y el sistema te avisa 7 días después para revisar cobro/rechazo.'],
+      'Guardá: el cheque queda en cartera y el sistema te avisa 7 días después para revisar cobro/rechazo.',
+      'Para depositarlo: Bancos → entrá a la cuenta → 🏦 Depositar cheque (o en Movimientos diarios, Ingreso con método Cheque). Te pregunta si el banco ya lo acreditó: si es SÍ suma al saldo en el momento; si es NO queda en tránsito.',
+      'Los depositados sin acreditar aparecen arriba de los movimientos de la cuenta: cuando entra la plata tocá ✅ Ya se acreditó y se registra el movimiento en el banco.'],
     atajo:{ page:'cheques', label:'Abrir Cheques' } },
   { id:'cheque_propio', terms:['cheque propio','cheque mio','emitir cheque','librar un cheque','pago con cheque','cheque de mi cuenta','chequera'],
     titulo:'Emitir un cheque propio',
@@ -24916,7 +24950,10 @@ app.post('/api/movimientos-diarios', requireCompany, requirePermission('finanzas
       // Datos según método
       caja: z.string().nullable().optional(),            // efectivo / externo (nombre del medio)
       chequeId: z.string().nullable().optional(),        // cheque (cheque existente)
-      bancoCuentaId: z.string().nullable().optional(),   // transferencia
+      bancoCuentaId: z.string().nullable().optional(),   // transferencia / cuenta donde se deposita el cheque
+      chequeAcreditado: z.boolean().optional(),          // ingreso con cheque: true = el banco ya lo acredito
+      avisarImportado: z.boolean().optional(),
+      vincularMovId: z.string().nullable().optional(),
       // Intercompany: otra firma del grupo pone los fondos (solo para egresos).
       empresaOrigenId: z.string().nullable().optional(),        // firma que financia
       recursoIntercompany: z.enum(['efectivo','cheque','transferencia','deuda']).nullable().optional(),
@@ -24992,6 +25029,26 @@ app.post('/api/movimientos-diarios', requireCompany, requirePermission('finanzas
       // Egreso (pago con cheque): propio se entrega, tercero se endosa; sale de cartera.
       // Ingreso (deposito de un cheque propio en cartera): queda depositado.
       const esEgreso = d.tipo === 'egreso';
+      // Deposito de un cheque de terceros: necesita la cuenta, y si ya se acredito genera el
+      // movimiento del banco (antes quedaba "depositado" sin cuenta ni movimiento).
+      if (d.tipo === 'ingreso' && ch.tipo === 'terceros' && d.bancoCuentaId) {
+        if (!['en_cartera', 'depositado'].includes(ch.estado)) return res.status(400).json({ ok: false, error: `Ese cheque ya figura como ${ch.estado}: no se puede depositar de nuevo.` });
+        if (Math.abs(Number(ch.monto || 0) - d.monto) > 0.01) return res.status(400).json({ ok: false, error: `El monto no coincide con el del cheque (${Number(ch.monto || 0).toLocaleString('es-AR')}). Si depositaste varios cheques, cargalos de a uno.` });
+        const bloq = await _conciliacionBloqueo(req.companyId, d.bancoCuentaId, d.fecha);
+        if (bloq) return res.status(400).json({ ok: false, error: `El mes ${bloq.periodo} de esa cuenta está conciliado. Reabrí la conciliación para depositar el cheque en ese mes.` });
+        const cta = await prisma.bancoCuenta.findFirst({ where: { id: d.bancoCuentaId, companyId: req.companyId } });
+        if (!cta) return res.status(404).json({ ok: false, error: 'Cuenta bancaria no encontrada' });
+        const dCh = { estado: d.chequeAcreditado ? 'cobrado' : 'depositado', cuentaBancoId: d.bancoCuentaId, referencia: null, observaciones: detalleObs || null,
+          concepto: d.concepto, clasificacion: d.clasificacion, categoriaGastoId: d.categoriaGastoId, avisarImportado: d.avisarImportado, vincularMovId: d.vincularMovId };
+        const candidato = await _chequeBuscarImportado(req.companyId, ch, dCh, d.fecha);
+        if (candidato) return res.json({ ok: true, data: { necesitaConfirmar: true, candidato } });
+        const out = await prisma.$transaction(async (tx) => {
+          const x = await _chequeCambiarEstadoTx(tx, { companyId: req.companyId, cheque: ch, d: dCh, fechaMov: d.fecha, userId: req.user?.id || null });
+          if (detalleObs) await tx.cheque.update({ where: { id: ch.id }, data: { observaciones: detalleObs } });
+          return x;
+        });
+        return res.status(201).json({ ok: true, data: out });
+      }
       const nuevoEstado = esEgreso ? (ch.tipo === 'propio' ? 'entregado' : 'endosado') : 'depositado';
       resultado = await prisma.cheque.update({
         where: { id: ch.id },
